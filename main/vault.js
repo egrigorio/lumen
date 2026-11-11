@@ -1,0 +1,247 @@
+// Acesso à pasta de estudo ("vault"): listagem, leitura, escrita de notas, índice, busca e watcher.
+// Todos os caminhos recebidos do renderer são relativos ao vault e validados em resolve().
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+
+const TEXT_SEARCH_EXT = new Set(['md', 'markdown', 'txt', 'rst']);
+const MAX_INDEX_FILES = 30000;
+const MAX_TEXT_BYTES = 2 * 1024 * 1024;
+
+class Vault {
+  constructor() {
+    this.root = null;
+    this.ignoreNames = new Set();
+    this.ignorePaths = [];
+    this.watcher = null;
+    this.onChange = () => {};
+    this.pending = new Set();
+    this.debounce = null;
+    this.index = null;
+  }
+
+  configure({ root, ignoreNames = [], ignorePaths = [] }) {
+    const changedRoot = root !== this.root;
+    this.root = root ? path.resolve(root) : null;
+    this.ignoreNames = new Set(ignoreNames);
+    this.ignorePaths = ignorePaths.map((p) => p.split('/').filter(Boolean).join('/'));
+    this.index = null;
+    if (changedRoot) this.watch();
+  }
+
+  resolve(rel = '') {
+    if (!this.root) throw new Error('Nenhuma pasta de estudo configurada.');
+    const abs = path.resolve(this.root, rel);
+    if (abs !== this.root && !abs.startsWith(this.root + path.sep)) {
+      throw new Error('Caminho fora da pasta de estudo.');
+    }
+    return abs;
+  }
+
+  rel(abs) {
+    return path.relative(this.root, abs).split(path.sep).join('/');
+  }
+
+  isIgnored(rel) {
+    if (!rel) return false;
+    const parts = rel.split('/');
+    for (const part of parts) {
+      if (part.startsWith('.') || this.ignoreNames.has(part)) return true;
+    }
+    return this.ignorePaths.some((p) => rel === p || rel.startsWith(`${p}/`));
+  }
+
+  async list(rel = '') {
+    const abs = this.resolve(rel);
+    const entries = await fsp.readdir(abs, { withFileTypes: true });
+    const out = [];
+    for (const e of entries) {
+      const childRel = rel ? `${rel}/${e.name}` : e.name;
+      if (this.isIgnored(childRel)) continue;
+      let isDir = e.isDirectory();
+      if (e.isSymbolicLink()) {
+        try { isDir = (await fsp.stat(path.join(abs, e.name))).isDirectory(); } catch { continue; }
+      }
+      out.push({ name: e.name, path: childRel, dir: isDir });
+    }
+    out.sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name, 'pt', { numeric: true }) : a.dir ? -1 : 1));
+    return out;
+  }
+
+  async stat(rel) {
+    const s = await fsp.stat(this.resolve(rel));
+    return { size: s.size, mtime: s.mtimeMs, dir: s.isDirectory() };
+  }
+
+  async readText(rel) {
+    const abs = this.resolve(rel);
+    const s = await fsp.stat(abs);
+    if (s.size > MAX_TEXT_BYTES) {
+      const fh = await fsp.open(abs, 'r');
+      try {
+        const buf = Buffer.alloc(MAX_TEXT_BYTES);
+        await fh.read(buf, 0, MAX_TEXT_BYTES, 0);
+        return { text: buf.toString('utf8'), truncated: true, mtime: s.mtimeMs, size: s.size };
+      } finally { await fh.close(); }
+    }
+    return { text: await fsp.readFile(abs, 'utf8'), truncated: false, mtime: s.mtimeMs, size: s.size };
+  }
+
+  // Só escreve Markdown: o app cria/edita notas, nunca altera os materiais originais.
+  async writeNote(rel, text) {
+    if (!/\.(md|markdown)$/i.test(rel)) throw new Error('Só é possível salvar notas Markdown.');
+    const abs = this.resolve(rel);
+    await fsp.mkdir(path.dirname(abs), { recursive: true });
+    const tmp = `${abs}.lumen-tmp`;
+    await fsp.writeFile(tmp, text, 'utf8');
+    await fsp.rename(tmp, abs);
+    const s = await fsp.stat(abs);
+    return { mtime: s.mtimeMs };
+  }
+
+  async createNote(dirRel, name) {
+    const base = name.replace(/[\\/:*?"<>|]/g, '-').replace(/\.md$/i, '').trim() || 'Nova nota';
+    let candidate = `${base}.md`;
+    for (let i = 2; ; i++) {
+      const rel = dirRel ? `${dirRel}/${candidate}` : candidate;
+      try { await fsp.access(this.resolve(rel)); candidate = `${base} ${i}.md`; } catch {
+        await this.writeNote(rel, `# ${base}\n\n`);
+        return rel;
+      }
+    }
+  }
+
+  async createFolder(dirRel, name) {
+    const clean = name.replace(/[\\/:*?"<>|]/g, '-').trim();
+    if (!clean) throw new Error('Nome inválido.');
+    const rel = dirRel ? `${dirRel}/${clean}` : clean;
+    await fsp.mkdir(this.resolve(rel), { recursive: true });
+    return rel;
+  }
+
+  // Copia arquivos externos para dentro do vault (arrastar e soltar / "Adicionar conteúdo").
+  async importFiles(dirRel, sources) {
+    const destDir = this.resolve(dirRel);
+    const done = [];
+    for (const src of sources) {
+      const parsed = path.parse(src);
+      let name = parsed.base;
+      for (let i = 2; fs.existsSync(path.join(destDir, name)); i++) name = `${parsed.name} ${i}${parsed.ext}`;
+      await fsp.cp(src, path.join(destDir, name), { recursive: true, errorOnExist: true, force: false });
+      done.push(dirRel ? `${dirRel}/${name}` : name);
+    }
+    return done;
+  }
+
+  async buildIndex() {
+    if (!this.root) return [];
+    const files = [];
+    const walk = async (rel) => {
+      if (files.length >= MAX_INDEX_FILES) return;
+      let entries;
+      try { entries = await fsp.readdir(this.resolve(rel), { withFileTypes: true }); } catch { return; }
+      for (const e of entries) {
+        const childRel = rel ? `${rel}/${e.name}` : e.name;
+        if (this.isIgnored(childRel)) continue;
+        if (e.isDirectory()) await walk(childRel);
+        else if (e.isFile()) {
+          files.push(childRel);
+          if (files.length >= MAX_INDEX_FILES) return;
+        }
+      }
+    };
+    await walk('');
+    this.index = files;
+    return files;
+  }
+
+  async getIndex() {
+    return this.index || this.buildIndex();
+  }
+
+  async search(query, limit = 60) {
+    const q = query.trim().toLowerCase();
+    if (q.length < 2) return [];
+    const files = await this.getIndex();
+    const results = [];
+    for (const rel of files) {
+      if (results.length >= limit) break;
+      const ext = rel.slice(rel.lastIndexOf('.') + 1).toLowerCase();
+      if (!TEXT_SEARCH_EXT.has(ext)) continue;
+      let text;
+      try {
+        const abs = this.resolve(rel);
+        if ((await fsp.stat(abs)).size > MAX_TEXT_BYTES) continue;
+        text = await fsp.readFile(abs, 'utf8');
+      } catch { continue; }
+      const lower = text.toLowerCase();
+      let idx = lower.indexOf(q);
+      if (idx === -1) continue;
+      const matches = [];
+      while (idx !== -1 && matches.length < 3) {
+        const start = Math.max(0, lower.lastIndexOf('\n', idx) + 1);
+        let end = lower.indexOf('\n', idx);
+        if (end === -1) end = text.length;
+        const line = text.slice(start, end);
+        const col = idx - start;
+        const from = Math.max(0, col - 60);
+        matches.push({
+          line: text.slice(0, idx).split('\n').length,
+          before: (from > 0 ? '…' : '') + line.slice(from, col),
+          match: line.slice(col, col + q.length),
+          after: line.slice(col + q.length, col + q.length + 90),
+        });
+        idx = lower.indexOf(q, end);
+      }
+      results.push({ path: rel, matches });
+    }
+    return results;
+  }
+
+  // Notas que referem `rel` por [[wikilink]] ou link Markdown relativo.
+  async backlinks(rel) {
+    const files = await this.getIndex();
+    const base = path.posix.basename(rel).replace(/\.(md|markdown)$/i, '');
+    const fileName = path.posix.basename(rel);
+    const needles = [`[[${base}]]`, `[[${base}|`, `[[${base}#`, `](${encodeURI(fileName)})`, `/${encodeURI(fileName)})`, `](${fileName})`, `/${fileName})`]
+      .map((n) => n.toLowerCase());
+    const out = [];
+    for (const f of files) {
+      if (f === rel || !/\.(md|markdown)$/i.test(f)) continue;
+      try {
+        const abs = this.resolve(f);
+        if ((await fsp.stat(abs)).size > MAX_TEXT_BYTES) continue;
+        const lower = (await fsp.readFile(abs, 'utf8')).toLowerCase();
+        if (needles.some((n) => lower.includes(n))) out.push(f);
+      } catch {}
+      if (out.length >= 50) break;
+    }
+    return out;
+  }
+
+  watch() {
+    if (this.watcher) { this.watcher.close(); this.watcher = null; }
+    if (!this.root) return;
+    try {
+      // FSEvents no macOS: um único watcher recursivo, barato mesmo com pastas enormes.
+      this.watcher = fs.watch(this.root, { recursive: true }, (_event, filename) => {
+        if (!filename) return;
+        const rel = filename.split(path.sep).join('/');
+        if (this.isIgnored(rel) || rel.endsWith('.lumen-tmp')) return;
+        this.pending.add(rel);
+        clearTimeout(this.debounce);
+        this.debounce = setTimeout(() => {
+          const paths = [...this.pending];
+          this.pending.clear();
+          this.index = null;
+          this.onChange(paths);
+        }, 350);
+      });
+      this.watcher.on('error', (err) => console.error('[vault] watcher', err));
+    } catch (err) {
+      console.error('[vault] não foi possível observar a pasta', err);
+    }
+  }
+}
+
+module.exports = { Vault };

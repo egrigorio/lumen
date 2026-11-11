@@ -1,0 +1,93 @@
+# AGENTS.md — Lumen
+
+Base de conhecimento do projeto para agentes (e humanos). Atualize este arquivo sempre que uma decisão, convenção ou armadilha nova aparecer.
+
+## O que é
+
+Lumen é um app Electron para macOS que transforma uma pasta de materiais de faculdade (o "vault": cada subpasta de primeiro nível é uma **cadeira**) em um ambiente de estudo: navegação de arquivos e notas no estilo Obsidian, flashcards com repetição espaçada no estilo Anki, quizzes, e acompanhamento gamificado (XP, sequência, pontos fracos).
+
+Idioma da interface e dos comentários: **português do Brasil**, tratamento "você".
+
+## Como rodar
+
+```bash
+npm install
+npm start        # abre o app
+npm test         # testes dos módulos puros (node --test)
+npm run dist     # gera Lumen.app em dist/ (electron-builder, sem assinatura)
+```
+
+Teste de fumaça com capturas de tela (não usa os dados reais do usuário):
+
+```bash
+LUMEN_USER_DATA=/tmp/lumen-ud LUMEN_SMOKE=scripts/smoke.js \
+SMOKE_STEPS=passos.json SMOKE_OUT=/tmp/shots npx electron .
+```
+
+`passos.json` é uma lista de `{ "name", "js", "wait", "shot" }`; `js` roda na página e pode usar `window.__lumen` (`store`, `ui`, `openView`, `openFile`). Em modo fumaça a janela é opaca (sem vibrancy), senão `capturePage` mostra a barra lateral transparente.
+
+## Arquitetura
+
+Sem bundler e sem framework: o renderer é feito de ES modules servidos direto do disco.
+
+| Caminho | Papel |
+|---|---|
+| `main/main.js` | Janela (titlebar `hiddenInset`, vibrancy), menu nativo, protocolo `lumen://`, handlers IPC |
+| `main/vault.js` | Acesso ao vault: listar, ler, gravar notas, índice, busca de texto, backlinks, watcher |
+| `main/store.js` | Persistência: um JSON (`lumen-data.json`) em `userData`, escrita atômica com debounce |
+| `main/ai.js` | Geração de flashcards/quizzes chamando o Claude Code CLI (`claude -p --json-schema`) |
+| `main/preload.js` | Ponte `window.lumen` (contextIsolation + sandbox) |
+| `renderer/js/state.js` | Fonte de verdade no renderer: mutações, XP, sequência, domínio, pontos fracos |
+| `renderer/js/router.js` | Rotas (`view` ou `file`), abas, histórico |
+| `renderer/js/app.js` | Shell, atalhos, comandos de menu, contador automático de tempo, pomodoro |
+| `renderer/js/sidebar.js` | Navegação e árvore de arquivos (carregada pasta a pasta) |
+| `renderer/js/viewer.js` | Leitor/editor por tipo de arquivo + inspetor lateral |
+| `renderer/js/md.js` | Markdown → HTML sanitizado (marked, DOMPurify, highlight.js, KaTeX, wikilinks) |
+| `renderer/js/views/*` | Início, Flashcards/Revisão, Quizzes, Progresso, Configurações |
+| `renderer/js/lib/*` | Módulos puros e testados: `srs.js`, `cards-parser.js`, `filetypes.js`, `icons.js`, `ipynb.js` |
+| `renderer/styles/app.css` | Todo o CSS; tokens em `:root`, tema escuro via `prefers-color-scheme` |
+
+### Fluxo de dados
+
+- O renderer carrega o JSON inteiro (`data:load`), muta em memória via funções de `state.js` e chama `commit(what)`, que emite `change` e agenda `data:save`. Nunca mute `state.data` fora de `state.js`.
+- As vistas escutam `on('change', what => …)` e se redesenham. `what` indica a área (`cards`, `review`, `quizzes`, `time`, `settings`, `fileMeta`).
+- O vault é observado com `fs.watch(recursive)`; mudanças chegam como `vault:changed` e atualizam árvore, índice e a nota aberta.
+
+### Protocolo `lumen://`
+
+- `lumen://app/…` serve `renderer/` e algumas pastas de `node_modules` (lista `APP_ALLOWED` em `main.js`). Ao adicionar uma biblioteca ao renderer, inclua a pasta ali.
+- `lumen://vault/<caminho relativo>` serve arquivos do vault com suporte a `Range` (necessário para vídeo e PDF).
+
+## Regras e decisões
+
+- **O app nunca altera materiais originais.** A única escrita no vault é de notas `.md` (`vault.writeNote`) e a cópia de arquivos importados. Dados de estudo ficam em `userData`, não no vault.
+- Todo caminho vindo do renderer é relativo ao vault e validado em `Vault.resolve` (bloqueia `..`). Itens ocultos (`ignoreNames`, `ignorePaths`, dotfiles) também são bloqueados no protocolo.
+- Arquivos chamados `token` são ocultados por padrão (podem conter credenciais).
+- PDFs usam o visualizador nativo do Chromium em um `<iframe>` (`plugins: true`). `pdfjs-dist` está instalado, mas não é usado.
+- HTML vindo de arquivos sempre passa por DOMPurify. KaTeX precisa de `style` inline, então `renderMarkdown` remove `style` de tudo que não esteja dentro de `.katex`.
+- `h()` em `dom.js`: propriedades CSS personalizadas (`--subject`) precisam de `setProperty`; já tratado ali. Não use `Object.assign(el.style, …)` com `--vars`.
+- Cores das cadeiras são `var(--series-1..8)`: paleta categórica validada para daltonismo, com valores próprios no claro e no escuro. A cor segue a cadeira, nunca a posição. Texto não usa cor de série.
+- Flashcards de notas têm `origin: 'note'` e são sincronizados por `key` (hash de tipo + frente): editar a nota preserva o agendamento. A sincronização só é automática depois que o usuário clica em "Importar e sincronizar" naquela nota.
+- "Prática livre" (`cram`) registra a revisão nas estatísticas, mas só reagenda o cartão se a resposta for "Errei".
+- Tempo de estudo: a cada 15 s, só conta se a janela está em foco e o sistema teve atividade nos últimos 120 s (`powerMonitor`), e só em arquivo aberto, revisão ou quiz.
+- Geração com IA envia o conteúdo do arquivo à Anthropic: há aviso de consentimento na primeira vez. Depende de o usuário ter o `claude` CLI instalado **e autenticado** (`claude` → `/login`).
+
+## Formatos de flashcard reconhecidos em notas
+
+```markdown
+Pergunta :: Resposta
+
+- **Q:** Pergunta          (também P:/Pergunta:)
+  **A:** Resposta          (também R:/Resposta:; pode continuar em linhas indentadas)
+
+Uma frase com ==lacuna== vira cartão de omissão.
+```
+
+O tema do cartão é o título Markdown mais próximo acima dele.
+
+## Pendências e ideias
+
+- Geração com Claude ainda não foi validada de ponta a ponta (o CLI não estava autenticado na máquina de desenvolvimento).
+- Sem pré-visualização para `.docx`/`.pptx` (abre na app padrão).
+- Mudar a lista de pastas ocultas exige reabrir o app.
+- Ideias: grafo de notas, importação de baralhos `.apkg`, anotações em PDF, modo exame cronometrado, ícone próprio e build assinado.

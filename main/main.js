@@ -1,0 +1,273 @@
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, powerMonitor, protocol, shell } = require('electron');
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+const { Readable } = require('node:stream');
+const { Store } = require('./store');
+const { Vault } = require('./vault');
+const { AI } = require('./ai');
+
+const APP_ROOT = path.join(__dirname, '..');
+// Pastas servidas em lumen://app/… (interface e bibliotecas do renderer).
+const APP_ALLOWED = ['renderer', 'node_modules/marked', 'node_modules/dompurify', 'node_modules/highlight.js', 'node_modules/@highlightjs', 'node_modules/katex', 'node_modules/pdfjs-dist']
+  .map((p) => path.join(APP_ROOT, p));
+
+const MIME = {
+  html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
+  css: 'text/css; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg',
+  jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', pdf: 'application/pdf',
+  mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav',
+  m4a: 'audio/mp4', ogg: 'audio/ogg', flac: 'audio/flac', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf',
+  wasm: 'application/wasm', map: 'application/json',
+};
+
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'lumen', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, corsEnabled: true } },
+]);
+
+let win = null;
+let store = null;
+const vault = new Vault();
+const ai = new AI();
+
+function applyVaultConfig() {
+  const s = store.data.settings;
+  vault.configure({ root: s.vaultPath, ignoreNames: s.ignoreNames, ignorePaths: s.ignorePaths });
+}
+
+async function serveFile(abs, request) {
+  let stat;
+  try { stat = await fsp.stat(abs); } catch { return new Response('Não encontrado', { status: 404 }); }
+  if (!stat.isFile()) return new Response('Não encontrado', { status: 404 });
+  const ext = path.extname(abs).slice(1).toLowerCase();
+  const headers = {
+    'content-type': MIME[ext] || 'application/octet-stream',
+    'accept-ranges': 'bytes',
+    'cache-control': 'no-cache',
+  };
+  const range = request.headers.get('range');
+  const m = range && /^bytes=(\d*)-(\d*)$/.exec(range);
+  if (m && (m[1] || m[2])) {
+    let start = m[1] ? Number(m[1]) : Math.max(0, stat.size - Number(m[2]));
+    let end = m[1] && m[2] ? Number(m[2]) : stat.size - 1;
+    end = Math.min(end, stat.size - 1);
+    if (start > end || start >= stat.size) {
+      return new Response(null, { status: 416, headers: { 'content-range': `bytes */${stat.size}` } });
+    }
+    headers['content-range'] = `bytes ${start}-${end}/${stat.size}`;
+    headers['content-length'] = String(end - start + 1);
+    return new Response(Readable.toWeb(fs.createReadStream(abs, { start, end })), { status: 206, headers });
+  }
+  headers['content-length'] = String(stat.size);
+  if (request.method === 'HEAD') return new Response(null, { status: 200, headers });
+  return new Response(Readable.toWeb(fs.createReadStream(abs)), { status: 200, headers });
+}
+
+function registerProtocol() {
+  protocol.handle('lumen', async (request) => {
+    try {
+      const url = new URL(request.url);
+      const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
+      if (url.hostname === 'app') {
+        const abs = path.resolve(APP_ROOT, rel);
+        if (!APP_ALLOWED.some((dir) => abs.startsWith(dir + path.sep))) return new Response('Proibido', { status: 403 });
+        return serveFile(abs, request);
+      }
+      if (url.hostname === 'vault') {
+        if (vault.isIgnored(rel)) return new Response('Proibido', { status: 403 });
+        return serveFile(vault.resolve(rel), request);
+      }
+      return new Response('Não encontrado', { status: 404 });
+    } catch (err) {
+      return new Response(String(err.message || err), { status: 400 });
+    }
+  });
+}
+
+function send(channel, payload) {
+  if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+}
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1360,
+    height: 860,
+    minWidth: 900,
+    minHeight: 560,
+    show: false,
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 18, y: 18 },
+    // No teste de fumaça a janela é opaca, para as capturas mostrarem a barra lateral.
+    vibrancy: process.env.LUMEN_SMOKE ? undefined : 'sidebar',
+    visualEffectState: 'followWindow',
+    backgroundColor: process.env.LUMEN_SMOKE ? '#1e1e20' : '#00000000',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      plugins: true, // visualizador de PDF nativo do Chromium
+      spellcheck: true,
+    },
+  });
+  win.once('ready-to-show', () => win.show());
+  win.loadURL(`lumen://app/renderer/index.html${process.env.LUMEN_SMOKE ? '?solid=1' : ''}`);
+
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:|^mailto:/.test(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith('lumen://app/')) {
+      event.preventDefault();
+      if (/^https?:|^mailto:/.test(url)) shell.openExternal(url);
+    }
+  });
+  win.on('enter-full-screen', () => send('window:fullscreen', true));
+  win.on('leave-full-screen', () => send('window:fullscreen', false));
+  win.on('closed', () => { win = null; });
+}
+
+function buildMenu() {
+  const cmd = (id) => () => send('menu:command', id);
+  const template = [
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about', label: 'Sobre o Lumen' },
+        { type: 'separator' },
+        { label: 'Configurações…', accelerator: 'Cmd+,', click: cmd('settings') },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit' },
+      ],
+    },
+    {
+      label: 'Arquivo',
+      submenu: [
+        { label: 'Nova nota', accelerator: 'Cmd+N', click: cmd('new-note') },
+        { label: 'Novo flashcard', accelerator: 'Cmd+Shift+N', click: cmd('new-card') },
+        { type: 'separator' },
+        { label: 'Abrir rapidamente…', accelerator: 'Cmd+P', click: cmd('quick-open') },
+        { label: 'Buscar nas notas…', accelerator: 'Cmd+Shift+F', click: cmd('search') },
+        { type: 'separator' },
+        { label: 'Adicionar conteúdo…', accelerator: 'Cmd+Shift+O', click: cmd('import') },
+        { label: 'Escolher pasta de estudo…', click: cmd('choose-vault') },
+        { type: 'separator' },
+        { label: 'Fechar aba', accelerator: 'Cmd+W', click: cmd('close-tab') },
+      ],
+    },
+    { role: 'editMenu', label: 'Editar' },
+    {
+      label: 'Visualizar',
+      submenu: [
+        { label: 'Início', accelerator: 'Cmd+1', click: cmd('go-home') },
+        { label: 'Flashcards', accelerator: 'Cmd+2', click: cmd('go-cards') },
+        { label: 'Quizzes', accelerator: 'Cmd+3', click: cmd('go-quiz') },
+        { label: 'Progresso', accelerator: 'Cmd+4', click: cmd('go-stats') },
+        { type: 'separator' },
+        { label: 'Mostrar/ocultar barra lateral', accelerator: 'Cmd+\\', click: cmd('toggle-sidebar') },
+        { label: 'Mostrar/ocultar inspetor', accelerator: 'Cmd+Alt+I', click: cmd('toggle-inspector') },
+        { label: 'Alternar edição/leitura', accelerator: 'Cmd+E', click: cmd('toggle-edit') },
+        { type: 'separator' },
+        { label: 'Revisar cartões de hoje', accelerator: 'Cmd+R', click: cmd('review-due') },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: 'Tela cheia' },
+        { role: 'toggleDevTools', label: 'Ferramentas do desenvolvedor', accelerator: 'Cmd+Alt+J' },
+      ],
+    },
+    { role: 'windowMenu', label: 'Janela' },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function registerIpc() {
+  const handle = (channel, fn) => ipcMain.handle(channel, async (_e, ...args) => {
+    try { return { ok: true, value: await fn(...args) }; } catch (err) { return { ok: false, error: err.message || String(err) }; }
+  });
+
+  handle('data:load', () => store.data);
+  handle('data:save', (data) => {
+    const before = JSON.stringify([store.data.settings.vaultPath, store.data.settings.ignoreNames, store.data.settings.ignorePaths]);
+    store.replace(data);
+    const after = JSON.stringify([data.settings.vaultPath, data.settings.ignoreNames, data.settings.ignorePaths]);
+    if (before !== after) applyVaultConfig();
+    if (data.settings.theme !== nativeTheme.themeSource) nativeTheme.themeSource = data.settings.theme === 'auto' ? 'system' : data.settings.theme;
+  });
+  ipcMain.on('data:save-sync', (event, data) => {
+    store.replace(data);
+    store.flushSync();
+    event.returnValue = true;
+  });
+
+  handle('vault:choose', async () => {
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Escolher pasta de estudo',
+      message: 'Escolha a pasta onde estão as suas cadeiras (cada subpasta é uma cadeira).',
+      properties: ['openDirectory', 'createDirectory'],
+      defaultPath: path.join(app.getPath('documents')),
+    });
+    return res.canceled ? null : res.filePaths[0];
+  });
+  handle('vault:list', (rel) => vault.list(rel));
+  handle('vault:stat', (rel) => vault.stat(rel));
+  handle('vault:readText', (rel) => vault.readText(rel));
+  handle('vault:writeNote', (rel, text) => vault.writeNote(rel, text));
+  handle('vault:createNote', (dir, name) => vault.createNote(dir, name));
+  handle('vault:createFolder', (dir, name) => vault.createFolder(dir, name));
+  handle('vault:index', () => vault.getIndex());
+  handle('vault:search', (q) => vault.search(q));
+  handle('vault:backlinks', (rel) => vault.backlinks(rel));
+  handle('vault:import', async (dirRel, sources) => {
+    let files = sources;
+    if (!files || !files.length) {
+      const res = await dialog.showOpenDialog(win, {
+        title: 'Adicionar conteúdo',
+        buttonLabel: 'Adicionar',
+        properties: ['openFile', 'multiSelections'],
+      });
+      if (res.canceled) return [];
+      files = res.filePaths;
+    }
+    return vault.importFiles(dirRel, files);
+  });
+
+  handle('shell:open', (rel) => shell.openPath(vault.resolve(rel)));
+  handle('shell:reveal', (rel) => shell.showItemInFolder(vault.resolve(rel)));
+  handle('shell:external', (url) => (/^https?:|^mailto:/.test(url) ? shell.openExternal(url) : null));
+
+  handle('ai:status', () => ai.status());
+  handle('ai:generate', (opts) => ai.generate({ ...opts, absPath: vault.resolve(opts.path), model: store.data.settings.aiModel || 'haiku' }));
+  handle('ai:cancel', (id) => ai.cancel(id));
+
+  // Usado pelo contador de tempo de estudo: só conta com a janela em foco e o usuário ativo.
+  handle('system:activity', () => ({
+    idle: powerMonitor.getSystemIdleTime(),
+    focused: Boolean(win && win.isFocused()),
+  }));
+}
+
+app.setName('Lumen');
+// Ganchos de desenvolvimento: dados isolados e roteiro de teste de fumaça (ver scripts/smoke.js).
+if (process.env.LUMEN_USER_DATA) app.setPath('userData', path.resolve(process.env.LUMEN_USER_DATA));
+
+app.whenReady().then(() => {
+  store = new Store(app.getPath('userData'));
+  store.load();
+  const theme = store.data.settings.theme;
+  nativeTheme.themeSource = theme === 'auto' ? 'system' : theme;
+  vault.onChange = (paths) => send('vault:changed', paths);
+  applyVaultConfig();
+  registerProtocol();
+  registerIpc();
+  buildMenu();
+  createWindow();
+  if (process.env.LUMEN_SMOKE) require(path.resolve(process.env.LUMEN_SMOKE))({ win, app, store });
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+
+app.on('before-quit', () => store && store.flushSync());
+app.on('window-all-closed', () => app.quit());

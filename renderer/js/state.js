@@ -1,0 +1,464 @@
+// Estado do app no renderer: fonte de verdade dos dados de estudo. Cada mutação
+// emite 'change' e agenda o salvamento no processo principal.
+import { dayKey, uid, debounce, baseName, stripExt } from './dom.js';
+import { newSrs, schedule, isDue } from './lib/srs.js';
+import { hashKey } from './lib/cards-parser.js';
+
+const api = window.lumen;
+const listeners = new Map();
+
+export const state = {
+  data: null,
+  index: [], // caminhos relativos de todos os arquivos visíveis do vault
+  ai: { available: false },
+};
+
+// Paleta categórica validada (claro/escuro definidos em CSS); a ordem é fixa e a cor segue a cadeira.
+export const SUBJECT_COLORS = [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `var(--series-${n})`);
+const SUBJECT_EMOJI = ['📘', '📙', '📗', '📕', '📓', '📔', '📒', '📚'];
+
+export function on(event, fn) {
+  if (!listeners.has(event)) listeners.set(event, new Set());
+  listeners.get(event).add(fn);
+  return () => listeners.get(event).delete(fn);
+}
+
+export function emit(event, payload) {
+  for (const fn of listeners.get(event) || []) {
+    try { fn(payload); } catch (err) { console.error(`[${event}]`, err); }
+  }
+}
+
+const persist = debounce(() => api.data.save(state.data).catch((e) => console.error(e)), 300);
+
+export function commit(what = 'data') {
+  persist();
+  emit('change', what);
+}
+
+export async function init() {
+  state.data = await api.data.load();
+  state.ai = await api.ai.status().catch(() => ({ available: false }));
+  window.addEventListener('beforeunload', () => { persist.cancel(); api.data.saveSync(state.data); });
+  await refreshIndex();
+}
+
+export async function refreshIndex() {
+  if (!state.data.settings.vaultPath) { state.index = []; return; }
+  try { state.index = await api.vault.index(); } catch { state.index = []; }
+  emit('index');
+}
+
+// ---------- Cadeiras ----------
+export const subjectOf = (path) => (path && path.includes('/') ? path.slice(0, path.indexOf('/')) : null);
+
+let subjectIds = [];
+export function setSubjectIds(ids) { subjectIds = ids; }
+export function getSubjectIds() { return subjectIds; }
+
+export function subject(id) {
+  const meta = state.data.settings.subjects[id] || {};
+  const i = Math.max(0, subjectIds.indexOf(id));
+  return {
+    id,
+    name: meta.name || id,
+    emoji: meta.emoji || SUBJECT_EMOJI[i % SUBJECT_EMOJI.length],
+    color: meta.color || SUBJECT_COLORS[i % SUBJECT_COLORS.length],
+  };
+}
+
+export function updateSubject(id, patch) {
+  const s = state.data.settings.subjects;
+  s[id] = { ...(s[id] || {}), ...patch };
+  commit('settings');
+}
+
+export function updateSettings(patch) {
+  Object.assign(state.data.settings, patch);
+  commit('settings');
+}
+
+// ---------- Dias, XP, sequência ----------
+function day(key = dayKey()) {
+  const days = state.data.days;
+  if (!days[key]) days[key] = { xp: 0, seconds: 0, reviews: 0, correct: 0, quizQ: 0, quizCorrect: 0, bySubject: {} };
+  return days[key];
+}
+
+export const today = () => state.data.days[dayKey()] || { xp: 0, seconds: 0, reviews: 0, correct: 0, quizQ: 0, quizCorrect: 0, bySubject: {} };
+
+export function totalXp() {
+  let xp = 0;
+  for (const d of Object.values(state.data.days)) xp += d.xp || 0;
+  return xp;
+}
+
+// Nível L exige 50·L·(L+1) XP acumulados: 100, 300, 600, 1000…
+export function levelInfo(xp = totalXp()) {
+  let level = 0;
+  while (50 * (level + 1) * (level + 2) <= xp) level++;
+  const floor = 50 * level * (level + 1);
+  const ceil = 50 * (level + 1) * (level + 2);
+  return { level: level + 1, xp, into: xp - floor, span: ceil - floor, progress: (xp - floor) / (ceil - floor) };
+}
+
+export function streak() {
+  const days = state.data.days;
+  const active = (k) => (days[k]?.xp || 0) > 0;
+  const d = new Date();
+  const todayActive = active(dayKey(d));
+  if (!todayActive) d.setDate(d.getDate() - 1);
+  let count = 0;
+  while (active(dayKey(d))) { count++; d.setDate(d.getDate() - 1); }
+  let best = 0;
+  let run = 0;
+  let prev = null;
+  for (const k of Object.keys(days).sort()) {
+    if (!active(k)) continue;
+    const t = new Date(`${k}T12:00:00`).getTime();
+    run = prev && Math.round((t - prev) / 86400000) === 1 ? run + 1 : 1;
+    best = Math.max(best, run);
+    prev = t;
+  }
+  return { count, todayActive, best: Math.max(best, count) };
+}
+
+function awardXp(amount) {
+  const before = levelInfo().level;
+  const d = day();
+  const goal = state.data.settings.dailyGoalXp;
+  const wasBelow = d.xp < goal;
+  d.xp += amount;
+  if (wasBelow && d.xp >= goal) emit('celebrate', { kind: 'goal' });
+  const after = levelInfo().level;
+  if (after > before) emit('celebrate', { kind: 'level', level: after });
+  checkAchievements();
+}
+
+export const ACHIEVEMENTS = [
+  { id: 'first-review', icon: 'cards', name: 'Primeiro cartão', desc: 'Revise o seu primeiro flashcard', test: (s) => s.reviews >= 1 },
+  { id: 'reviews-100', icon: 'layers', name: 'Centena', desc: '100 revisões feitas', test: (s) => s.reviews >= 100 },
+  { id: 'reviews-1000', icon: 'brain', name: 'Memória de elefante', desc: '1000 revisões feitas', test: (s) => s.reviews >= 1000 },
+  { id: 'streak-3', icon: 'flame', name: 'Aquecendo', desc: '3 dias seguidos', test: (s) => s.streak >= 3 },
+  { id: 'streak-7', icon: 'flame', name: 'Semana perfeita', desc: '7 dias seguidos', test: (s) => s.streak >= 7 },
+  { id: 'streak-30', icon: 'trophy', name: 'Imparável', desc: '30 dias seguidos', test: (s) => s.streak >= 30 },
+  { id: 'quiz-first', icon: 'quiz', name: 'Posto à prova', desc: 'Termine um quiz', test: (s) => s.quizzes >= 1 },
+  { id: 'quiz-perfect', icon: 'star', name: 'Nota máxima', desc: '100% em um quiz com 5+ perguntas', test: (s) => s.perfect },
+  { id: 'hours-10', icon: 'clock', name: 'Dez horas', desc: '10 horas de estudo registradas', test: (s) => s.seconds >= 36000 },
+  { id: 'cards-50', icon: 'sparkles', name: 'Colecionador', desc: '50 flashcards criados', test: (s) => s.cards >= 50 },
+  { id: 'level-5', icon: 'bolt', name: 'Nível 5', desc: 'Chegue ao nível 5', test: (s) => s.level >= 5 },
+];
+
+function checkAchievements() {
+  const d = state.data;
+  const snapshot = {
+    reviews: d.reviews.length,
+    streak: streak().count,
+    quizzes: d.quizAttempts.length,
+    perfect: d.quizAttempts.some((a) => a.total >= 5 && a.score === a.total),
+    seconds: Object.values(d.days).reduce((n, x) => n + (x.seconds || 0), 0),
+    cards: d.cards.length,
+    level: levelInfo().level,
+  };
+  for (const a of ACHIEVEMENTS) {
+    if (!d.achievements[a.id] && a.test(snapshot)) {
+      d.achievements[a.id] = Date.now();
+      emit('celebrate', { kind: 'achievement', achievement: a });
+    }
+  }
+}
+
+// ---------- Tempo de estudo ----------
+export function addStudySeconds(seconds, { path = null, subjectId = null } = {}) {
+  const d = day();
+  const minutesBefore = Math.floor(d.seconds / 60);
+  d.seconds += seconds;
+  const sid = subjectId || subjectOf(path);
+  if (sid) d.bySubject[sid] = (d.bySubject[sid] || 0) + seconds;
+  if (path) {
+    const meta = fileMeta(path, true);
+    meta.seconds = (meta.seconds || 0) + seconds;
+  }
+  const gained = Math.floor(d.seconds / 60) - minutesBefore;
+  if (gained > 0) awardXp(gained);
+  commit('time');
+}
+
+// ---------- Metadados de arquivos ----------
+export function fileMeta(path, create = false) {
+  const all = state.data.fileMeta;
+  if (!all[path] && create) all[path] = {};
+  return all[path] || {};
+}
+
+export function setFileMeta(path, patch) {
+  Object.assign(fileMeta(path, true), patch);
+  commit('fileMeta');
+}
+
+export function touchFile(path) {
+  fileMeta(path, true).lastOpened = Date.now();
+  commit('fileMeta');
+}
+
+export function recentFiles(limit = 8) {
+  const known = new Set(state.index);
+  return Object.entries(state.data.fileMeta)
+    .filter(([p, m]) => m.lastOpened && (known.size === 0 || known.has(p)))
+    .sort((a, b) => b[1].lastOpened - a[1].lastOpened)
+    .slice(0, limit)
+    .map(([p]) => p);
+}
+
+// ---------- Flashcards ----------
+export const topicOf = (card) => card.topic || (card.source ? stripExt(baseName(card.source)) : 'Geral');
+
+export function addCards(cards, { subjectId, source = null, origin = 'manual' }) {
+  const now = Date.now();
+  const existing = new Set(state.data.cards.filter((c) => c.subject === subjectId).map((c) => c.key));
+  let added = 0;
+  for (const c of cards) {
+    const type = c.type || 'basic';
+    const key = c.key || hashKey(`${type}|${c.front}`);
+    if (existing.has(key)) continue;
+    existing.add(key);
+    state.data.cards.push({
+      id: uid(), key, subject: subjectId, source, origin, type,
+      front: c.front, back: c.back, topic: c.topic || '', created: now, srs: newSrs(now),
+    });
+    added++;
+  }
+  if (added) { checkAchievements(); commit('cards'); }
+  return added;
+}
+
+export function updateCard(id, patch) {
+  const card = state.data.cards.find((c) => c.id === id);
+  if (!card) return;
+  Object.assign(card, patch);
+  if (patch.front) card.key = hashKey(`${card.type}|${card.front}`);
+  commit('cards');
+}
+
+export function deleteCards(ids) {
+  const set = new Set(ids);
+  state.data.cards = state.data.cards.filter((c) => !set.has(c.id));
+  commit('cards');
+}
+
+// Sincroniza os cartões escritos em uma nota (Q:/A:, ::, ==cloze==) preservando o agendamento dos que já existiam.
+export function syncNoteCards(path, parsed) {
+  const subjectId = subjectOf(path) || '_';
+  const mine = state.data.cards.filter((c) => c.origin === 'note' && c.source === path);
+  const byKey = new Map(mine.map((c) => [c.key, c]));
+  const keep = new Set();
+  let added = 0;
+  let changed = false;
+  const now = Date.now();
+  for (const p of parsed) {
+    keep.add(p.key);
+    const current = byKey.get(p.key);
+    if (current) {
+      if (current.back !== p.back || current.topic !== p.topic) { current.back = p.back; current.topic = p.topic; changed = true; }
+    } else {
+      state.data.cards.push({ id: uid(), key: p.key, subject: subjectId, source: path, origin: 'note', type: p.type,
+        front: p.front, back: p.back, topic: p.topic, created: now, srs: newSrs(now) });
+      added++;
+    }
+  }
+  const removed = mine.filter((c) => !keep.has(c.key));
+  if (removed.length) {
+    const gone = new Set(removed.map((c) => c.id));
+    state.data.cards = state.data.cards.filter((c) => !gone.has(c.id));
+  }
+  if (added || removed.length || changed) commit('cards');
+  return { added, removed: removed.length };
+}
+
+export const noteHasSyncedCards = (path) => state.data.cards.some((c) => c.origin === 'note' && c.source === path);
+
+export function dueCards({ subjectId = null, now = Date.now() } = {}) {
+  return state.data.cards.filter((c) => (!subjectId || c.subject === subjectId) && isDue(c.srs, now));
+}
+
+export function cardCounts(subjectId = null, now = Date.now()) {
+  const counts = { total: 0, due: 0, fresh: 0, learning: 0, mature: 0 };
+  for (const c of state.data.cards) {
+    if (subjectId && c.subject !== subjectId) continue;
+    counts.total++;
+    if (isDue(c.srs, now)) counts.due++;
+    if (c.srs.state === 'new') counts.fresh++;
+    else if (c.srs.state === 'review' && c.srs.interval >= 21) counts.mature++;
+    else counts.learning++;
+  }
+  return counts;
+}
+
+const GRADE_XP = { 1: 2, 2: 6, 3: 10, 4: 10 };
+
+// `cram`: prática livre de um cartão que não está agendado para hoje — conta para as
+// estatísticas mas não mexe no agendamento (exceto se o usuário errar).
+export function reviewCard(id, grade, { cram = false } = {}) {
+  const card = state.data.cards.find((c) => c.id === id);
+  if (!card) return null;
+  const now = Date.now();
+  if (!cram || grade === 1) card.srs = schedule(card.srs, grade, now);
+  state.data.reviews.push({ t: now, c: id, s: card.subject, tp: topicOf(card), g: grade });
+  const d = day();
+  d.reviews++;
+  if (grade > 1) d.correct++;
+  awardXp(GRADE_XP[grade] || 0);
+  commit('review');
+  return card;
+}
+
+// ---------- Quizzes ----------
+export function addQuiz({ title, subjectId, source = null, questions, origin = 'ai' }) {
+  const quiz = {
+    id: uid(), title: title || 'Quiz', subject: subjectId, source, origin, created: Date.now(),
+    questions: questions.map((q) => ({ id: uid(), ...q })),
+  };
+  state.data.quizzes.unshift(quiz);
+  commit('quizzes');
+  return quiz;
+}
+
+export function deleteQuiz(id) {
+  state.data.quizzes = state.data.quizzes.filter((q) => q.id !== id);
+  commit('quizzes');
+}
+
+export function recordQuizAnswer(quiz, question, correct) {
+  const d = day();
+  d.quizQ++;
+  if (correct) d.quizCorrect++;
+  awardXp(correct ? 12 : 3);
+  commit('quiz');
+}
+
+export function recordQuizAttempt(quiz, answers) {
+  const score = answers.filter((a) => a.correct).length;
+  state.data.quizAttempts.push({
+    t: Date.now(), quizId: quiz.id, title: quiz.title, subject: quiz.subject, score, total: answers.length,
+    answers: answers.map((a) => ({ topic: a.topic || quiz.title, correct: a.correct })),
+  });
+  checkAchievements();
+  commit('quiz');
+  return { score, total: answers.length };
+}
+
+// Quiz local a partir de flashcards: as respostas de outros cartões servem de distratores.
+export function buildQuizFromCards(subjectId, count = 10) {
+  const pool = state.data.cards.filter((c) => c.subject === subjectId && c.type === 'basic' && c.back.length <= 220);
+  if (pool.length < 4) return null;
+  const shuffled = shuffle([...pool]);
+  // Dá prioridade aos cartões com mais falhas.
+  shuffled.sort((a, b) => (b.srs.lapses || 0) - (a.srs.lapses || 0));
+  const chosen = shuffle(shuffled.slice(0, Math.min(count, shuffled.length)));
+  const questions = chosen.map((card) => {
+    const others = shuffle(pool.filter((c) => c.id !== card.id && c.back !== card.back));
+    const sameTopic = others.filter((c) => topicOf(c) === topicOf(card));
+    const distractors = [...new Set([...sameTopic, ...others].map((c) => c.back))].slice(0, 3);
+    const options = shuffle([card.back, ...distractors]);
+    return { q: card.front, options, answer: options.indexOf(card.back), explain: '', topic: topicOf(card), cardId: card.id };
+  }).filter((q) => q.options.length >= 2);
+  return { title: `Prática · ${subject(subjectId).name}`, subject: subjectId, questions, transient: true, id: `local-${uid()}` };
+}
+
+export function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+// ---------- Análise: domínio e pontos fracos ----------
+// Junta revisões de flashcards e respostas de quiz por (cadeira, tema).
+export function topicStats({ subjectId = null, sinceDays = 60 } = {}) {
+  const since = Date.now() - sinceDays * 86400000;
+  const map = new Map();
+  const get = (s, tp) => {
+    const key = `${s}\u0000${tp}`;
+    if (!map.has(key)) map.set(key, { subject: s, topic: tp, total: 0, correct: 0, lapses: 0, cards: 0, last: 0 });
+    return map.get(key);
+  };
+  for (const r of state.data.reviews) {
+    if (r.t < since || (subjectId && r.s !== subjectId)) continue;
+    const e = get(r.s, r.tp);
+    e.total++;
+    if (r.g > 1) e.correct++;
+    e.last = Math.max(e.last, r.t);
+  }
+  for (const a of state.data.quizAttempts) {
+    if (a.t < since || (subjectId && a.subject !== subjectId)) continue;
+    for (const ans of a.answers) {
+      const e = get(a.subject, ans.topic);
+      e.total++;
+      if (ans.correct) e.correct++;
+      e.last = Math.max(e.last, a.t);
+    }
+  }
+  for (const c of state.data.cards) {
+    if (subjectId && c.subject !== subjectId) continue;
+    const key = `${c.subject}\u0000${topicOf(c)}`;
+    if (!map.has(key)) continue;
+    const e = map.get(key);
+    e.cards++;
+    e.lapses += c.srs.lapses || 0;
+  }
+  return [...map.values()].map((e) => ({ ...e, accuracy: e.total ? e.correct / e.total : 0 }));
+}
+
+export function weakTopics({ subjectId = null, limit = 6, minAttempts = 3 } = {}) {
+  return topicStats({ subjectId })
+    .filter((e) => e.total >= minAttempts && e.accuracy < 0.8)
+    // Menos acerto primeiro; em empate, mais tentativas (mais evidência) primeiro.
+    .sort((a, b) => a.accuracy - b.accuracy || b.total - a.total)
+    .slice(0, limit);
+}
+
+// Domínio de uma cadeira (0..1) ou null se ainda não há dados:
+// maturidade dos cartões (intervalo até 21 dias) e acerto recente em quizzes.
+export function mastery(subjectId) {
+  const cards = state.data.cards.filter((c) => c.subject === subjectId);
+  const seen = cards.filter((c) => c.srs.state !== 'new');
+  const attempts = state.data.quizAttempts.filter((a) => a.subject === subjectId).slice(-8);
+  let cardScore = null;
+  if (seen.length) {
+    const maturity = seen.reduce((n, c) => n + Math.min(1, (c.srs.interval || 0) / 21), 0) / seen.length;
+    cardScore = maturity * (seen.length / cards.length);
+  }
+  let quizScore = null;
+  if (attempts.length) {
+    const total = attempts.reduce((n, a) => n + a.total, 0);
+    quizScore = total ? attempts.reduce((n, a) => n + a.score, 0) / total : null;
+  }
+  if (cardScore == null && quizScore == null) return null;
+  if (cardScore == null) return quizScore;
+  if (quizScore == null) return cardScore;
+  return 0.6 * cardScore + 0.4 * quizScore;
+}
+
+export function retention(days = 30) {
+  const since = Date.now() - days * 86400000;
+  let total = 0;
+  let ok = 0;
+  for (const r of state.data.reviews) {
+    if (r.t < since) continue;
+    total++;
+    if (r.g > 1) ok++;
+  }
+  return total ? ok / total : null;
+}
+
+export function secondsInLastDays(n, subjectId = null) {
+  let total = 0;
+  const d = new Date();
+  for (let i = 0; i < n; i++) {
+    const rec = state.data.days[dayKey(d)];
+    if (rec) total += subjectId ? (rec.bySubject?.[subjectId] || 0) : (rec.seconds || 0);
+    d.setDate(d.getDate() - 1);
+  }
+  return total;
+}

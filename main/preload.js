@@ -31,6 +31,11 @@ contextBridge.exposeInMainWorld('lumen', {
     reveal: (rel) => invoke('shell:reveal', rel),
     external: (url) => invoke('shell:external', url),
   },
+  zip: {
+    list: (rel) => invoke('zip:list', rel),
+    readText: (rel, entry) => invoke('zip:readText', rel, entry),
+  },
+  agent: { info: () => invoke('agent:info') },
   ai: {
     status: () => invoke('ai:status'),
     generate: (opts) => invoke('ai:generate', opts),

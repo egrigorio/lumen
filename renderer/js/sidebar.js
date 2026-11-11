@@ -11,6 +11,7 @@ const NAV = [
   { name: 'cards', label: 'Flashcards', icon: 'cards' },
   { name: 'quiz', label: 'Quizzes', icon: 'quiz' },
   { name: 'stats', label: 'Progresso', icon: 'chart' },
+  { name: 'agent', label: 'Agente de IA', icon: 'sparkles' },
 ];
 
 const expanded = new Set((() => { try { return JSON.parse(localStorage.getItem('lumen.expanded') || '[]'); } catch { return []; } })());

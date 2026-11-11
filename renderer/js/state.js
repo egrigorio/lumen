@@ -275,6 +275,64 @@ export function syncNoteCards(path, parsed) {
   return { added, removed: removed.length };
 }
 
+// Cartões vindos de um conjunto JSON (<cadeira>/lumen/*.flashcards.json). O arquivo é o dono:
+// o que sai do arquivo sai do baralho; o agendamento dos que continuam é preservado.
+export function syncFileCards(file, { subjectId, source = null, cards }) {
+  const mine = state.data.cards.filter((c) => c.origin === 'file' && c.file === file);
+  const byKey = new Map(mine.map((c) => [c.key, c]));
+  const foreign = new Set(state.data.cards.filter((c) => c.subject === subjectId && !(c.origin === 'file' && c.file === file)).map((c) => c.key));
+  const keep = new Set();
+  const now = Date.now();
+  let added = 0;
+  let changed = false;
+  for (const p of cards) {
+    const key = hashKey(`basic|${p.front}`);
+    if (keep.has(key)) continue;
+    keep.add(key);
+    const current = byKey.get(key);
+    if (current) {
+      if (current.back !== p.back || current.topic !== p.topic || current.source !== (source || file) || current.subject !== subjectId) {
+        Object.assign(current, { back: p.back, topic: p.topic, source: source || file, subject: subjectId });
+        changed = true;
+      }
+    } else if (!foreign.has(key)) {
+      state.data.cards.push({ id: uid(), key, subject: subjectId, source: source || file, file, origin: 'file', type: 'basic',
+        front: p.front, back: p.back, topic: p.topic, created: now, srs: newSrs(now) });
+      added++;
+    }
+  }
+  const gone = new Set(mine.filter((c) => !keep.has(c.key)).map((c) => c.id));
+  if (gone.size) state.data.cards = state.data.cards.filter((c) => !gone.has(c.id));
+  if (added || gone.size || changed) { checkAchievements(); commit('cards'); }
+  return { added, removed: gone.size };
+}
+
+export function syncFileQuiz(file, { subjectId, source = null, title, questions }) {
+  const existing = state.data.quizzes.find((q) => q.origin === 'file' && q.file === file);
+  const signature = JSON.stringify([title, source, subjectId, questions]);
+  if (existing) {
+    if (existing.signature === signature) return { added: 0, updated: false };
+    Object.assign(existing, { title, subject: subjectId, source: source || file, signature, questions: questions.map((q) => ({ id: uid(), ...q })) });
+    commit('quizzes');
+    return { added: 0, updated: true };
+  }
+  state.data.quizzes.unshift({ id: uid(), title, subject: subjectId, source: source || file, file, origin: 'file', created: Date.now(), signature,
+    questions: questions.map((q) => ({ id: uid(), ...q })) });
+  commit('quizzes');
+  return { added: 1, updated: false };
+}
+
+// Conjuntos cujo arquivo JSON deixou de existir saem do app (o histórico de revisões fica).
+export function pruneStudyFiles(existingFiles) {
+  const alive = new Set(existingFiles);
+  const cardsBefore = state.data.cards.length;
+  const quizzesBefore = state.data.quizzes.length;
+  state.data.cards = state.data.cards.filter((c) => c.origin !== 'file' || alive.has(c.file));
+  state.data.quizzes = state.data.quizzes.filter((q) => q.origin !== 'file' || alive.has(q.file));
+  if (state.data.cards.length !== cardsBefore) commit('cards');
+  if (state.data.quizzes.length !== quizzesBefore) commit('quizzes');
+}
+
 export const noteHasSyncedCards = (path) => state.data.cards.some((c) => c.origin === 'note' && c.source === path);
 
 export function dueCards({ subjectId = null, now = Date.now() } = {}) {

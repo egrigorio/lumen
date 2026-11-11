@@ -131,6 +131,7 @@ function buildQueue(params) {
   const now = Date.now();
   let pool = state.data.cards.filter((c) => (!params.subject || c.subject === params.subject)
     && (!params.source || c.source === params.source)
+    && (!params.file || c.file === params.file)
     && (!params.topic || topicOf(c) === params.topic));
   if (!params.cram) pool = pool.filter((c) => isDue(c.srs, now));
   const learning = pool.filter((c) => c.srs.state === 'learning' || c.srs.state === 'relearning');

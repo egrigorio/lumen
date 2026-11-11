@@ -36,14 +36,20 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 | `main/vault.js` | Acesso ao vault: listar, ler, gravar notas, índice, busca de texto, backlinks, watcher |
 | `main/store.js` | Persistência: um JSON (`lumen-data.json`) em `userData`, escrita atômica com debounce |
 | `main/ai.js` | Geração de flashcards/quizzes chamando o Claude Code CLI (`claude -p --json-schema`) |
+| `main/zip.js` | Leitura de arquivos .zip (yauzl): listar entradas, abrir uma entrada, ler texto |
 | `main/preload.js` | Ponte `window.lumen` (contextIsolation + sandbox) |
+| `mcp/server.js` | Servidor MCP por stdio, sem dependências; roda fora do app (ver "Agentes de IA") |
+| `mcp/format.js` | Formato e validação dos conjuntos de estudo em JSON (CommonJS) |
 | `renderer/js/state.js` | Fonte de verdade no renderer: mutações, XP, sequência, domínio, pontos fracos |
 | `renderer/js/router.js` | Rotas (`view` ou `file`), abas, histórico |
 | `renderer/js/app.js` | Shell, atalhos, comandos de menu, contador automático de tempo, pomodoro |
 | `renderer/js/sidebar.js` | Navegação e árvore de arquivos (carregada pasta a pasta) |
 | `renderer/js/viewer.js` | Leitor/editor por tipo de arquivo + inspetor lateral |
 | `renderer/js/md.js` | Markdown → HTML sanitizado (marked, DOMPurify, highlight.js, KaTeX, wikilinks) |
-| `renderer/js/views/*` | Início, Flashcards/Revisão, Quizzes, Progresso, Configurações |
+| `renderer/js/viewer-extra.js` | Visualizador de .zip e pré-visualização de conjuntos JSON |
+| `renderer/js/studyfiles.js` | Importa e sincroniza `*.flashcards.json` / `*.quiz.json` do vault |
+| `renderer/js/agent-prompts.js` | Prompts prontos para colar em agentes (onboarding e geração) |
+| `renderer/js/views/*` | Início, Flashcards/Revisão, Quizzes, Progresso, Agente de IA, Configurações |
 | `renderer/js/lib/*` | Módulos puros e testados: `srs.js`, `cards-parser.js`, `filetypes.js`, `icons.js`, `ipynb.js` |
 | `renderer/styles/app.css` | Todo o CSS; tokens em `:root`, tema escuro via `prefers-color-scheme` |
 
@@ -57,6 +63,7 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 
 - `lumen://app/…` serve `renderer/` e algumas pastas de `node_modules` (lista `APP_ALLOWED` em `main.js`). Ao adicionar uma biblioteca ao renderer, inclua a pasta ali.
 - `lumen://vault/<caminho relativo>` serve arquivos do vault com suporte a `Range` (necessário para vídeo e PDF).
+- `lumen://zip/<caminho do .zip>?entry=<nome>` serve uma entrada de um zip (sem `Range`).
 
 ## Regras e decisões
 
@@ -71,6 +78,17 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 - "Prática livre" (`cram`) registra a revisão nas estatísticas, mas só reagenda o cartão se a resposta for "Errei".
 - Tempo de estudo: a cada 15 s, só conta se a janela está em foco e o sistema teve atividade nos últimos 120 s (`powerMonitor`), e só em arquivo aberto, revisão ou quiz.
 - Geração com IA envia o conteúdo do arquivo à Anthropic: há aviso de consentimento na primeira vez. Depende de o usuário ter o `claude` CLI instalado **e autenticado** (`claude` → `/login`).
+
+## Agentes de IA (MCP e conjuntos JSON)
+
+O caminho principal para criar flashcards e quizzes é o agente do usuário, não o app:
+
+- **Conjuntos de estudo** são arquivos JSON no vault, em `<cadeira>/lumen/<nome>.flashcards.json` e `<nome>.quiz.json` (o sufixo define o tipo; a cadeira é a pasta de primeiro nível). Formato em `mcp/format.js`. Qualquer agente que escreva arquivos consegue criá-los, com ou sem MCP.
+- `studyfiles.js` importa todos no arranque e a cada mudança do vault. O arquivo é o dono: cartões têm `origin: 'file'` e `file: <caminho>`; o que sai do JSON sai do baralho, e o agendamento dos que ficam é preservado (chave = hash da frente). Quizzes são atualizados no lugar (mesmo `id`, para manter o histórico). Apagar o JSON remove o conjunto. Com o índice vazio (vault indisponível) nada é apagado.
+- A validação existe em dois lugares (`mcp/format.js` em CommonJS e `studyfiles.js` em ESM). **Mantenha os dois em sincronia.**
+- **Servidor MCP** (`mcp/server.js`): JSON-RPC por stdio escrito à mão, sem dependências, para rodar com o próprio binário do app (`ELECTRON_RUN_AS_NODE=1`). No app empacotado fica em `Contents/Resources/mcp/` (via `extraResources`, fora do asar). Lê `lumen-data.json` só para leitura (pasta de estudo, nomes das cadeiras, pontos fracos) e escreve apenas os JSON de conjuntos. Ferramentas: `lumen_overview`, `lumen_list_files`, `lumen_read_file`, `lumen_search`, `lumen_list_study_sets`, `lumen_create_flashcards`, `lumen_create_quiz`. Só escreva em stdout mensagens do protocolo.
+- A tela **Agente de IA** (`views/agent.js`) mostra o comando/configuração por cliente (dados de `agent:info` no main) e a mensagem de onboarding.
+- "Gerar flashcards/quiz" abre um diálogo que monta um **prompt para colar no agente**. A geração direta pelo CLI (`main/ai.js`) continua como botão secundário "Gerar direto".
 
 ## Formatos de flashcard reconhecidos em notas
 
@@ -88,6 +106,7 @@ O tema do cartão é o título Markdown mais próximo acima dele.
 ## Pendências e ideias
 
 - Geração com Claude ainda não foi validada de ponta a ponta (o CLI não estava autenticado na máquina de desenvolvimento).
-- Sem pré-visualização para `.docx`/`.pptx` (abre na app padrão).
+- Sem pré-visualização para `.docx`/`.pptx` (abre na app padrão). Só `.zip` é visualizado; `.7z`/`.rar`/`.tar` não.
+- O servidor MCP foi testado por stdio (testes automatizados), mas ainda não dentro de um cliente real (Claude Code, Claude Desktop, Cursor).
 - Mudar a lista de pastas ocultas exige reabrir o app.
 - Ideias: grafo de notas, importação de baralhos `.apkg`, anotações em PDF, modo exame cronometrado, ícone próprio e build assinado.

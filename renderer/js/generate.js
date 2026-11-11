@@ -1,8 +1,10 @@
-// Diálogo "Gerar flashcards / quiz" a partir de um arquivo, usando o Claude Code CLI local.
+// Diálogo "Gerar flashcards / quiz": monta um prompt para colar no agente de IA do usuário
+// (que cria um conjunto JSON importado automaticamente) e, opcionalmente, gera direto com o Claude Code CLI.
 import { h, clear, ico, modal, toast, uid, baseName } from './dom.js';
 import { state, subjectOf, subject, addCards, addQuiz, updateSettings } from './state.js';
 import { openView } from './router.js';
 import { renderMarkdown } from './md.js';
+import { generatePrompt, copyText } from './agent-prompts.js';
 
 const api = window.lumen;
 
@@ -20,13 +22,6 @@ export function openGenerate({ path, kind = 'cards' }) {
     onClose: () => { if (jobId) api.ai.cancel(jobId); },
   });
 
-  if (!state.ai.available) {
-    body.append(h('p', null, 'A geração automática usa o Claude Code instalado neste Mac, mas o comando ', h('code', null, 'claude'), ' não foi encontrado.'),
-      h('p', { class: 'muted' }, 'Você pode criar cartões à mão em Flashcards, ou escrevê-los em uma nota com "Pergunta :: Resposta".'));
-    footer.append(h('button', { class: 'btn primary', onClick: () => m.close() }, 'OK'));
-    return;
-  }
-
   const count = h('select', { class: 'select' }, (kind === 'cards' ? [8, 12, 20, 30] : [5, 10, 15, 20]).map((n) =>
     h('option', { value: n, selected: n === (kind === 'cards' ? 12 : 10) }, `${n} ${kind === 'cards' ? 'cartões' : 'perguntas'}`)));
   const language = h('select', { class: 'select' },
@@ -34,21 +29,43 @@ export function openGenerate({ path, kind = 'cards' }) {
   const focus = h('input', { class: 'input', placeholder: 'Opcional — ex.: "capítulo 3", "configurações", "perguntas de prova"' });
   const remember = h('input', { type: 'checkbox' });
 
+  const promptBox = h('textarea', { class: 'textarea prompt-box', rows: 9, readOnly: true, 'aria-label': 'Prompt para o agente' });
+  const currentPrompt = () => generatePrompt({ kind, path, count: Number(count.value), focus: focus.value.trim(), language: language.value, vaultPath: state.data.settings.vaultPath });
+  const refreshPrompt = () => { promptBox.value = currentPrompt(); };
+  for (const el of [count, language]) el.addEventListener('change', refreshPrompt);
+  focus.addEventListener('input', refreshPrompt);
+
   const form = () => {
+    refreshPrompt();
     clear(body).append(
       h('div', { class: 'gen-source' }, ico('file-text', 16), h('div', null, h('strong', null, name), h('div', { class: 'muted small' }, `${subject(sid).emoji} ${subject(sid).name}`))),
       h('div', { class: 'row gap' },
         h('label', { class: 'field grow' }, h('span', null, 'Quantidade'), count),
-        h('label', { class: 'field grow' }, h('span', null, 'Idioma'), language)),
+        h('label', { class: 'field grow' }, h('span', null, 'Língua'), language)),
       h('label', { class: 'field' }, h('span', null, 'Foco'), focus),
-      !state.data.settings.aiConsent && h('div', { class: 'notice' }, ico('info', 16),
-        h('div', null,
-          h('p', null, 'O conteúdo deste arquivo será enviado à Anthropic através do seu Claude Code para gerar o material. Evite arquivos com dados pessoais.'),
-          h('label', { class: 'check' }, remember, 'Não voltar a avisar'))),
+      h('label', { class: 'field' }, h('span', null, 'Prompt para o seu agente'), promptBox),
+      h('p', { class: 'muted small' }, 'Copie e cole no seu agente de IA (Claude Code, Claude Desktop, Cursor…). Quando ele terminar, o conjunto aparece aqui sozinho. ',
+        h('a', { class: 'inline-link', onClick: () => { m.close(); openView('agent'); } }, 'Conectar um agente')),
     );
     clear(footer).append(
-      h('button', { class: 'btn', onClick: () => m.close() }, 'Cancelar'),
-      h('button', { class: 'btn primary', onClick: run }, ico('sparkles', 13), 'Gerar'));
+      state.ai.available && h('button', { class: 'btn', title: 'Usa o Claude Code deste Mac; exige "claude" autenticado', onClick: confirmDirect }, ico('sparkles', 13), 'Gerar direto'),
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'btn', onClick: () => m.close() }, 'Fechar'),
+      h('button', { class: 'btn primary', autofocus: true, onClick: async () => {
+        if (await copyText(currentPrompt())) toast('Prompt copiado. Cole no seu agente.', { kind: 'success' });
+        else { promptBox.focus(); promptBox.select(); toast('Não foi possível copiar; selecione o texto e use ⌘C.', { kind: 'error' }); }
+      } }, ico('copy', 13), 'Copiar prompt'));
+  };
+
+  // A geração direta envia o conteúdo do arquivo à Anthropic: pede confirmação na primeira vez.
+  const confirmDirect = () => {
+    if (state.data.settings.aiConsent) return run();
+    clear(body).append(h('div', { class: 'notice' }, ico('info', 16),
+      h('div', null,
+        h('p', null, 'O conteúdo deste arquivo será enviado à Anthropic através do seu Claude Code para gerar o material. Evite arquivos com dados pessoais.'),
+        h('label', { class: 'check' }, remember, 'Não avisar de novo'))));
+    clear(footer).append(h('button', { class: 'btn', onClick: form }, 'Voltar'), h('button', { class: 'btn primary', onClick: run }, 'Continuar'));
+    return undefined;
   };
 
   const run = async () => {

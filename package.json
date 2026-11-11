@@ -1,13 +1,14 @@
 {
   "name": "lumen",
   "productName": "Lumen",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Super app de estudo: arquivos, notas, flashcards, quizzes e progresso",
   "main": "main/main.js",
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.mjs",
-    "dist": "electron-builder --mac dir"
+    "dist": "electron-builder --mac dir",
+    "mcp": "node mcp/server.js"
   },
   "build": {
     "appId": "local.lumen.study",
@@ -18,8 +19,15 @@
     "files": [
       "main/**",
       "renderer/**",
+      "mcp/**",
       "node_modules/**",
       "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "mcp",
+        "to": "mcp"
+      }
     ]
   },
   "license": "UNLICENSED",
@@ -30,7 +38,8 @@
     "highlight.js": "^11.12.0",
     "katex": "^0.19.1",
     "marked": "^18.2.0",
-    "pdfjs-dist": "^6.5.438"
+    "pdfjs-dist": "^6.5.438",
+    "yauzl": "^3.4.0"
   },
   "devDependencies": {
     "electron": "^45.3.0",

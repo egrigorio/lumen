@@ -7,6 +7,8 @@ import { renderNotebook } from './lib/ipynb.js';
 import { parseCards } from './lib/cards-parser.js';
 import { renderMarkdown, outlineOf, highlight, sanitize } from './md.js';
 import { openGenerate } from './generate.js';
+import { zipView, studySetView } from './viewer-extra.js';
+import { studyKind } from './studyfiles.js';
 
 const api = window.lumen;
 const GENERATABLE = ['markdown', 'pdf', 'text', 'code', 'notebook'];
@@ -252,7 +254,7 @@ function renderInspector(root, path, kind, info, ctx) {
   } else if (synced) {
     cardBits.push(h('p', { class: 'muted small' }, 'Sincronizado com a nota: editar a nota atualiza os cartões.'));
   }
-  if (GENERATABLE.includes(kind)) {
+  if (GENERATABLE.includes(kind) && !studyKind(path)) {
     cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'cards' }) }, ico('sparkles', 12), 'Gerar flashcards'));
     cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'quiz' }) }, ico('quiz', 12), 'Gerar quiz'));
   }
@@ -305,7 +307,9 @@ export function renderFile(container, path, inspectorRoot) {
     try {
       info = await api.vault.stat(path);
       touchFile(path);
-      if (kind === 'markdown') await noteView(body, path, ctx);
+      if (studyKind(path)) await studySetView(body, path, studyKind(path));
+      else if (/\.zip$/i.test(name)) await zipView(body, path);
+      else if (kind === 'markdown') await noteView(body, path, ctx);
       else if (kind === 'pdf') pdfView(body, path);
       else if (kind === 'image') body.append(h('div', { class: 'media-view' }, h('img', { src: vaultUrl(path), alt: name })));
       else if (kind === 'video') body.append(h('div', { class: 'media-view' }, h('video', { src: vaultUrl(path), controls: true })));

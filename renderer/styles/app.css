@@ -576,3 +576,44 @@ details.card summary { font-weight: 500; cursor: default; }
 
 @media (max-width: 1080px) { .hero { grid-template-columns: 1fr 1fr; } .hero-goal { grid-column: 1 / -1; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ---------- Zip ---------- */
+.zip-view { display: flex; height: 100%; }
+.zip-side { width: 290px; flex: none; border-right: 0.5px solid var(--border); overflow-y: auto; background: var(--bg-2); }
+.zip-list { display: flex; flex-direction: column; padding: 8px; gap: 1px; }
+.zip-row { display: flex; align-items: center; gap: 7px; height: 26px; padding-right: 8px; border: 0; background: none; border-radius: 6px; text-align: left; color: var(--text); min-width: 0; }
+.zip-row .ico { color: var(--text-2); }
+.zip-row.dir { color: var(--text-2); font-weight: 500; }
+.zip-row.dir .ico { color: var(--accent); }
+button.zip-row:hover { background: var(--hover); }
+.zip-row.active { background: var(--accent); color: var(--on-accent); }
+.zip-row.active .ico, .zip-row.active .muted { color: rgba(255, 255, 255, 0.85); }
+.zip-preview { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.zip-preview-head { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border-bottom: 0.5px solid var(--border); flex: none; min-width: 0; }
+.zip-preview-head strong { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.zip-preview-body { flex: 1; min-height: 0; overflow: auto; }
+.zip-preview-body.flush { overflow: hidden; }
+
+/* ---------- Conjuntos de estudo e agente ---------- */
+.set-head { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+.set-head h1 { font-size: 20px; font-weight: 700; }
+.set-head .link-row { padding-left: 0; margin-top: 2px; }
+.gen-list.tall { max-height: none; overflow: visible; }
+.set-question summary { display: flex; align-items: baseline; gap: 8px; list-style: none; flex: 1; }
+.set-question summary::-webkit-details-marker { display: none; }
+.set-question { display: block; }
+.set-options { margin: 8px 0 4px; padding-left: 28px; user-select: text; }
+.set-options li.ok { font-weight: 600; }
+.prompt-box { font: 12px/1.5 var(--mono); resize: vertical; white-space: pre-wrap; }
+.inline-link { color: var(--accent-text); cursor: pointer; }
+.inline-link:hover { text-decoration: underline; }
+.code-block { position: relative; background: var(--bg-2); border-radius: 9px; box-shadow: 0 0 0 0.5px var(--border); margin: 8px 0; }
+.code-block pre { margin: 0; padding: 12px 14px; padding-right: 90px; overflow-x: auto; font: 12px/1.55 var(--mono); user-select: text; white-space: pre-wrap; overflow-wrap: anywhere; }
+.code-block .btn { position: absolute; top: 8px; right: 8px; }
+.step { display: flex; gap: 14px; align-items: flex-start; }
+.step-num { width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font: 700 14px var(--font-rounded); display: flex; align-items: center; justify-content: center; flex: none; }
+.step-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.step-body > * { max-width: 100%; }
+.step-body .card-title { font-size: 15px; margin: 3px 0 0; }
+.step-body .code-block, .step-body .textarea, .step-body .list, .step-body .notice { width: 100%; margin: 0; }
+.examples { margin: 0; padding-left: 18px; color: var(--text); user-select: text; display: flex; flex-direction: column; gap: 4px; }

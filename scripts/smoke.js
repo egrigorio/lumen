@@ -21,6 +21,8 @@ module.exports = async ({ win, app }) => {
       }
     } catch (err) { console.log(`[${step.name}] ERRO`, err.message); }
     await sleep(step.wait || 700);
+    // Força um novo quadro: sem isso a captura pode devolver a tela do passo anterior.
+    if (step.shot !== false) { win.webContents.invalidate(); await sleep(250); }
     if (step.shot !== false) fs.writeFileSync(path.join(out, `${step.name}.png`), (await win.webContents.capturePage()).toPNG());
   }
   app.quit();

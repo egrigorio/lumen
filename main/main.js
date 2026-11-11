@@ -6,6 +6,7 @@ const { Readable } = require('node:stream');
 const { Store } = require('./store');
 const { Vault } = require('./vault');
 const { AI } = require('./ai');
+const zip = require('./zip');
 
 const APP_ROOT = path.join(__dirname, '..');
 // Pastas servidas em lumen://app/… (interface e bibliotecas do renderer).
@@ -76,6 +77,17 @@ function registerProtocol() {
       if (url.hostname === 'vault') {
         if (vault.isIgnored(rel)) return new Response('Proibido', { status: 403 });
         return serveFile(vault.resolve(rel), request);
+      }
+      if (url.hostname === 'zip') {
+        // lumen://zip/<caminho do .zip no vault>?entry=<nome da entrada>
+        if (vault.isIgnored(rel)) return new Response('Proibido', { status: 403 });
+        const entry = url.searchParams.get('entry') || '';
+        const { stream, size } = await zip.openEntry(vault.resolve(rel), entry);
+        const ext = path.extname(entry).slice(1).toLowerCase();
+        return new Response(Readable.toWeb(stream), {
+          status: 200,
+          headers: { 'content-type': MIME[ext] || 'application/octet-stream', 'content-length': String(size), 'cache-control': 'no-cache' },
+        });
       }
       return new Response('Não encontrado', { status: 404 });
     } catch (err) {
@@ -168,6 +180,7 @@ function buildMenu() {
         { label: 'Flashcards', accelerator: 'Cmd+2', click: cmd('go-cards') },
         { label: 'Quizzes', accelerator: 'Cmd+3', click: cmd('go-quiz') },
         { label: 'Progresso', accelerator: 'Cmd+4', click: cmd('go-stats') },
+        { label: 'Agente de IA', accelerator: 'Cmd+5', click: cmd('go-agent') },
         { type: 'separator' },
         { label: 'Mostrar/ocultar barra lateral', accelerator: 'Cmd+\\', click: cmd('toggle-sidebar') },
         { label: 'Mostrar/ocultar inspetor', accelerator: 'Cmd+Alt+I', click: cmd('toggle-inspector') },
@@ -238,6 +251,22 @@ function registerIpc() {
   handle('shell:open', (rel) => shell.openPath(vault.resolve(rel)));
   handle('shell:reveal', (rel) => shell.showItemInFolder(vault.resolve(rel)));
   handle('shell:external', (url) => (/^https?:|^mailto:/.test(url) ? shell.openExternal(url) : null));
+
+  handle('zip:list', (rel) => zip.listEntries(vault.resolve(rel)));
+  handle('zip:readText', (rel, entry) => zip.readEntryText(vault.resolve(rel), entry));
+
+  // Dados para ligar um agente de IA ao servidor MCP do Lumen. O próprio binário do app
+  // executa o servidor (ELECTRON_RUN_AS_NODE), então não é preciso ter Node instalado.
+  handle('agent:info', () => {
+    const serverPath = app.isPackaged ? path.join(process.resourcesPath, 'mcp', 'server.js') : path.join(APP_ROOT, 'mcp', 'server.js');
+    return {
+      command: process.execPath,
+      args: [serverPath],
+      env: { ELECTRON_RUN_AS_NODE: '1', LUMEN_DATA: store.file },
+      serverExists: fs.existsSync(serverPath),
+      vaultPath: store.data.settings.vaultPath,
+    };
+  });
 
   handle('ai:status', () => ai.status());
   handle('ai:generate', (opts) => ai.generate({ ...opts, absPath: vault.resolve(opts.path), model: store.data.settings.aiModel || 'haiku' }));

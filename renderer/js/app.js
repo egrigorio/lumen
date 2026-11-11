@@ -10,6 +10,8 @@ import { renderCards, renderReview, openCardEditor } from './views/cards.js';
 import { renderQuizList, renderQuizRun } from './views/quiz.js';
 import { renderStats } from './views/stats.js';
 import { renderSettings, chooseVault } from './views/settings.js';
+import { renderAgent } from './views/agent.js';
+import { initStudyFiles } from './studyfiles.js';
 import { kindOf } from './lib/filetypes.js';
 
 const api = window.lumen;
@@ -21,8 +23,9 @@ const VIEWS = {
   'quiz-run': renderQuizRun,
   stats: renderStats,
   settings: renderSettings,
+  agent: renderAgent,
 };
-const VIEW_TITLES = { home: 'Início', cards: 'Flashcards', review: 'Revisão', quiz: 'Quizzes', 'quiz-run': 'Quiz', stats: 'Progresso', settings: 'Configurações' };
+const VIEW_TITLES = { home: 'Início', cards: 'Flashcards', review: 'Revisão', quiz: 'Quizzes', 'quiz-run': 'Quiz', stats: 'Progresso', settings: 'Configurações', agent: 'Agente de IA' };
 const TICK_SECONDS = 15;
 const IDLE_LIMIT = 120;
 
@@ -146,6 +149,7 @@ function handleCommand(id) {
     case 'go-cards': return openView('cards');
     case 'go-quiz': return openView('quiz');
     case 'go-stats': return openView('stats');
+    case 'go-agent': return openView('agent');
     case 'toggle-sidebar': return toggleSidebar();
     case 'toggle-inspector': return toggleInspector();
     case 'toggle-edit': return current?.toggleEdit?.();
@@ -198,6 +202,7 @@ async function main() {
   root.append(els.sidebar, h('main', { id: 'main' }, toolbar, h('div', { id: 'stage' }, els.content, els.inspector)));
 
   await initSidebar(els.sidebar);
+  await initStudyFiles();
   // Abas de arquivos que deixaram de existir são descartadas.
   if (store.state.index.length) ui.tabs = ui.tabs.filter((p) => store.state.index.includes(p));
 

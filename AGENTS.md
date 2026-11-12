@@ -14,7 +14,7 @@ Idioma da interface e dos comentários: **português do Brasil**, tratamento "vo
 npm install
 npm start        # abre o app
 npm test         # testes dos módulos puros (node --test)
-npm run dist     # gera Lumen.app em dist/ (electron-builder, sem assinatura)
+npm run dist     # gera Lumen.app em dist/ (electron-builder, sem assinatura) e grava main/build-info.json
 ```
 
 Teste de fumaça com capturas de tela (não usa os dados reais do usuário):
@@ -36,6 +36,7 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 | `main/vault.js` | Acesso ao vault: listar, ler, gravar notas, índice, busca de texto, backlinks, watcher |
 | `main/store.js` | Persistência: um JSON (`lumen-data.json`) em `userData`, escrita atômica com debounce |
 | `main/ai.js` | Geração de flashcards/quizzes chamando o Claude Code CLI (`claude -p --json-schema`) |
+| `main/updater.js` | Atualização automática: compara o commit do build com o GitHub, gera a versão nova e troca o app |
 | `main/zip.js` | Leitura de arquivos .zip (yauzl): listar entradas, abrir uma entrada, ler texto |
 | `main/preload.js` | Ponte `window.lumen` (contextIsolation + sandbox) |
 | `mcp/server.js` | Servidor MCP por stdio, sem dependências; roda fora do app (ver "Agentes de IA") |
@@ -85,6 +86,16 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 - "Prática livre" (`cram`) registra a revisão nas estatísticas, mas só reagenda o cartão se a resposta for "Errei".
 - Tempo de estudo: a cada 15 s, só conta se a janela está em foco e o sistema teve atividade nos últimos 120 s (`powerMonitor`), e só em arquivo aberto, revisão ou quiz.
 - Geração com IA envia o conteúdo do arquivo à Anthropic: há aviso de consentimento na primeira vez. Depende de o usuário ter o `claude` CLI instalado **e autenticado** (`claude` → `/login`).
+
+## Atualização automática
+
+- `npm run dist` roda `scripts/build-info.js`, que grava `main/build-info.json` (commit, branch, data; ignorado pelo Git). Sem esse arquivo (ex.: `npm start`) o atualizador fica desligado.
+- O app instalado consulta `lumenUpdater.repo`/`branch` do `package.json` (hoje `main` no GitHub) 15 s após abrir e a cada 30 min, ou por **Lumen → Procurar atualizações…**. Havendo commit novo, mantém um clone próprio em `userData/updater/source`, roda `npm ci` (só se o lockfile mudou) e `npm run dist` em segundo plano. Só então o renderer recebe `update:status` com `state: 'ready'` e mostra **Reiniciar para atualizar** na barra.
+- Só atualiza para frente: o commit instalado precisa estar no histórico do remoto; se não estiver (build de outro branch, squash merge), o commit remoto precisa ser mais recente que o build.
+- Ao clicar, `apply()` grava `userData/updater/apply.sh`, que espera o processo sair, copia o app novo com `ditto` para o lugar do atual (com `.old` de segurança) e reabre com `open`. O caminho do bundle vem de `process.execPath`.
+- Processos abertos pelo Finder não têm o Homebrew no PATH: `updater.js` acrescenta `/opt/homebrew/bin` e `/usr/local/bin`. O acesso ao repositório privado usa as credenciais do Git (Keychain).
+- Registro da última verificação: `userData/updater/update.log`.
+- Testar sem mexer no app instalado: gere com `npm run dist`, copie `dist/mac-arm64/Lumen.app` para uma pasta temporária e abra o binário com `LUMEN_USER_DATA=<dir>`. Atenção: o app reaberto pelo `apply.sh` (via `open`) não herda variáveis de ambiente e usa os dados reais.
 
 ## Agentes de IA (MCP e conjuntos JSON)
 

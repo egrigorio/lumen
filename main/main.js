@@ -7,6 +7,7 @@ const { Store } = require('./store');
 const { Vault } = require('./vault');
 const { AI } = require('./ai');
 const zip = require('./zip');
+const { Updater } = require('./updater');
 
 const APP_ROOT = path.join(__dirname, '..');
 // Pastas servidas em lumen://app/… (interface e bibliotecas do renderer).
@@ -27,6 +28,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let win = null;
+let updater = null;
 let store = null;
 const vault = new Vault();
 const ai = new AI();
@@ -148,6 +150,7 @@ function buildMenu() {
         { role: 'about', label: 'Sobre o Lumen' },
         { type: 'separator' },
         { label: 'Configurações…', accelerator: 'Cmd+,', click: cmd('settings') },
+        { label: 'Procurar atualizações…', click: cmd('check-updates') },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
@@ -229,6 +232,10 @@ function registerIpc() {
     event.returnValue = true;
   });
 
+  handle('update:status', () => updater.status);
+  handle('update:check', () => updater.check({ manual: true }));
+  handle('update:apply', () => updater.apply());
+
   handle('vault:choose', async () => {
     const res = await dialog.showOpenDialog(win, {
       title: 'Escolher pasta de estudo',
@@ -304,9 +311,11 @@ app.whenReady().then(() => {
   vault.onChange = (paths) => send('vault:changed', paths);
   applyVaultConfig();
   registerProtocol();
+  updater = new Updater({ onStatus: (status) => send('update:status', status) });
   registerIpc();
   buildMenu();
   createWindow();
+  updater.start();
   if (process.env.LUMEN_SMOKE) require(path.resolve(process.env.LUMEN_SMOKE))({ win, app, store });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });

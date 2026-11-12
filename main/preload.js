@@ -45,6 +45,12 @@ contextBridge.exposeInMainWorld('lumen', {
     activity: () => invoke('system:activity'),
     pathForFile: (file) => webUtils.getPathForFile(file),
   },
+  update: {
+    status: () => invoke('update:status'),
+    check: () => invoke('update:check'),
+    apply: () => invoke('update:apply'),
+    onStatus: (fn) => ipcRenderer.on('update:status', (_e, status) => fn(status)),
+  },
   onMenu: (fn) => ipcRenderer.on('menu:command', (_e, id) => fn(id)),
   onFullscreen: (fn) => ipcRenderer.on('window:fullscreen', (_e, on) => fn(on)),
 });

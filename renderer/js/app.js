@@ -277,6 +277,38 @@ async function tick() {
   else store.addStudySeconds(TICK_SECONDS, { subjectId: route.params?.subject || null });
 }
 
+// ---------- Atualização (ver main/updater.js) ----------
+function paintUpdate(status) {
+  const ready = status?.state === 'ready';
+  els.update.hidden = !ready;
+  els.update.disabled = false;
+  els.update.querySelector('.update-label').textContent = 'Reiniciar para atualizar';
+  if (ready) els.update.title = `Nova versão pronta${status.message ? `: ${status.message}` : ''}`;
+}
+async function applyUpdate() {
+  els.update.disabled = true;
+  els.update.querySelector('.update-label').textContent = 'Reiniciando…';
+  try { await api.update.apply(); } catch (err) {
+    toast(err.message, { kind: 'error', timeout: 8000 });
+    paintUpdate(await api.update.status().catch(() => null));
+  }
+}
+function onUpdateStatus(status) {
+  paintUpdate(status);
+  if (!status?.manual) return;
+  if (status.state === 'idle' && status.upToDate) toast('O Lumen está atualizado.', { kind: 'success' });
+  else if (status.state === 'preparing') toast('Nova versão encontrada. Preparando em segundo plano: o botão aparece quando estiver pronta.', { timeout: 6000 });
+  else if (status.state === 'error') toast(`Não foi possível atualizar: ${status.error}`, { kind: 'error', timeout: 10000 });
+}
+async function checkUpdates() {
+  const status = await api.update.status().catch(() => null);
+  if (status?.state === 'disabled') return toast('A atualização automática só funciona no Lumen instalado (gerado com npm run dist).', { timeout: 6000 });
+  if (status?.state === 'ready') return toast('Já há uma atualização pronta: clique em "Reiniciar para atualizar".');
+  if (status?.state === 'preparing') return toast('A atualização já está sendo preparada.');
+  toast('Procurando atualizações…');
+  api.update.check().catch((err) => toast(err.message, { kind: 'error' }));
+}
+
 function celebrate(event) {
   if (event.kind === 'goal') toast('Meta diária cumprida!', { kind: 'celebrate', timeout: 5000 });
   else if (event.kind === 'level') toast(`Você subiu para o nível ${event.level}!`, { kind: 'celebrate', timeout: 5000 });
@@ -286,6 +318,7 @@ function celebrate(event) {
 function handleCommand(id) {
   switch (id) {
     case 'settings': return openView('settings');
+    case 'check-updates': return checkUpdates();
     case 'new-note': return createNoteIn(currentDir());
     case 'new-card': { const p = focusedPath(); return openCardEditor({ subjectId: p ? store.subjectOf(p) : null, source: p }); }
     case 'quick-open': return openPalette('files');
@@ -340,6 +373,7 @@ async function main() {
     '-',
     { label: 'Reiniciar', run: () => setFocusLength(focus.total / 60) },
   ]) });
+  els.update = h('button', { class: 'update-chip', hidden: true, onClick: applyUpdate }, ico('refresh', 13), h('span', { class: 'update-label' }, 'Reiniciar para atualizar'));
   els.inspectorToggle = h('button', { class: 'icon-btn', title: 'Inspetor (⌥⌘I)', 'aria-label': 'Mostrar ou ocultar inspetor', onClick: toggleInspector }, ico('sidebar', 16, 'flip'));
   els.inspector = h('aside', { id: 'inspector', 'aria-label': 'Inspetor' });
   const toolbar = h('header', { id: 'toolbar' },
@@ -348,6 +382,7 @@ async function main() {
       els.back, els.forward),
     els.title, els.tabs,
     h('div', { class: 'toolbar-right' },
+      els.update,
       els.focus,
       h('button', { class: 'search-chip', title: 'Abrir rapidamente (⌘P)', onClick: () => openPalette('files') }, ico('search', 14), h('span', null, 'Buscar'), h('kbd', null, '⌘P')),
       els.inspectorToggle));
@@ -365,6 +400,8 @@ async function main() {
   store.on('layout', applyLayout);
   store.on('celebrate', celebrate);
   api.onMenu(handleCommand);
+  api.update.onStatus(onUpdateStatus);
+  api.update.status().then(paintUpdate).catch(() => {});
   api.onFullscreen((on) => document.body.classList.toggle('fullscreen', on));
   api.vault.onChanged((paths) => {
     for (const entry of cache.values()) if (paths.includes(entry.path)) entry.handle?.onExternalChange?.();

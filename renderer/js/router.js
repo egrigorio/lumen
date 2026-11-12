@@ -1,4 +1,4 @@
-// Navegação: vistas fixas (início, flashcards, quizzes, progresso…) e abas de arquivos.
+// Navegação: vistas fixas (início, flashcards, quizzes, progresso…), abas de arquivos e painel lateral (abas lado a lado).
 import { emit } from './state.js';
 
 const saved = (() => { try { return JSON.parse(localStorage.getItem('lumen.ui') || '{}'); } catch { return {}; } })();
@@ -8,13 +8,20 @@ export const ui = {
   tabs: Array.isArray(saved.tabs) ? saved.tabs : [],
   sidebarHidden: Boolean(saved.sidebarHidden),
   inspectorHidden: Boolean(saved.inspectorHidden),
+  // Painel da direita: caminho do arquivo mostrado ao lado (ou null). O painel principal segue `route`.
+  split: typeof saved.split === 'string' ? saved.split : null,
+  // Painel ativo ('main' ou 'side'): recebe os arquivos abertos, o ⌘F, o ⌘E e o inspetor.
+  focus: 'main',
   history: [],
   future: [],
 };
+if (ui.split && !ui.tabs.includes(ui.split)) ui.split = null;
 
 export function saveUi() {
   try {
-    localStorage.setItem('lumen.ui', JSON.stringify({ tabs: ui.tabs, sidebarHidden: ui.sidebarHidden, inspectorHidden: ui.inspectorHidden }));
+    localStorage.setItem('lumen.ui', JSON.stringify({
+      tabs: ui.tabs, sidebarHidden: ui.sidebarHidden, inspectorHidden: ui.inspectorHidden, split: ui.split,
+    }));
   } catch {}
 }
 
@@ -25,19 +32,65 @@ const sameRoute = (a, b) => a.type === b.type && a.name === b.name && a.path ===
 let leaveGuard = null;
 export function setLeaveGuard(fn) { leaveGuard = fn; }
 
+function setFocusQuiet(pane) {
+  if (ui.focus === pane) return false;
+  ui.focus = pane;
+  return true;
+}
+
 export function navigate(route, { record = true } = {}) {
   const next = { params: {}, ...route };
-  if (sameRoute(next, ui.route)) return;
+  const focusChanged = setFocusQuiet('main');
+  if (sameRoute(next, ui.route)) { if (focusChanged) emit('focus'); return; }
   if (leaveGuard) { const g = leaveGuard; leaveGuard = null; g(); }
   if (record) { ui.history.push(ui.route); ui.future = []; if (ui.history.length > 100) ui.history.shift(); }
   ui.route = next;
   if (next.type === 'file' && !ui.tabs.includes(next.path)) ui.tabs.push(next.path);
   saveUi();
   emit('route', next);
+  if (focusChanged) emit('focus');
 }
 
 export const openView = (name, params = {}) => navigate({ type: 'view', name, params });
-export const openFile = (path) => navigate({ type: 'file', path });
+
+// Abre no painel ativo. `side: true` força o painel da direita (cria a divisão se preciso).
+export function openFile(path, { side = false } = {}) {
+  if (side || (ui.split && ui.focus === 'side')) return openSide(path);
+  return navigate({ type: 'file', path });
+}
+
+export function openSide(path) {
+  if (!ui.tabs.includes(path)) ui.tabs.push(path);
+  const changed = ui.split !== path;
+  ui.split = path;
+  const focusChanged = setFocusQuiet('side');
+  saveUi();
+  if (changed) emit('split');
+  else if (focusChanged) emit('focus');
+}
+
+export function closeSplit() {
+  if (!ui.split) return;
+  ui.split = null;
+  ui.focus = 'main';
+  saveUi();
+  emit('split');
+}
+
+// Divide a tela: mostra ao lado a aba vizinha (ou o mesmo arquivo, se for a única aba).
+export function toggleSplit() {
+  if (ui.split) return closeSplit();
+  const mainPath = ui.route.type === 'file' ? ui.route.path : null;
+  const other = ui.tabs.find((p) => p !== mainPath) || mainPath;
+  if (other) openSide(other);
+}
+
+export function setFocus(pane) {
+  if (pane === 'side' && !ui.split) pane = 'main';
+  if (setFocusQuiet(pane)) emit('focus');
+}
+
+export const focusedPath = () => (ui.focus === 'side' && ui.split ? ui.split : ui.route.type === 'file' ? ui.route.path : null);
 
 export function closeTab(path) {
   const i = ui.tabs.indexOf(path);
@@ -45,6 +98,7 @@ export function closeTab(path) {
   ui.tabs.splice(i, 1);
   ui.history = ui.history.filter((r) => r.path !== path);
   ui.future = ui.future.filter((r) => r.path !== path);
+  if (ui.split === path) { ui.split = null; ui.focus = 'main'; emit('split'); }
   if (ui.route.type === 'file' && ui.route.path === path) {
     const neighbour = ui.tabs[i] || ui.tabs[i - 1];
     navigate(neighbour ? { type: 'file', path: neighbour } : { type: 'view', name: 'home' }, { record: false });

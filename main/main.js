@@ -118,7 +118,6 @@ function createWindow() {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
-      plugins: true, // visualizador de PDF nativo do Chromium
       spellcheck: true,
     },
   });
@@ -172,7 +171,19 @@ function buildMenu() {
         { label: 'Fechar aba', accelerator: 'Cmd+W', click: cmd('close-tab') },
       ],
     },
-    { role: 'editMenu', label: 'Editar' },
+    {
+      label: 'Editar',
+      submenu: [
+        { role: 'undo', label: 'Desfazer' }, { role: 'redo', label: 'Refazer' },
+        { type: 'separator' },
+        { role: 'cut', label: 'Recortar' }, { role: 'copy', label: 'Copiar' }, { role: 'paste', label: 'Colar' },
+        { role: 'pasteAndMatchStyle', label: 'Colar e manter estilo' }, { role: 'selectAll', label: 'Selecionar tudo' },
+        { type: 'separator' },
+        { label: 'Buscar no documento…', accelerator: 'Cmd+F', click: cmd('find') },
+        { label: 'Buscar próxima', accelerator: 'Cmd+G', click: cmd('find-next') },
+        { label: 'Buscar anterior', accelerator: 'Cmd+Shift+G', click: cmd('find-prev') },
+      ],
+    },
     {
       label: 'Visualizar',
       submenu: [
@@ -185,6 +196,8 @@ function buildMenu() {
         { label: 'Mostrar/ocultar barra lateral', accelerator: 'Cmd+\\', click: cmd('toggle-sidebar') },
         { label: 'Mostrar/ocultar inspetor', accelerator: 'Cmd+Alt+I', click: cmd('toggle-inspector') },
         { label: 'Alternar edição/leitura', accelerator: 'Cmd+E', click: cmd('toggle-edit') },
+        { label: 'Abrir/fechar ao lado', accelerator: 'Cmd+Shift+\\', click: cmd('toggle-split') },
+        { label: 'Mostrar/ocultar miniaturas do PDF', accelerator: 'Cmd+Alt+T', click: cmd('toggle-thumbs') },
         { type: 'separator' },
         { label: 'Revisar cartões de hoje', accelerator: 'Cmd+R', click: cmd('review-due') },
         { type: 'separator' },

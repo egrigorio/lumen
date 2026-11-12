@@ -1,7 +1,7 @@
 // Inicialização do renderer: shell (barra lateral, barra de ferramentas, abas), rotas, atalhos e contador de estudo.
 import { h, clear, ico, toast, baseName, stripExt, contextMenu } from './dom.js';
 import * as store from './state.js';
-import { ui, openView, openFile, closeTab, goBack, goForward, toggleSidebar, toggleInspector, navigate } from './router.js';
+import { ui, openView, openFile, openSide, closeTab, closeSplit, toggleSplit, setFocus, focusedPath, goBack, goForward, toggleSidebar, toggleInspector, navigate } from './router.js';
 import { initSidebar, createNoteIn, importInto, currentDir } from './sidebar.js';
 import { renderFile } from './viewer.js';
 import { openPalette } from './palette.js';
@@ -29,22 +29,111 @@ const VIEW_TITLES = { home: 'Início', cards: 'Flashcards', review: 'Revisão', 
 const TICK_SECONDS = 15;
 const IDLE_LIMIT = 120;
 
-let current = null; // { cleanup, onExternalChange, toggleEdit }
+const MAX_CACHED_VIEWS = 10;
+
 let els = {};
+
+// ---------- Painéis ----------
+// Cada arquivo aberto vira uma vista viva (DOM, PDF carregado, posição de rolagem) guardada em `cache`.
+// Trocar de aba só esconde/mostra a vista: nada é recarregado. Vistas fixas (Início, Flashcards…) são recriadas.
+const cache = new Map(); // chave `${pane}\n${path}` → { key, pane, path, host, insp, handle, used }
+const panes = { main: { name: 'main', el: null, current: null }, side: { name: 'side', el: null, current: null } };
+
+const focusedEntry = () => {
+  const cur = panes[ui.split && ui.focus === 'side' ? 'side' : 'main'].current;
+  return cur && cur.path ? cur : null;
+};
+
+function destroyEntry(entry) {
+  try { entry.handle?.cleanup?.(); } catch (err) { console.error(err); }
+  entry.host.remove();
+  if (entry.key) cache.delete(entry.key);
+}
+
+function hideEntry(entry) {
+  if (!entry) return;
+  if (!entry.path) { destroyEntry(entry); return; }
+  try { entry.handle?.onHide?.(); } catch (err) { console.error(err); }
+  entry.host.classList.add('is-hidden');
+}
+
+function showEntry(pane, entry) {
+  if (pane.current === entry) return;
+  hideEntry(pane.current);
+  pane.current = entry;
+  entry.host.classList.remove('is-hidden');
+  entry.used = Date.now();
+  try { entry.handle?.onShow?.(); } catch (err) { console.error(err); }
+}
+
+function showFileIn(pane, path) {
+  const key = `${pane.name}\n${path}`;
+  let entry = cache.get(key);
+  if (!entry) {
+    const host = h('div', { class: 'view-host is-hidden' });
+    const insp = h('div', { class: 'insp-host' });
+    pane.el.append(host);
+    entry = { key, pane: pane.name, path, host, insp, used: Date.now() };
+    cache.set(key, entry);
+    entry.handle = renderFile(host, path, insp, {
+      pane: pane.name,
+      onClosePane: pane.name === 'side' ? closeSplit : null,
+      onSplit: pane.name === 'main' ? toggleSplit : null,
+    });
+  }
+  showEntry(pane, entry);
+}
+
+function showViewIn(pane, route) {
+  const host = h('div', { class: 'view-host' });
+  pane.el.append(host);
+  const entry = { host, used: Date.now() };
+  hideEntry(pane.current);
+  pane.current = entry;
+  const render = VIEWS[route.name] || renderHome;
+  const cleanup = render(host, route.params || {});
+  entry.handle = { cleanup: typeof cleanup === 'function' ? cleanup : null };
+}
+
+// Descarta vistas de abas fechadas e, acima do limite, as menos usadas que não estão à vista.
+function evictViews() {
+  const visible = new Set([panes.main.current, panes.side.current]);
+  for (const entry of [...cache.values()]) {
+    if (!visible.has(entry) && !ui.tabs.includes(entry.path)) destroyEntry(entry);
+  }
+  const hidden = [...cache.values()].filter((e) => !visible.has(e)).sort((a, b) => a.used - b.used);
+  while (cache.size > MAX_CACHED_VIEWS && hidden.length) destroyEntry(hidden.shift());
+}
+
+function syncInspector() {
+  const entry = focusedEntry();
+  if (els.inspector.firstChild !== entry?.insp) {
+    clear(els.inspector);
+    if (entry) els.inspector.append(entry.insp);
+  }
+}
 
 function renderTabs() {
   clear(els.tabs);
+  const mainPath = ui.route.type === 'file' ? ui.route.path : null;
+  const focused = focusedPath();
   for (const path of ui.tabs) {
-    const active = ui.route.type === 'file' && ui.route.path === path;
-    const tab = h('div', { class: `tab ${active ? 'active' : ''}`, title: path, role: 'tab', 'aria-selected': String(active),
-      onClick: () => openFile(path),
+    const active = path === focused;
+    const visible = !active && (path === mainPath || path === ui.split);
+    const tab = h('div', { class: `tab ${active ? 'active' : ''} ${visible ? 'visible' : ''}`, title: `${path}\n⌥ clique: abrir ao lado`, role: 'tab', 'aria-selected': String(active), draggable: 'true',
+      onClick: (e) => openFile(path, { side: e.altKey }),
       onAuxclick: (e) => { if (e.button === 1) closeTab(path); },
+      onDragstart: (e) => { e.dataTransfer.setData('text/lumen-path', path); e.dataTransfer.effectAllowed = 'move'; document.body.classList.add('dragging-tab'); },
+      onDragend: () => { document.body.classList.remove('dragging-tab'); els.dropHint.className = 'drop-hint'; },
       onContextmenu: (e) => contextMenu(e, [
+        { label: 'Abrir ao lado', run: () => openSide(path) },
+        ui.split && { label: 'Abrir no painel esquerdo', run: () => openFile(path, { side: false }) },
+        '-',
         { label: 'Fechar aba', run: () => closeTab(path) },
         { label: 'Fechar as outras', run: () => { for (const p of [...ui.tabs]) if (p !== path) closeTab(p); } },
         '-',
         { label: 'Mostrar no Finder', run: () => api.shell.reveal(path) },
-      ]) },
+      ].filter(Boolean)) },
     ico(kindOf(baseName(path)).icon, 13),
     h('span', { class: 'tab-title' }, stripExt(baseName(path))),
     h('button', { class: 'tab-close', 'aria-label': 'Fechar aba', onClick: (e) => { e.stopPropagation(); closeTab(path); } }, ico('x', 11)));
@@ -59,28 +148,86 @@ function renderTabs() {
 }
 
 function applyLayout() {
-  const isFile = ui.route.type === 'file';
+  const hasFile = Boolean(focusedEntry());
   document.body.classList.toggle('sidebar-hidden', ui.sidebarHidden);
-  document.body.classList.toggle('inspector-hidden', ui.inspectorHidden || !isFile);
-  els.inspectorToggle.hidden = !isFile;
+  document.body.classList.toggle('inspector-hidden', ui.inspectorHidden || !hasFile);
+  document.body.classList.toggle('split', Boolean(ui.split));
+  els.inspectorToggle.hidden = !hasFile;
+  panes.main.el.classList.toggle('focused', Boolean(ui.split) && ui.focus === 'main');
+  panes.side.el.classList.toggle('focused', Boolean(ui.split) && ui.focus === 'side');
 }
 
 function renderRoute() {
-  if (current?.cleanup) { try { current.cleanup(); } catch (err) { console.error(err); } }
-  current = null;
-  clear(els.content);
-  clear(els.inspector);
-  els.content.scrollTop = 0;
   const route = ui.route;
-  if (route.type === 'file') {
-    current = renderFile(els.content, route.path, els.inspector);
-  } else {
-    const render = VIEWS[route.name] || renderHome;
-    const cleanup = render(els.content, route.params || {});
-    current = { cleanup: typeof cleanup === 'function' ? cleanup : null };
-  }
+  if (route.type === 'file') showFileIn(panes.main, route.path);
+  else showViewIn(panes.main, route);
+  evictViews();
+  syncInspector();
   renderTabs();
   applyLayout();
+}
+
+function renderSplit() {
+  if (ui.split) showFileIn(panes.side, ui.split);
+  else { hideEntry(panes.side.current); panes.side.current = null; }
+  evictViews();
+  syncInspector();
+  renderTabs();
+  applyLayout();
+}
+
+function onFocusChange() {
+  syncInspector();
+  renderTabs();
+  applyLayout();
+}
+
+function setupPanes() {
+  panes.main.el = h('section', { class: 'pane pane-main', 'aria-label': 'Painel principal' });
+  panes.side.el = h('section', { class: 'pane pane-side', 'aria-label': 'Painel ao lado' });
+  for (const pane of Object.values(panes)) pane.el.addEventListener('pointerdown', () => setFocus(pane.name), true);
+
+  const ratio = Number(localStorage.getItem('lumen.splitRatio')) || 0.5;
+  els.panes = h('div', { id: 'panes' });
+  els.panes.style.setProperty('--split', String(ratio));
+  const divider = h('div', { class: 'pane-divider', role: 'separator', 'aria-orientation': 'vertical', title: 'Arraste para redimensionar · duplo clique: 50/50' });
+  divider.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    divider.setPointerCapture(e.pointerId);
+    document.body.classList.add('resizing');
+    const rect = els.panes.getBoundingClientRect();
+    const move = (ev) => {
+      const r = Math.min(0.8, Math.max(0.2, (ev.clientX - rect.left) / rect.width));
+      els.panes.style.setProperty('--split', r.toFixed(4));
+    };
+    const up = () => {
+      divider.removeEventListener('pointermove', move);
+      document.body.classList.remove('resizing');
+      try { localStorage.setItem('lumen.splitRatio', els.panes.style.getPropertyValue('--split')); } catch {}
+    };
+    divider.addEventListener('pointermove', move);
+    divider.addEventListener('pointerup', up, { once: true });
+  });
+  divider.addEventListener('dblclick', () => { els.panes.style.setProperty('--split', '0.5'); try { localStorage.setItem('lumen.splitRatio', '0.5'); } catch {} });
+
+  // Arrastar uma aba para a metade direita abre ao lado; para a esquerda, no painel principal.
+  els.dropHint = h('div', { class: 'drop-hint' });
+  const sideOf = (e) => (e.clientX - els.panes.getBoundingClientRect().left > els.panes.clientWidth / 2 ? 'side' : 'main');
+  els.panes.addEventListener('dragover', (e) => {
+    if (!e.dataTransfer.types.includes('text/lumen-path')) return;
+    e.preventDefault();
+    els.dropHint.className = `drop-hint show ${sideOf(e)}`;
+  });
+  els.panes.addEventListener('dragleave', (e) => { if (!els.panes.contains(e.relatedTarget)) els.dropHint.className = 'drop-hint'; });
+  els.panes.addEventListener('drop', (e) => {
+    const path = e.dataTransfer.getData('text/lumen-path');
+    els.dropHint.className = 'drop-hint';
+    if (!path) return;
+    e.preventDefault();
+    if (sideOf(e) === 'side') openSide(path); else openFile(path, { side: false });
+  });
+  els.panes.append(panes.main.el, divider, panes.side.el, els.dropHint);
+  return els.panes;
 }
 
 // ---------- Temporizador de foco (pomodoro) ----------
@@ -120,12 +267,13 @@ function setFocusLength(minutes) {
 // ---------- Contador automático de tempo de estudo ----------
 async function tick() {
   const route = ui.route;
-  const studying = route.type === 'file' || (route.type === 'view' && ['review', 'quiz-run'].includes(route.name));
+  const studying = Boolean(focusedPath()) || (route.type === 'view' && ['review', 'quiz-run'].includes(route.name));
   if (!studying) return;
   let activity;
   try { activity = await api.system.activity(); } catch { return; }
   if (!activity.focused || activity.idle > IDLE_LIMIT) return;
-  if (route.type === 'file') store.addStudySeconds(TICK_SECONDS, { path: route.path });
+  const path = focusedPath();
+  if (path) store.addStudySeconds(TICK_SECONDS, { path });
   else store.addStudySeconds(TICK_SECONDS, { subjectId: route.params?.subject || null });
 }
 
@@ -139,12 +287,12 @@ function handleCommand(id) {
   switch (id) {
     case 'settings': return openView('settings');
     case 'new-note': return createNoteIn(currentDir());
-    case 'new-card': return openCardEditor({ subjectId: ui.route.type === 'file' ? store.subjectOf(ui.route.path) : null, source: ui.route.type === 'file' ? ui.route.path : null });
+    case 'new-card': { const p = focusedPath(); return openCardEditor({ subjectId: p ? store.subjectOf(p) : null, source: p }); }
     case 'quick-open': return openPalette('files');
     case 'search': return openPalette('search');
     case 'import': return importInto(currentDir());
     case 'choose-vault': return chooseVault();
-    case 'close-tab': return ui.route.type === 'file' ? closeTab(ui.route.path) : null;
+    case 'close-tab': { const p = focusedPath(); return p ? closeTab(p) : null; }
     case 'go-home': return openView('home');
     case 'go-cards': return openView('cards');
     case 'go-quiz': return openView('quiz');
@@ -152,7 +300,12 @@ function handleCommand(id) {
     case 'go-agent': return openView('agent');
     case 'toggle-sidebar': return toggleSidebar();
     case 'toggle-inspector': return toggleInspector();
-    case 'toggle-edit': return current?.toggleEdit?.();
+    case 'toggle-edit': return focusedEntry()?.handle.toggleEdit?.();
+    case 'find': return focusedEntry()?.handle.find?.('open');
+    case 'find-next': return focusedEntry()?.handle.find?.('next');
+    case 'find-prev': return focusedEntry()?.handle.find?.('prev');
+    case 'toggle-split': return toggleSplit();
+    case 'toggle-thumbs': return focusedEntry()?.handle.toggleThumbs?.();
     case 'review-due': return openView('review', {});
     default: return null;
   }
@@ -188,7 +341,6 @@ async function main() {
     { label: 'Reiniciar', run: () => setFocusLength(focus.total / 60) },
   ]) });
   els.inspectorToggle = h('button', { class: 'icon-btn', title: 'Inspetor (⌥⌘I)', 'aria-label': 'Mostrar ou ocultar inspetor', onClick: toggleInspector }, ico('sidebar', 16, 'flip'));
-  els.content = h('div', { id: 'content' });
   els.inspector = h('aside', { id: 'inspector', 'aria-label': 'Inspetor' });
   const toolbar = h('header', { id: 'toolbar' },
     h('div', { class: 'toolbar-left' },
@@ -199,7 +351,7 @@ async function main() {
       els.focus,
       h('button', { class: 'search-chip', title: 'Abrir rapidamente (⌘P)', onClick: () => openPalette('files') }, ico('search', 14), h('span', null, 'Buscar'), h('kbd', null, '⌘P')),
       els.inspectorToggle));
-  root.append(els.sidebar, h('main', { id: 'main' }, toolbar, h('div', { id: 'stage' }, els.content, els.inspector)));
+  root.append(els.sidebar, h('main', { id: 'main' }, toolbar, h('div', { id: 'stage' }, setupPanes(), els.inspector)));
 
   await initSidebar(els.sidebar);
   await initStudyFiles();
@@ -207,13 +359,15 @@ async function main() {
   if (store.state.index.length) ui.tabs = ui.tabs.filter((p) => store.state.index.includes(p));
 
   store.on('route', renderRoute);
-  store.on('tabs', renderTabs);
+  store.on('tabs', () => { evictViews(); renderTabs(); });
+  store.on('split', renderSplit);
+  store.on('focus', onFocusChange);
   store.on('layout', applyLayout);
   store.on('celebrate', celebrate);
   api.onMenu(handleCommand);
   api.onFullscreen((on) => document.body.classList.toggle('fullscreen', on));
   api.vault.onChanged((paths) => {
-    if (ui.route.type === 'file' && paths.includes(ui.route.path)) current?.onExternalChange?.();
+    for (const entry of cache.values()) if (paths.includes(entry.path)) entry.handle?.onExternalChange?.();
   });
 
   document.addEventListener('keydown', (e) => {
@@ -222,9 +376,13 @@ async function main() {
     else if (e.metaKey && e.key === ']') { e.preventDefault(); goForward(); }
     else if (e.metaKey && e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && ui.tabs.length) {
       e.preventDefault();
-      const i = ui.route.type === 'file' ? ui.tabs.indexOf(ui.route.path) : -1;
+      const i = ui.tabs.indexOf(focusedPath());
       const next = (i + (e.key === 'ArrowRight' ? 1 : -1) + ui.tabs.length) % ui.tabs.length;
       openFile(ui.tabs[next]);
+    } else if (e.metaKey && e.altKey && e.code === 'Backslash' && ui.split) {
+      // ⌥⌘\ alterna o foco entre os dois painéis.
+      e.preventDefault();
+      setFocus(ui.focus === 'side' ? 'main' : 'side');
     }
   });
   // Arrastar arquivos para a janela não deve navegar para eles.
@@ -233,9 +391,10 @@ async function main() {
 
   paintFocus();
   renderRoute();
+  if (ui.split) renderSplit();
   setInterval(tick, TICK_SECONDS * 1000);
   // Exposto para depuração e testes de fumaça.
-  window.__lumen = { store, ui, navigate, openView, openFile };
+  window.__lumen = { store, ui, navigate, openView, openFile, command: handleCommand };
 }
 
 main().catch((err) => {

@@ -24,7 +24,7 @@ LUMEN_USER_DATA=/tmp/lumen-ud LUMEN_SMOKE=scripts/smoke.js \
 SMOKE_STEPS=passos.json SMOKE_OUT=/tmp/shots npx electron .
 ```
 
-`passos.json` é uma lista de `{ "name", "js", "wait", "shot" }`; `js` roda na página e pode usar `window.__lumen` (`store`, `ui`, `openView`, `openFile`). Em modo fumaça a janela é opaca (sem vibrancy), senão `capturePage` mostra a barra lateral transparente.
+`passos.json` é uma lista de `{ "name", "js", "wait", "shot" }`; `js` roda na página e pode usar `window.__lumen` (`store`, `ui`, `openView`, `openFile`, `command(id)` para comandos de menu como `find`). Em modo fumaça a janela é opaca (sem vibrancy), senão `capturePage` mostra a barra lateral transparente.
 
 ## Arquitetura
 
@@ -41,8 +41,11 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 | `mcp/server.js` | Servidor MCP por stdio, sem dependências; roda fora do app (ver "Agentes de IA") |
 | `mcp/format.js` | Formato e validação dos conjuntos de estudo em JSON (CommonJS) |
 | `renderer/js/state.js` | Fonte de verdade no renderer: mutações, XP, sequência, domínio, pontos fracos |
-| `renderer/js/router.js` | Rotas (`view` ou `file`), abas, histórico |
-| `renderer/js/app.js` | Shell, atalhos, comandos de menu, contador automático de tempo, pomodoro |
+| `renderer/js/router.js` | Rotas (`view` ou `file`), abas, histórico, painel ao lado (`ui.split`) e painel ativo (`ui.focus`) |
+| `renderer/js/app.js` | Shell, painéis e cache de vistas, atalhos, comandos de menu, contador automático de tempo, pomodoro |
+| `renderer/js/pdf.js` | Leitor de PDF (pdf.js): miniaturas, marcadores por página, zoom, sumário, busca, posição |
+| `renderer/js/find.js` | Busca no documento (⌘F): barra flutuante e provedores (DOM com CSS Highlight API, textarea, PDF) |
+| `renderer/js/positions.js` | Última posição de leitura por arquivo (localStorage) |
 | `renderer/js/sidebar.js` | Navegação e árvore de arquivos (carregada pasta a pasta) |
 | `renderer/js/viewer.js` | Leitor/editor por tipo de arquivo + inspetor lateral |
 | `renderer/js/md.js` | Markdown → HTML sanitizado (marked, DOMPurify, highlight.js, KaTeX, wikilinks) |
@@ -70,7 +73,11 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 - **O app nunca altera materiais originais.** A única escrita no vault é de notas `.md` (`vault.writeNote`) e a cópia de arquivos importados. Dados de estudo ficam em `userData`, não no vault.
 - Todo caminho vindo do renderer é relativo ao vault e validado em `Vault.resolve` (bloqueia `..`). Itens ocultos (`ignoreNames`, `ignorePaths`, dotfiles) também são bloqueados no protocolo.
 - Arquivos chamados `token` são ocultados por padrão (podem conter credenciais).
-- PDFs usam o visualizador nativo do Chromium em um `<iframe>` (`plugins: true`). `pdfjs-dist` está instalado, mas não é usado.
+- **Vistas de arquivo ficam vivas.** Cada aba aberta tem a sua vista num `.view-host` guardado em `cache` (`app.js`); trocar de aba só esconde (`visibility: hidden`, mantém tamanho e rolagem) e mostra. Até `MAX_CACHED_VIEWS` (10) vistas; abas fechadas são destruídas. Vistas fixas (Início, Flashcards…) são recriadas a cada visita. `renderFile` devolve `{ cleanup, onShow, onHide, onExternalChange, toggleEdit, toggleThumbs, find }`.
+- **Painéis lado a lado:** `ui.split` é o arquivo do painel da direita; o principal segue `ui.route`. `openFile` abre no painel ativo (`ui.focus`); `openFile(p, { side: true })` / `openSide(p)` forçam a direita. ⌥-clique, menu de contexto e arrastar aba/arquivo para a metade direita abrem ao lado. Inspetor, ⌘F, ⌘E e ⌘W agem no painel ativo. A mesma aba pode estar nos dois painéis (vistas separadas).
+- **PDF usa pdf.js** (`renderer/js/pdf.js`), carregado sob demanda com `import()`; `pdf_viewer.mjs` exige `globalThis.pdfjsLib` antes de ser importado e a versão da API e do viewer tem de ser igual. Um só `PDFWorker` para todos os PDFs. O arquivo é lido inteiro via `fetch(lumen://vault/…)`. O pdf.js não reajusta o zoom ao redimensionar: há um `ResizeObserver` que reaplica `page-width`/`page-fit`. Controles do PDF ficam na barra do arquivo (não há barra própria). Marcadores ficam em `fileMeta(path).pdfFlags` (dados de estudo); a preferência de miniaturas em `localStorage['lumen.pdfThumbs']`.
+- **Posição de leitura** (rolagem dos elementos com `data-scroll`, tempo de mídia, página/zoom do PDF) vai para `localStorage['lumen.positions']`: serve para reinícios do app e vistas descartadas do cache.
+- **⌘F/⌘G/⇧⌘G** são itens de menu (Editar) que mandam `find`/`find-next`/`find-prev`. Realces usam `CSS.highlights` (`::highlight(lumen-find)`), que juntam os dos dois painéis; no editor (textarea) a ocorrência é selecionada e Esc devolve o foco com ela selecionada.
 - HTML vindo de arquivos sempre passa por DOMPurify. KaTeX precisa de `style` inline, então `renderMarkdown` remove `style` de tudo que não esteja dentro de `.katex`.
 - `h()` em `dom.js`: propriedades CSS personalizadas (`--subject`) precisam de `setProperty`; já tratado ali. Não use `Object.assign(el.style, …)` com `--vars`.
 - Cores das cadeiras são `var(--series-1..8)`: paleta categórica validada para daltonismo, com valores próprios no claro e no escuro. A cor segue a cadeira, nunca a posição. Texto não usa cor de série.
@@ -109,4 +116,5 @@ O tema do cartão é o título Markdown mais próximo acima dele.
 - Sem pré-visualização para `.docx`/`.pptx` (abre na app padrão). Só `.zip` é visualizado; `.7z`/`.rar`/`.tar` não.
 - O servidor MCP foi testado por stdio (testes automatizados), mas ainda não dentro de um cliente real (Claude Code, Claude Desktop, Cursor).
 - Mudar a lista de pastas ocultas exige reabrir o app.
+- PDF: marcadores são só por página (sem cor/nota) e não há anotações/realces gravados no arquivo.
 - Ideias: grafo de notas, importação de baralhos `.apkg`, anotações em PDF, modo exame cronometrado, ícone próprio e build assinado.

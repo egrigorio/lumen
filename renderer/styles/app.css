@@ -22,6 +22,9 @@
   --on-accent: #ffffff;
   --side-text: #2c2c2e;
   --side-sel: rgba(0, 0, 0, 0.09);
+  --side-glass: rgba(255, 255, 255, 0.18);
+  --side-edge: rgba(255, 255, 255, 0.6);
+  --side-ring: rgba(0, 0, 0, 0.1);
   --shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 12px 40px rgba(0, 0, 0, 0.18);
   --shadow-card: 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.05);
 
@@ -62,6 +65,9 @@
     --accent-soft: rgba(10, 132, 255, 0.2);
     --side-text: #e6e6ea;
     --side-sel: rgba(255, 255, 255, 0.12);
+    --side-glass: rgba(255, 255, 255, 0.03);
+    --side-edge: rgba(255, 255, 255, 0.12);
+    --side-ring: rgba(0, 0, 0, 0.5);
     --shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 16px 48px rgba(0, 0, 0, 0.55);
     --shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.08);
     --good-text: #3fc53f; --warn-text: #fab219; --bad-text: #f07474; --flame: #ff7a45;
@@ -116,9 +122,15 @@ mark { background: color-mix(in srgb, var(--warn) 45%, transparent); color: inhe
 
 /* ---------- Estrutura ---------- */
 #app { display: flex; height: 100vh; }
+/* Barra lateral flutuante (estilo macOS 26): um painel de vidro arredondado, afastado das bordas da janela.
+   O fundo do painel é transparente para deixar ver a vibrancy da janela; a sombra com spread pinta a cor
+   de fundo da janela ao redor dele (margens e cantos), e as sombras listadas antes ficam por cima dela. */
+#app { overflow: hidden; }
 #sidebar {
   width: 260px; flex: none; display: flex; flex-direction: column; color: var(--side-text);
-  border-right: 0.5px solid var(--border); min-height: 0;
+  min-height: 0; margin: 8px; border-radius: 16px; position: relative; overflow: hidden;
+  background: var(--side-glass);
+  box-shadow: inset 0 0 0 0.5px var(--side-edge), 0 0 0 0.5px var(--side-ring), 0 2px 10px rgba(0, 0, 0, 0.1), 0 0 0 24px var(--bg);
 }
 body.sidebar-hidden #sidebar { display: none; }
 body.solid #sidebar { background: var(--bg-2); }

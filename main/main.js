@@ -110,7 +110,7 @@ function createWindow() {
     minHeight: 560,
     show: false,
     titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 18, y: 18 },
+    trafficLightPosition: { x: 20, y: 20 },
     // No teste de fumaça a janela é opaca, para as capturas mostrarem a barra lateral.
     vibrancy: process.env.LUMEN_SMOKE ? undefined : 'sidebar',
     visualEffectState: 'followWindow',

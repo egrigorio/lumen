@@ -261,6 +261,7 @@ function renderInspector(root, path, kind, info, ctx) {
     cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'cards' }) }, ico('sparkles', 12), 'Gerar flashcards'));
     cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'quiz' }) }, ico('quiz', 12), 'Gerar quiz'));
     cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'summary' }) }, ico('file-text', 12), 'Gerar resumo'));
+    cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'ask' }) }, ico('brain', 12), 'Perguntar ao agy'));
   }
   if (cardBits.length) root.append(section('Flashcards, quizzes e resumos', h('div', { class: 'insp-actions' }, cardBits),
     quizzes.length > 0 && h('div', { class: 'insp-links' }, quizzes.map((q) =>

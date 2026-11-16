@@ -80,6 +80,7 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 - **Posição de leitura** (rolagem dos elementos com `data-scroll`, tempo de mídia, página/zoom do PDF) vai para `localStorage['lumen.positions']`: serve para reinícios do app e vistas descartadas do cache.
 - **⌘F/⌘G/⇧⌘G** são itens de menu (Editar) que mandam `find`/`find-next`/`find-prev`. Realces usam `CSS.highlights` (`::highlight(lumen-find)`), que juntam os dos dois painéis; no editor (textarea) a ocorrência é selecionada e Esc devolve o foco com ela selecionada.
 - HTML vindo de arquivos sempre passa por DOMPurify. KaTeX precisa de `style` inline, então `renderMarkdown` remove `style` de tudo que não esteja dentro de `.katex`.
+- **Barra lateral flutuante** (estilo macOS 26): `#sidebar` tem margem de 8 px e cantos de 16 px, com fundo transparente para mostrar a vibrancy da janela. Os arredores são pintados por uma `box-shadow` com spread na cor `--bg` (as sombras listadas antes ficam por cima). Não dê `z-index` ao `#sidebar`, senão esse spread cobre o começo do `#main`. Os semáforos ficam dentro do painel (`trafficLightPosition` 20,20).
 - `h()` em `dom.js`: propriedades CSS personalizadas (`--subject`) precisam de `setProperty`; já tratado ali. Não use `Object.assign(el.style, …)` com `--vars`.
 - Cores das cadeiras são `var(--series-1..8)`: paleta categórica validada para daltonismo, com valores próprios no claro e no escuro. A cor segue a cadeira, nunca a posição. Texto não usa cor de série.
 - Flashcards de notas têm `origin: 'note'` e são sincronizados por `key` (hash de tipo + frente): editar a nota preserva o agendamento. A sincronização só é automática depois que o usuário clica em "Importar e sincronizar" naquela nota.
@@ -89,6 +90,8 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 - Modelos (`settings.aiModel`): `fast` → `gemini-3.8-flash-medium`, `quality` → `claude-sonnet-4-6` (ids de `agy models`); valores antigos `haiku`/`sonnet` são mapeados.
 - Geração envia o conteúdo do arquivo ao provedor do modelo (Google ou Anthropic): há aviso de consentimento na primeira vez. Depende de o `agy` estar instalado **e autenticado**. O serviço às vezes devolve 503: o erro aparece no diálogo com "Tentar de novo".
 - **Resumos** (`kind: 'summary'`): o agy devolve `{ title, markdown }`; o diálogo mostra a prévia e "Salvar como nota" grava `<cadeira>/lumen/<nome> — resumo.md` (sem sobrescrever: acrescenta " 2", " 3"…), com link `[[…]]` para o material.
+- **Perguntar ao agy** (`kind: 'ask'`): pedido livre do usuário sobre um material (inspetor e menu de contexto). O pedido vai no prompt entre `<pedido>` como a instrução a seguir; o material continua sendo só dados. A resposta (`{ title, markdown }`) usa a mesma tela do resumo e pode ser salva em `<cadeira>/lumen/<nome> — <título>.md`; "Pedir outra coisa" volta ao formulário mantendo o texto. ⌘↩ envia.
+- Armadilha: `Element.append()` transforma `false` em texto. Em `clear(x).append(...)` use ternário (`cond ? h(…) : ''`), não `cond && h(…)`; dentro de `h()` o `false` já é ignorado.
 
 ## Atualização automática
 

@@ -1,10 +1,10 @@
-// Diálogo "Gerar resumo / flashcards / quiz": gera com o Antigravity CLI (agy) deste Mac e, como alternativa,
+// Diálogo "Gerar resumo / flashcards / quiz" e "Perguntar ao agy" (pedido livre sobre o material): gera com o Antigravity CLI (agy) deste Mac e, como alternativa,
 // monta um prompt para colar no agente de IA do usuário (que cria um conjunto JSON importado automaticamente).
 import { h, clear, ico, modal, toast, uid, baseName } from './dom.js';
 import { state, subjectOf, subject, addCards, addQuiz, updateSettings } from './state.js';
 import { openView, openFile } from './router.js';
 import { renderMarkdown } from './md.js';
-import { generatePrompt, copyText, summaryNotePath } from './agent-prompts.js';
+import { generatePrompt, copyText, summaryNotePath, askNotePath } from './agent-prompts.js';
 
 const api = window.lumen;
 
@@ -15,14 +15,17 @@ export function openGenerate({ path, kind = 'cards' }) {
   const footer = h('div', { class: 'row end' });
   let jobId = null;
   const m = modal({
-    title: { cards: 'Gerar flashcards', quiz: 'Gerar quiz', summary: 'Gerar resumo' }[kind],
-    width: kind === 'summary' ? 680 : 560,
+    title: { cards: 'Gerar flashcards', quiz: 'Gerar quiz', summary: 'Gerar resumo', ask: 'Perguntar ao agy' }[kind],
+    width: kind === 'summary' || kind === 'ask' ? 680 : 560,
     body,
     footer,
     onClose: () => { if (jobId) api.ai.cancel(jobId); },
   });
 
   const isSummary = kind === 'summary';
+  const isAsk = kind === 'ask';
+  const textual = isSummary || isAsk;
+  const ask = h('textarea', { class: 'textarea', rows: 5, placeholder: 'Ex.: "explique o slow start com um exemplo numérico", "faça uma tabela comparando TCP e UDP", "quais perguntas de prova podem cair sobre isto?"', 'aria-label': 'O que você quer pedir' });
   const count = h('select', { class: 'select' }, (kind === 'cards' ? [8, 12, 20, 30] : [5, 10, 15, 20]).map((n) =>
     h('option', { value: n, selected: n === (kind === 'cards' ? 12 : 10) }, `${n} ${kind === 'cards' ? 'cartões' : 'perguntas'}`)));
   const language = h('select', { class: 'select' },
@@ -31,25 +34,29 @@ export function openGenerate({ path, kind = 'cards' }) {
   const remember = h('input', { type: 'checkbox' });
 
   const promptBox = h('textarea', { class: 'textarea prompt-box', rows: 9, readOnly: true, 'aria-label': 'Prompt para o agente' });
-  const currentPrompt = () => generatePrompt({ kind, path, count: Number(count.value), focus: focus.value.trim(), language: language.value, vaultPath: state.data.settings.vaultPath });
+  const currentPrompt = () => generatePrompt({ kind, path, count: Number(count.value), focus: focus.value.trim(), language: language.value, vaultPath: state.data.settings.vaultPath, ask: ask.value.trim() });
   const refreshPrompt = () => { promptBox.value = currentPrompt(); };
   for (const el of [count, language]) el.addEventListener('change', refreshPrompt);
   focus.addEventListener('input', refreshPrompt);
+  ask.addEventListener('input', refreshPrompt);
+  // ⌘↩ no campo do pedido envia ao agy.
+  ask.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.metaKey && state.ai.available) { e.preventDefault(); confirmDirect(); } });
 
   const form = () => {
     refreshPrompt();
     clear(body).append(
       h('div', { class: 'gen-source' }, ico('file-text', 16), h('div', null, h('strong', null, name), h('div', { class: 'muted small' }, `${subject(sid).emoji} ${subject(sid).name}`))),
+      ...(isAsk ? [h('label', { class: 'field' }, h('span', null, 'O que você quer fazer ou perguntar?'), ask)] : []),
       h('div', { class: 'row gap' },
-        !isSummary && h('label', { class: 'field grow' }, h('span', null, 'Quantidade'), count),
+        !textual && h('label', { class: 'field grow' }, h('span', null, 'Quantidade'), count),
         h('label', { class: 'field grow' }, h('span', null, 'Língua'), language)),
-      h('label', { class: 'field' }, h('span', null, 'Foco'), focus),
+      ...(isAsk ? [] : [h('label', { class: 'field' }, h('span', null, 'Foco'), focus)]),
       h('p', { class: 'muted small' }, state.ai.available
         ? 'O agy deste Mac lê o material e gera o resultado. Prefere usar outro agente? Copie o prompt abaixo.'
         : 'Antigravity CLI (agy) não encontrado: copie o prompt abaixo e cole no seu agente de IA.'),
       h('label', { class: 'field' }, h('span', null, 'Prompt para outro agente'), promptBox),
-      h('p', { class: 'muted small' }, isSummary
-        ? 'O agente salva o resumo como nota na pasta lumen da cadeira. '
+      h('p', { class: 'muted small' }, textual
+        ? (isSummary ? 'O agente salva o resumo como nota na pasta lumen da cadeira. ' : '')
         : 'Cole no seu agente de IA (Claude Code, Claude Desktop, Cursor…). Quando ele terminar, o conjunto aparece aqui sozinho. ',
         h('a', { class: 'inline-link', onClick: () => { m.close(); openView('agent'); } }, 'Conectar um agente')),
     );
@@ -62,11 +69,13 @@ export function openGenerate({ path, kind = 'cards' }) {
       h('button', { class: agy ? 'btn' : 'btn primary', autofocus: !agy, onClick: copy }, ico('copy', 13), 'Copiar prompt'),
       h('span', { class: 'spacer' }),
       h('button', { class: 'btn', onClick: () => m.close() }, 'Fechar'),
-      agy && h('button', { class: 'btn primary', autofocus: true, title: 'Usa o Antigravity CLI deste Mac; exige "agy" autenticado', onClick: confirmDirect }, ico('sparkles', 13), 'Gerar com agy'));
+      agy ? h('button', { class: 'btn primary', autofocus: !isAsk, title: 'Usa o Antigravity CLI deste Mac; exige "agy" autenticado (⌘↩)', onClick: confirmDirect }, ico('sparkles', 13), isAsk ? 'Enviar ao agy' : 'Gerar com agy') : '');
+    if (isAsk) requestAnimationFrame(() => ask.focus());
   };
 
   // A geração pelo agy envia o conteúdo do arquivo ao provedor do modelo: pede confirmação na primeira vez.
   const confirmDirect = () => {
+    if (isAsk && !ask.value.trim()) { ask.focus(); toast('Escreva o que você quer pedir ao agy.', { kind: 'error' }); return undefined; }
     if (state.data.settings.aiConsent) return run();
     clear(body).append(h('div', { class: 'notice' }, ico('info', 16),
       h('div', null,
@@ -80,15 +89,15 @@ export function openGenerate({ path, kind = 'cards' }) {
     if (remember.checked) updateSettings({ aiConsent: true });
     jobId = uid();
     clear(body).append(h('div', { class: 'gen-wait' }, h('div', { class: 'spinner' }),
-      h('p', null, { cards: 'O agy está lendo o material e escrevendo os cartões…', quiz: 'O agy está lendo o material e preparando o quiz…', summary: 'O agy está lendo o material e escrevendo o resumo…' }[kind]),
+      h('p', null, { cards: 'O agy está lendo o material e escrevendo os cartões…', quiz: 'O agy está lendo o material e preparando o quiz…', summary: 'O agy está lendo o material e escrevendo o resumo…', ask: 'O agy está lendo o material e preparando a resposta…' }[kind]),
       h('p', { class: 'muted small' }, 'PDFs longos podem demorar um ou dois minutos.')));
     clear(footer).append(h('button', { class: 'btn', onClick: () => m.close() }, 'Cancelar'));
     try {
-      const res = await api.ai.generate({ id: jobId, kind, path, count: Number(count.value), language: language.value, focus: focus.value.trim() });
+      const res = await api.ai.generate({ id: jobId, kind, path, count: Number(count.value), language: language.value, focus: focus.value.trim(), ask: ask.value.trim() });
       jobId = null;
       if (!m.el.isConnected) return;
       if (kind === 'cards') reviewCards(res.cards);
-      else if (isSummary) summaryDone(res);
+      else if (textual) summaryDone(res);
       else quizDone(res);
     } catch (err) {
       jobId = null;
@@ -128,15 +137,18 @@ export function openGenerate({ path, kind = 'cards' }) {
   };
 
   const summaryDone = (res) => {
-    const title = res.title || `Resumo · ${name}`;
-    const text = `# ${title}\n\n> Resumo gerado com IA a partir de [[${path}]]. Confira com o material antes de confiar.\n\n${res.markdown}\n`;
+    const title = res.title || (isAsk ? `Resposta · ${name}` : `Resumo · ${name}`);
+    const quote = ask.value.trim().split('\n').map((l) => `> ${l}`).join('\n');
+    const text = isAsk
+      ? `# ${title}\n\n> **Pedido ao agy** sobre [[${path}]]:\n>\n${quote}\n\n${res.markdown}\n`
+      : `# ${title}\n\n> Resumo gerado com IA a partir de [[${path}]]. Confira com o material antes de confiar.\n\n${res.markdown}\n`;
     clear(body).append(h('div', { class: 'gen-summary md', html: renderMarkdown(text) }));
     const save = h('button', { class: 'btn primary', onClick: async () => {
       save.disabled = true;
       try {
-        const target = await freePath(summaryNotePath(path));
+        const target = await freePath(isAsk ? askNotePath(path, title) : summaryNotePath(path));
         await api.vault.writeNote(target, text);
-        toast('Resumo salvo como nota.', { kind: 'success' });
+        toast(isAsk ? 'Resposta salva como nota.' : 'Resumo salvo como nota.', { kind: 'success' });
         m.close();
         openFile(target);
       } catch (err) {
@@ -145,9 +157,10 @@ export function openGenerate({ path, kind = 'cards' }) {
       }
     } }, ico('check', 13), 'Salvar como nota');
     clear(footer).append(
-      h('button', { class: 'btn', onClick: async () => { if (await copyText(text)) toast('Resumo copiado.', { kind: 'success' }); } }, ico('copy', 13), 'Copiar'),
+      h('button', { class: 'btn', onClick: async () => { if (await copyText(isAsk ? res.markdown : text)) toast(isAsk ? 'Resposta copiada.' : 'Resumo copiado.', { kind: 'success' }); } }, ico('copy', 13), 'Copiar'),
       h('span', { class: 'spacer' }),
-      h('button', { class: 'btn', onClick: () => m.close() }, 'Descartar'), save);
+      isAsk ? h('button', { class: 'btn', onClick: form }, 'Pedir outra coisa') : '',
+      h('button', { class: 'btn', onClick: () => m.close() }, isAsk ? 'Fechar' : 'Descartar'), save);
   };
 
   form();

@@ -30,3 +30,9 @@ test('agy: modelos antigos são mapeados', () => {
   assert.strictEqual(resolveModel('sonnet'), resolveModel('quality'));
   assert.strictEqual(resolveModel('gpt-oss-120b-medium'), 'gpt-oss-120b-medium');
 });
+
+test('agy: pedido livre devolve título e Markdown', () => {
+  const r = parseResult('ask', env({ structured_output: { title: 'TCP x UDP', markdown: '| a | b |' } }));
+  assert.deepStrictEqual(r, { title: 'TCP x UDP', markdown: '| a | b |' });
+  assert.throws(() => parseResult('ask', env({ structured_output: { title: 'x', markdown: '' }, response: '' })), /resposta/);
+});

@@ -7,6 +7,7 @@ const { Store } = require('./store');
 const { Vault } = require('./vault');
 const { AI } = require('./ai');
 const zip = require('./zip');
+const { Updater } = require('./updater');
 
 const APP_ROOT = path.join(__dirname, '..');
 // Pastas servidas em lumen://app/… (interface e bibliotecas do renderer).
@@ -27,6 +28,7 @@ protocol.registerSchemesAsPrivileged([
 ]);
 
 let win = null;
+let updater = null;
 let store = null;
 const vault = new Vault();
 const ai = new AI();
@@ -108,7 +110,7 @@ function createWindow() {
     minHeight: 560,
     show: false,
     titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 18, y: 18 },
+    trafficLightPosition: { x: 20, y: 20 },
     // No teste de fumaça a janela é opaca, para as capturas mostrarem a barra lateral.
     vibrancy: process.env.LUMEN_SMOKE ? undefined : 'sidebar',
     visualEffectState: 'followWindow',
@@ -118,7 +120,6 @@ function createWindow() {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
-      plugins: true, // visualizador de PDF nativo do Chromium
       spellcheck: true,
     },
   });
@@ -149,6 +150,7 @@ function buildMenu() {
         { role: 'about', label: 'Sobre o Lumen' },
         { type: 'separator' },
         { label: 'Configurações…', accelerator: 'Cmd+,', click: cmd('settings') },
+        { label: 'Procurar atualizações…', click: cmd('check-updates') },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
@@ -172,7 +174,19 @@ function buildMenu() {
         { label: 'Fechar aba', accelerator: 'Cmd+W', click: cmd('close-tab') },
       ],
     },
-    { role: 'editMenu', label: 'Editar' },
+    {
+      label: 'Editar',
+      submenu: [
+        { role: 'undo', label: 'Desfazer' }, { role: 'redo', label: 'Refazer' },
+        { type: 'separator' },
+        { role: 'cut', label: 'Recortar' }, { role: 'copy', label: 'Copiar' }, { role: 'paste', label: 'Colar' },
+        { role: 'pasteAndMatchStyle', label: 'Colar e manter estilo' }, { role: 'selectAll', label: 'Selecionar tudo' },
+        { type: 'separator' },
+        { label: 'Buscar no documento…', accelerator: 'Cmd+F', click: cmd('find') },
+        { label: 'Buscar próxima', accelerator: 'Cmd+G', click: cmd('find-next') },
+        { label: 'Buscar anterior', accelerator: 'Cmd+Shift+G', click: cmd('find-prev') },
+      ],
+    },
     {
       label: 'Visualizar',
       submenu: [
@@ -185,6 +199,8 @@ function buildMenu() {
         { label: 'Mostrar/ocultar barra lateral', accelerator: 'Cmd+\\', click: cmd('toggle-sidebar') },
         { label: 'Mostrar/ocultar inspetor', accelerator: 'Cmd+Alt+I', click: cmd('toggle-inspector') },
         { label: 'Alternar edição/leitura', accelerator: 'Cmd+E', click: cmd('toggle-edit') },
+        { label: 'Abrir/fechar ao lado', accelerator: 'Cmd+Shift+\\', click: cmd('toggle-split') },
+        { label: 'Mostrar/ocultar miniaturas do PDF', accelerator: 'Cmd+Alt+T', click: cmd('toggle-thumbs') },
         { type: 'separator' },
         { label: 'Revisar cartões de hoje', accelerator: 'Cmd+R', click: cmd('review-due') },
         { type: 'separator' },
@@ -215,6 +231,10 @@ function registerIpc() {
     store.flushSync();
     event.returnValue = true;
   });
+
+  handle('update:status', () => ({ ...updater.status, current: updater.info?.commit || null, builtAt: updater.info?.builtAt || null }));
+  handle('update:check', () => updater.check({ manual: true }));
+  handle('update:apply', () => updater.apply());
 
   handle('vault:choose', async () => {
     const res = await dialog.showOpenDialog(win, {
@@ -269,7 +289,7 @@ function registerIpc() {
   });
 
   handle('ai:status', () => ai.status());
-  handle('ai:generate', (opts) => ai.generate({ ...opts, absPath: vault.resolve(opts.path), model: store.data.settings.aiModel || 'haiku' }));
+  handle('ai:generate', (opts) => ai.generate({ ...opts, absPath: vault.resolve(opts.path), model: store.data.settings.aiModel || 'fast' }));
   handle('ai:cancel', (id) => ai.cancel(id));
 
   // Usado pelo contador de tempo de estudo: só conta com a janela em foco e o usuário ativo.
@@ -291,9 +311,11 @@ app.whenReady().then(() => {
   vault.onChange = (paths) => send('vault:changed', paths);
   applyVaultConfig();
   registerProtocol();
+  updater = new Updater({ onStatus: (status) => send('update:status', status) });
   registerIpc();
   buildMenu();
   createWindow();
+  updater.start();
   if (process.env.LUMEN_SMOKE) require(path.resolve(process.env.LUMEN_SMOKE))({ win, app, store });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });

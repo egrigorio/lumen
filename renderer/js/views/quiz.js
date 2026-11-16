@@ -38,8 +38,8 @@ export function renderQuizList(container) {
     if (!state.data.quizzes.length) {
       page.append(emptyState('quiz', 'Nenhum quiz salvo',
         state.ai.available
-          ? 'Abra um PDF de slides, uma prova antiga ou uma nota e escolha "Gerar quiz" no inspetor: o Claude cria perguntas a partir do material.'
-          : 'Com o Claude Code instalado, o Lumen consegue gerar quizzes a partir dos seus materiais.'));
+          ? 'Abra um PDF de slides, uma prova antiga ou uma nota e escolha "Gerar quiz" no inspetor: o agy cria perguntas a partir do material.'
+          : 'Com o Antigravity CLI (agy) instalado, o Lumen consegue gerar quizzes a partir dos seus materiais.'));
       return;
     }
     const list = h('div', { class: 'list' });

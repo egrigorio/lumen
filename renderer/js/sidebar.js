@@ -52,6 +52,7 @@ function rowMenu(event, entry) {
   const kind = entry.dir ? null : kindOf(entry.name).kind;
   contextMenu(event, [
     !entry.dir && { label: 'Abrir', icon: 'file', run: () => openFile(entry.path) },
+    !entry.dir && { label: 'Abrir ao lado', icon: 'columns', run: () => openFile(entry.path, { side: true }) },
     !entry.dir && { label: 'Abrir no app padrão', icon: 'external', run: () => api.shell.open(entry.path) },
     { label: 'Mostrar no Finder', icon: 'folder-open', run: () => api.shell.reveal(entry.path) },
     '-',
@@ -65,6 +66,8 @@ function rowMenu(event, entry) {
     !entry.dir && ['markdown', 'pdf', 'text', 'code', 'notebook'].includes(kind) && '-',
     !entry.dir && ['markdown', 'pdf', 'text', 'code', 'notebook'].includes(kind) && { label: 'Gerar flashcards…', icon: 'sparkles', run: () => openGenerate({ path: entry.path, kind: 'cards' }) },
     !entry.dir && ['markdown', 'pdf', 'text', 'code', 'notebook'].includes(kind) && { label: 'Gerar quiz…', icon: 'quiz', run: () => openGenerate({ path: entry.path, kind: 'quiz' }) },
+    !entry.dir && ['markdown', 'pdf', 'text', 'code', 'notebook'].includes(kind) && { label: 'Gerar resumo…', icon: 'file-text', run: () => openGenerate({ path: entry.path, kind: 'summary' }) },
+    !entry.dir && ['markdown', 'pdf', 'text', 'code', 'notebook'].includes(kind) && { label: 'Perguntar ao agy…', icon: 'brain', run: () => openGenerate({ path: entry.path, kind: 'ask' }) },
   ]);
 }
 
@@ -87,15 +90,18 @@ function row(entry, depth) {
     title: entry.path,
     'aria-expanded': entry.dir ? String(open) : null,
     dataset: { path: entry.path },
-    onClick: async () => {
+    onClick: async (e) => {
       if (entry.dir) {
         if (open) expanded.delete(entry.path); else { expanded.add(entry.path); await load(entry.path); }
         saveExpanded();
         renderTree();
-      } else openFile(entry.path);
+      } else openFile(entry.path, { side: e.altKey });
     },
     onKeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); } },
     onContextmenu: (e) => rowMenu(e, entry),
+    // Arrastar um arquivo para a área de leitura: metade direita abre ao lado.
+    draggable: entry.dir ? null : 'true',
+    onDragstart: entry.dir ? null : (e) => { e.dataTransfer.setData('text/lumen-path', entry.path); e.dataTransfer.effectAllowed = 'copyMove'; },
   },
   entry.dir ? ico(open ? 'chevron-down' : 'chevron-right', 12, 'twisty') : h('span', { class: 'twisty' }),
   leading,

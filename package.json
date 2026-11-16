@@ -7,7 +7,7 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.mjs",
-    "dist": "electron-builder --mac dir",
+    "dist": "node scripts/build-info.js && electron-builder --mac dir",
     "mcp": "node mcp/server.js"
   },
   "build": {
@@ -29,6 +29,10 @@
         "to": "mcp"
       }
     ]
+  },
+  "lumenUpdater": {
+    "repo": "https://github.com/egrigorio/lumen.git",
+    "branch": "main"
   },
   "license": "UNLICENSED",
   "private": true,

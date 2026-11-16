@@ -9,6 +9,9 @@ import { renderMarkdown, outlineOf, highlight, sanitize } from './md.js';
 import { openGenerate } from './generate.js';
 import { zipView, studySetView } from './viewer-extra.js';
 import { studyKind } from './studyfiles.js';
+import { pdfView } from './pdf.js';
+import { createFindBar, domProvider, textareaProvider } from './find.js';
+import { getPosition, setPosition } from './positions.js';
 
 const api = window.lumen;
 const GENERATABLE = ['markdown', 'pdf', 'text', 'code', 'notebook'];
@@ -60,9 +63,9 @@ function noteView(body, path, ctx) {
   let mtime = 0;
   let mode = localStorage.getItem('lumen.noteMode') || 'read';
   const status = h('span', { class: 'save-state muted' });
-  const textarea = h('textarea', { class: 'editor', spellcheck: true, placeholder: 'Escreva em Markdown…\n\nFlashcards: "Pergunta :: Resposta", blocos "Q: … / A: …" ou ==destaques== para lacunas.' });
-  const preview = h('article', { class: 'md preview' });
-  const wrap = h('div', { class: 'note-wrap' });
+  const textarea = h('textarea', { class: 'editor', 'data-scroll': 'editor', spellcheck: true, placeholder: 'Escreva em Markdown…\n\nFlashcards: "Pergunta :: Resposta", blocos "Q: … / A: …" ou ==destaques== para lacunas.' });
+  const preview = h('article', { class: 'md preview', 'data-scroll': 'preview' });
+  const wrap = h('div', { class: 'note-wrap', 'data-scroll': 'wrap' });
   bindContentLinks(preview, path);
 
   const renderPreview = () => { preview.innerHTML = renderMarkdown(text, { path }); ctx.onText(text); };
@@ -91,8 +94,14 @@ function noteView(body, path, ctx) {
     else if (mode === 'split') wrap.append(textarea, preview);
     else wrap.append(preview);
     if (mode !== 'edit') renderPreview();
-    if (mode !== 'read') textarea.focus();
+    if (mode !== 'read') textarea.focus({ preventScroll: true });
+    ctx.findBar?.refresh();
   };
+  let domFind = null;
+  let areaFind = null;
+  ctx.findProvider = (report) => (mode === 'edit'
+    ? (areaFind ||= textareaProvider(textarea, report))
+    : (domFind ||= domProvider(() => preview, report)));
   const modeControl = segmented([
     { value: 'read', label: 'Ler', icon: 'eye' },
     { value: 'edit', label: 'Editar', icon: 'edit' },
@@ -164,12 +173,6 @@ function noteView(body, path, ctx) {
   };
   body.append(wrap);
   return loadText();
-}
-
-// ---------- PDF (pdf.js não é necessário: o Chromium traz visualizador) ----------
-function pdfView(body, path) {
-  body.classList.add('flush');
-  body.append(h('iframe', { class: 'viewer-frame', src: `${vaultUrl(path)}#view=FitH&navpanes=0`, title: baseName(path) }));
 }
 
 async function textView(body, path, kind) {
@@ -257,10 +260,14 @@ function renderInspector(root, path, kind, info, ctx) {
   if (GENERATABLE.includes(kind) && !studyKind(path)) {
     cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'cards' }) }, ico('sparkles', 12), 'Gerar flashcards'));
     cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'quiz' }) }, ico('quiz', 12), 'Gerar quiz'));
+    cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'summary' }) }, ico('file-text', 12), 'Gerar resumo'));
+    cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'ask' }) }, ico('brain', 12), 'Perguntar ao agy'));
   }
-  if (cardBits.length) root.append(section('Flashcards e quizzes', h('div', { class: 'insp-actions' }, cardBits),
+  if (cardBits.length) root.append(section('Flashcards, quizzes e resumos', h('div', { class: 'insp-actions' }, cardBits),
     quizzes.length > 0 && h('div', { class: 'insp-links' }, quizzes.map((q) =>
       h('button', { class: 'link-row', onClick: () => openView('quiz-run', { id: q.id }) }, ico('quiz', 13), h('span', null, q.title))))));
+
+  if (ctx.pdf) root.append(...ctx.pdf.inspectorSections(section));
 
   if (kind === 'markdown' && ctx.text != null) {
     const outline = outlineOf(ctx.text);
@@ -278,11 +285,58 @@ function renderInspector(root, path, kind, info, ctx) {
   }
 }
 
+// ---------- Posição de leitura ----------
+// Rolagens marcadas com data-scroll (além do corpo) e tempo de mídia; o PDF guarda a sua própria posição.
+function positionKeeper(body, path, ctx) {
+  let ready = false;
+  const scrollers = () => [body, ...body.querySelectorAll('[data-scroll]')];
+  const keyOf = (el) => (el === body ? 'body' : el.dataset.scroll);
+  const media = () => body.querySelector('video, audio');
+  const save = () => {
+    if (!ready || ctx.pdf) return;
+    const scroll = {};
+    for (const el of scrollers()) if (el.scrollTop || el.scrollLeft) scroll[keyOf(el)] = [Math.round(el.scrollTop), Math.round(el.scrollLeft)];
+    const pos = { scroll };
+    const m = media();
+    if (m?.currentTime) pos.time = m.currentTime;
+    setPosition(path, pos);
+  };
+  const saveSoon = debounce(save, 400);
+  body.addEventListener('scroll', saveSoon, { capture: true, passive: true });
+  const apply = (scroll) => {
+    for (const el of scrollers()) {
+      const v = scroll?.[keyOf(el)];
+      if (v) { el.scrollTop = v[0]; el.scrollLeft = v[1]; }
+    }
+  };
+  return {
+    // Chamado depois que o conteúdo carregou.
+    restore() {
+      ready = true;
+      const pos = getPosition(path);
+      if (!pos || ctx.pdf) return;
+      apply(pos.scroll);
+      // Imagens e fórmulas mudam a altura ao terminar de carregar: reaplica se o usuário ainda não rolou.
+      const snapshot = JSON.stringify(scrollers().map((el) => el.scrollTop));
+      setTimeout(() => { if (JSON.stringify(scrollers().map((el) => el.scrollTop)) === snapshot) apply(pos.scroll); }, 400);
+      const m = media();
+      if (m && pos.time) {
+        const seek = () => { if (pos.time < m.duration - 1) m.currentTime = pos.time; };
+        if (m.readyState >= 1) seek(); else m.addEventListener('loadedmetadata', seek, { once: true });
+      }
+    },
+    save,
+    pauseMedia() { media()?.pause(); },
+  };
+}
+
 // ---------- Entrada ----------
-export function renderFile(container, path, inspectorRoot) {
+// Retorna o controle da vista. O app mantém a vista viva enquanto a aba estiver aberta (só esconde/mostra),
+// então trocar de aba não recarrega nada; `positionKeeper` cobre reinícios do app.
+export function renderFile(container, path, inspectorRoot, opts = {}) {
   const name = baseName(path);
   const { kind } = kindOf(name);
-  const ctx = { cleanup: [], text: null, actions: null, onText: () => {} };
+  const ctx = { cleanup: [], text: null, actions: null, onText: () => {}, pdf: null, findBar: null, findProvider: null };
   const parts = path.split('/');
   const crumbs = h('div', { class: 'crumbs' }, parts.map((p, i) => [
     i > 0 && ico('chevron-right', 11, 'crumb-sep'),
@@ -293,15 +347,31 @@ export function renderFile(container, path, inspectorRoot) {
   starBtn.addEventListener('click', () => { setFileMeta(path, { starred: !fileMeta(path).starred }); paintStar(); });
   paintStar();
   ctx.actions = h('div', { class: 'file-actions' }, starBtn,
-    h('button', { class: 'icon-btn', title: 'Abrir no app padrão', 'aria-label': 'Abrir no app padrão', onClick: () => api.shell.open(path) }, ico('external', 15)));
+    h('button', { class: 'icon-btn', title: 'Abrir no app padrão', 'aria-label': 'Abrir no app padrão', onClick: () => api.shell.open(path) }, ico('external', 15)),
+    opts.onSplit && h('button', { class: 'icon-btn split-btn', title: 'Abrir ao lado (⇧⌘\\)', 'aria-label': 'Abrir ao lado', onClick: opts.onSplit }, ico('columns', 15)),
+    opts.onClosePane && h('button', { class: 'icon-btn', title: 'Fechar painel (⇧⌘\\)', 'aria-label': 'Fechar painel ao lado', onClick: opts.onClosePane }, ico('x', 15)));
   const body = h('div', { class: 'file-body' });
-  container.append(h('div', { class: 'file-view' }, h('div', { class: 'file-bar' }, crumbs, ctx.actions), body));
+  const view = h('div', { class: 'file-view' }, h('div', { class: 'file-bar' }, crumbs, ctx.actions), body);
+  container.append(view);
 
   let info = null;
   const paintInspector = () => renderInspector(inspectorRoot, path, kind, info, ctx);
+  ctx.repaintInspector = paintInspector;
   ctx.onText = debounce((t) => { ctx.text = t; paintInspector(); }, 250);
   const offChange = on('change', (what) => { if (['cards', 'quizzes', 'review'].includes(what)) paintInspector(); });
   ctx.cleanup.push(offChange, () => clear(inspectorRoot));
+
+  let bodyFind = null;
+  ctx.findBar = createFindBar({
+    host: view,
+    getProvider: (report) => (ctx.pdf ? ctx.pdf.findProvider(report)
+      : ctx.findProvider ? ctx.findProvider(report)
+      : (bodyFind ||= domProvider(() => body, report))),
+  });
+  ctx.cleanup.push(() => ctx.findBar.close());
+
+  const position = positionKeeper(body, path, ctx);
+  ctx.cleanup.push(() => position.save());
 
   (async () => {
     try {
@@ -310,14 +380,16 @@ export function renderFile(container, path, inspectorRoot) {
       if (studyKind(path)) await studySetView(body, path, studyKind(path));
       else if (/\.zip$/i.test(name)) await zipView(body, path);
       else if (kind === 'markdown') await noteView(body, path, ctx);
-      else if (kind === 'pdf') pdfView(body, path);
+      else if (kind === 'pdf') { ctx.pdf = pdfView(body, path, ctx); ctx.cleanup.push(() => ctx.pdf.cleanup()); await ctx.pdf.ready; }
       else if (kind === 'image') body.append(h('div', { class: 'media-view' }, h('img', { src: vaultUrl(path), alt: name })));
       else if (kind === 'video') body.append(h('div', { class: 'media-view' }, h('video', { src: vaultUrl(path), controls: true })));
       else if (kind === 'audio') body.append(h('div', { class: 'media-view' }, h('audio', { src: vaultUrl(path), controls: true })));
       else if (kind === 'notebook') await notebookView(body, path);
       else if (kind === 'code' || kind === 'text') await textView(body, path, kind);
       else externalView(body, path, kind);
+      position.restore();
     } catch (err) {
+      body.classList.remove('flush');
       clear(body).append(emptyState('alert', 'Não foi possível abrir', err.message,
         h('button', { class: 'btn', onClick: () => api.shell.reveal(path) }, 'Mostrar no Finder')));
     }
@@ -325,8 +397,12 @@ export function renderFile(container, path, inspectorRoot) {
   })();
 
   return {
-    cleanup: () => ctx.cleanup.forEach((fn) => fn()),
+    cleanup: () => ctx.cleanup.forEach((fn) => { try { fn(); } catch (err) { console.error(err); } }),
     onExternalChange: () => ctx.onExternalChange?.(),
     toggleEdit: () => ctx.toggleEdit?.(),
+    toggleThumbs: () => ctx.pdf?.toggleThumbs(),
+    find: (kind) => ctx.findBar.command(kind),
+    onHide: () => { position.save(); position.pauseMedia(); ctx.findBar.suspend(); },
+    onShow: () => { ctx.findBar.resume(); },
   };
 }

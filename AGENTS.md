@@ -14,7 +14,7 @@ Idioma da interface e dos comentários: **português do Brasil**, tratamento "vo
 npm install
 npm start        # abre o app
 npm test         # testes dos módulos puros (node --test)
-npm run dist     # gera Lumen.app em dist/ (electron-builder, sem assinatura)
+npm run dist     # gera Lumen.app em dist/ (electron-builder, sem assinatura) e grava main/build-info.json
 ```
 
 Teste de fumaça com capturas de tela (não usa os dados reais do usuário):
@@ -24,7 +24,7 @@ LUMEN_USER_DATA=/tmp/lumen-ud LUMEN_SMOKE=scripts/smoke.js \
 SMOKE_STEPS=passos.json SMOKE_OUT=/tmp/shots npx electron .
 ```
 
-`passos.json` é uma lista de `{ "name", "js", "wait", "shot" }`; `js` roda na página e pode usar `window.__lumen` (`store`, `ui`, `openView`, `openFile`). Em modo fumaça a janela é opaca (sem vibrancy), senão `capturePage` mostra a barra lateral transparente.
+`passos.json` é uma lista de `{ "name", "js", "wait", "shot" }`; `js` roda na página e pode usar `window.__lumen` (`store`, `ui`, `openView`, `openFile`, `command(id)` para comandos de menu como `find`). Em modo fumaça a janela é opaca (sem vibrancy), senão `capturePage` mostra a barra lateral transparente.
 
 ## Arquitetura
 
@@ -35,14 +35,18 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 | `main/main.js` | Janela (titlebar `hiddenInset`, vibrancy), menu nativo, protocolo `lumen://`, handlers IPC |
 | `main/vault.js` | Acesso ao vault: listar, ler, gravar notas, índice, busca de texto, backlinks, watcher |
 | `main/store.js` | Persistência: um JSON (`lumen-data.json`) em `userData`, escrita atômica com debounce |
-| `main/ai.js` | Geração de flashcards/quizzes chamando o Claude Code CLI (`claude -p --json-schema`) |
+| `main/ai.js` | Geração de resumos, flashcards e quizzes chamando o Antigravity CLI (`agy -p --json-schema`) |
+| `main/updater.js` | Atualização automática: compara o commit do build com o GitHub, gera a versão nova e troca o app |
 | `main/zip.js` | Leitura de arquivos .zip (yauzl): listar entradas, abrir uma entrada, ler texto |
 | `main/preload.js` | Ponte `window.lumen` (contextIsolation + sandbox) |
 | `mcp/server.js` | Servidor MCP por stdio, sem dependências; roda fora do app (ver "Agentes de IA") |
 | `mcp/format.js` | Formato e validação dos conjuntos de estudo em JSON (CommonJS) |
 | `renderer/js/state.js` | Fonte de verdade no renderer: mutações, XP, sequência, domínio, pontos fracos |
-| `renderer/js/router.js` | Rotas (`view` ou `file`), abas, histórico |
-| `renderer/js/app.js` | Shell, atalhos, comandos de menu, contador automático de tempo, pomodoro |
+| `renderer/js/router.js` | Rotas (`view` ou `file`), abas, histórico, painel ao lado (`ui.split`) e painel ativo (`ui.focus`) |
+| `renderer/js/app.js` | Shell, painéis e cache de vistas, atalhos, comandos de menu, contador automático de tempo, pomodoro |
+| `renderer/js/pdf.js` | Leitor de PDF (pdf.js): miniaturas, marcadores por página, zoom, sumário, busca, posição |
+| `renderer/js/find.js` | Busca no documento (⌘F): barra flutuante e provedores (DOM com CSS Highlight API, textarea, PDF) |
+| `renderer/js/positions.js` | Última posição de leitura por arquivo (localStorage) |
 | `renderer/js/sidebar.js` | Navegação e árvore de arquivos (carregada pasta a pasta) |
 | `renderer/js/viewer.js` | Leitor/editor por tipo de arquivo + inspetor lateral |
 | `renderer/js/md.js` | Markdown → HTML sanitizado (marked, DOMPurify, highlight.js, KaTeX, wikilinks) |
@@ -70,14 +74,35 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 - **O app nunca altera materiais originais.** A única escrita no vault é de notas `.md` (`vault.writeNote`) e a cópia de arquivos importados. Dados de estudo ficam em `userData`, não no vault.
 - Todo caminho vindo do renderer é relativo ao vault e validado em `Vault.resolve` (bloqueia `..`). Itens ocultos (`ignoreNames`, `ignorePaths`, dotfiles) também são bloqueados no protocolo.
 - Arquivos chamados `token` são ocultados por padrão (podem conter credenciais).
-- PDFs usam o visualizador nativo do Chromium em um `<iframe>` (`plugins: true`). `pdfjs-dist` está instalado, mas não é usado.
+- **Vistas de arquivo ficam vivas.** Cada aba aberta tem a sua vista num `.view-host` guardado em `cache` (`app.js`); trocar de aba só esconde (`visibility: hidden`, mantém tamanho e rolagem) e mostra. Até `MAX_CACHED_VIEWS` (10) vistas; abas fechadas são destruídas. Vistas fixas (Início, Flashcards…) são recriadas a cada visita. `renderFile` devolve `{ cleanup, onShow, onHide, onExternalChange, toggleEdit, toggleThumbs, find }`.
+- **Painéis lado a lado:** `ui.split` é o arquivo do painel da direita; o principal segue `ui.route`. `openFile` abre no painel ativo (`ui.focus`); `openFile(p, { side: true })` / `openSide(p)` forçam a direita. ⌥-clique, menu de contexto e arrastar aba/arquivo para a metade direita abrem ao lado. Inspetor, ⌘F, ⌘E e ⌘W agem no painel ativo. A mesma aba pode estar nos dois painéis (vistas separadas).
+- **PDF usa pdf.js** (`renderer/js/pdf.js`), carregado sob demanda com `import()`; `pdf_viewer.mjs` exige `globalThis.pdfjsLib` antes de ser importado e a versão da API e do viewer tem de ser igual. Um só `PDFWorker` para todos os PDFs. O arquivo é lido inteiro via `fetch(lumen://vault/…)`. O pdf.js não reajusta o zoom ao redimensionar: há um `ResizeObserver` que reaplica `page-width`/`page-fit`. Controles do PDF ficam na barra do arquivo (não há barra própria). Marcadores ficam em `fileMeta(path).pdfFlags` (dados de estudo); a preferência de miniaturas em `localStorage['lumen.pdfThumbs']`.
+- **Posição de leitura** (rolagem dos elementos com `data-scroll`, tempo de mídia, página/zoom do PDF) vai para `localStorage['lumen.positions']`: serve para reinícios do app e vistas descartadas do cache.
+- **⌘F/⌘G/⇧⌘G** são itens de menu (Editar) que mandam `find`/`find-next`/`find-prev`. Realces usam `CSS.highlights` (`::highlight(lumen-find)`), que juntam os dos dois painéis; no editor (textarea) a ocorrência é selecionada e Esc devolve o foco com ela selecionada.
 - HTML vindo de arquivos sempre passa por DOMPurify. KaTeX precisa de `style` inline, então `renderMarkdown` remove `style` de tudo que não esteja dentro de `.katex`.
+- **Barra lateral flutuante** (estilo macOS 26): `#sidebar` tem margem de 8 px e cantos de 16 px, com fundo transparente para mostrar a vibrancy da janela. Os arredores são pintados por uma `box-shadow` com spread na cor `--bg` (as sombras listadas antes ficam por cima). Não dê `z-index` ao `#sidebar`, senão esse spread cobre o começo do `#main`. Os semáforos ficam dentro do painel (`trafficLightPosition` 20,20).
 - `h()` em `dom.js`: propriedades CSS personalizadas (`--subject`) precisam de `setProperty`; já tratado ali. Não use `Object.assign(el.style, …)` com `--vars`.
 - Cores das cadeiras são `var(--series-1..8)`: paleta categórica validada para daltonismo, com valores próprios no claro e no escuro. A cor segue a cadeira, nunca a posição. Texto não usa cor de série.
 - Flashcards de notas têm `origin: 'note'` e são sincronizados por `key` (hash de tipo + frente): editar a nota preserva o agendamento. A sincronização só é automática depois que o usuário clica em "Importar e sincronizar" naquela nota.
 - "Prática livre" (`cram`) registra a revisão nas estatísticas, mas só reagenda o cartão se a resposta for "Errei".
 - Tempo de estudo: a cada 15 s, só conta se a janela está em foco e o sistema teve atividade nos últimos 120 s (`powerMonitor`), e só em arquivo aberto, revisão ou quiz.
-- Geração com IA envia o conteúdo do arquivo à Anthropic: há aviso de consentimento na primeira vez. Depende de o usuário ter o `claude` CLI instalado **e autenticado** (`claude` → `/login`).
+- **Geração com IA usa o Antigravity CLI (`agy`)**, procurado em `~/.local/bin`, Homebrew e `PATH`. Roda `agy -p <prompt> --output-format json --json-schema … --sandbox` numa pasta temporária com uma **cópia** do material (texto vai inline no prompt; PDF e outros são copiados para o agente ler), que é apagada no fim. A resposta é um envelope `{ status: 'SUCCESS', response, structured_output }`; `structured_output` às vezes vem vazio, então `parseResult` cai para o JSON escrito em `response`.
+- Modelos (`settings.aiModel`): `fast` → `gemini-3.8-flash-medium`, `quality` → `claude-sonnet-4-6` (ids de `agy models`); valores antigos `haiku`/`sonnet` são mapeados.
+- Geração envia o conteúdo do arquivo ao provedor do modelo (Google ou Anthropic): há aviso de consentimento na primeira vez. Depende de o `agy` estar instalado **e autenticado**. O serviço às vezes devolve 503: o erro aparece no diálogo com "Tentar de novo".
+- **Resumos** (`kind: 'summary'`): o agy devolve `{ title, markdown }`; o diálogo mostra a prévia e "Salvar como nota" grava `<cadeira>/lumen/<nome> — resumo.md` (sem sobrescrever: acrescenta " 2", " 3"…), com link `[[…]]` para o material.
+- **Perguntar ao agy** (`kind: 'ask'`): pedido livre do usuário sobre um material (inspetor e menu de contexto). O pedido vai no prompt entre `<pedido>` como a instrução a seguir; o material continua sendo só dados. A resposta (`{ title, markdown }`) usa a mesma tela do resumo e pode ser salva em `<cadeira>/lumen/<nome> — <título>.md`; "Pedir outra coisa" volta ao formulário mantendo o texto. ⌘↩ envia.
+- Armadilha: `Element.append()` transforma `false` em texto. Em `clear(x).append(...)` use ternário (`cond ? h(…) : ''`), não `cond && h(…)`; dentro de `h()` o `false` já é ignorado.
+
+## Atualização automática
+
+- `npm run dist` roda `scripts/build-info.js`, que grava `main/build-info.json` (commit, branch, data; ignorado pelo Git). Sem esse arquivo (ex.: `npm start`) o atualizador fica desligado.
+- O app instalado consulta `lumenUpdater.repo`/`branch` do `package.json` (hoje `main` no GitHub) 15 s após abrir e a cada 30 min, ou por **Lumen → Procurar atualizações…**. Havendo commit novo, mantém um clone próprio em `userData/updater/source`, roda `npm ci` (só se o lockfile mudou) e `npm run dist` em segundo plano. Só então o renderer recebe `update:status` com `state: 'ready'` e mostra **Reiniciar para atualizar** na barra.
+- Só atualiza para frente: o commit instalado precisa estar no histórico do remoto; se não estiver (build de outro branch, squash merge), o commit remoto precisa ser mais recente que o build.
+- Ao clicar, `apply()` grava `userData/updater/apply.sh`, que espera o processo sair, copia o app novo com `ditto` para o lugar do atual (com `.old` de segurança) e reabre com `open`. O caminho do bundle vem de `process.execPath`.
+- Processos abertos pelo Finder não têm o Homebrew no PATH: `updater.js` acrescenta `/opt/homebrew/bin` e `/usr/local/bin`. O acesso ao repositório privado usa as credenciais do Git (Keychain).
+- **Configurações → Atualizações** mostra a versão instalada (commit e data do build), o estado do atualizador e o botão **Procurar atualizações**, que vira **Reiniciar e atualizar** quando a versão nova está pronta. O `app.js` reemite cada `update:status` como evento `lumen:update` na `window`; `update:status` (IPC) inclui `current` e `builtAt`.
+- Registro da última verificação: `userData/updater/update.log`.
+- Testar sem mexer no app instalado: gere com `npm run dist`, copie `dist/mac-arm64/Lumen.app` para uma pasta temporária e abra o binário com `LUMEN_USER_DATA=<dir>`. Atenção: o app reaberto pelo `apply.sh` (via `open`) não herda variáveis de ambiente e usa os dados reais.
 
 ## Agentes de IA (MCP e conjuntos JSON)
 
@@ -88,7 +113,7 @@ O caminho principal para criar flashcards e quizzes é o agente do usuário, nã
 - A validação existe em dois lugares (`mcp/format.js` em CommonJS e `studyfiles.js` em ESM). **Mantenha os dois em sincronia.**
 - **Servidor MCP** (`mcp/server.js`): JSON-RPC por stdio escrito à mão, sem dependências, para rodar com o próprio binário do app (`ELECTRON_RUN_AS_NODE=1`). No app empacotado fica em `Contents/Resources/mcp/` (via `extraResources`, fora do asar). Lê `lumen-data.json` só para leitura (pasta de estudo, nomes das cadeiras, pontos fracos) e escreve apenas os JSON de conjuntos. Ferramentas: `lumen_overview`, `lumen_list_files`, `lumen_read_file`, `lumen_search`, `lumen_list_study_sets`, `lumen_create_flashcards`, `lumen_create_quiz`. Só escreva em stdout mensagens do protocolo.
 - A tela **Agente de IA** (`views/agent.js`) mostra o comando/configuração por cliente (dados de `agent:info` no main) e a mensagem de onboarding.
-- "Gerar flashcards/quiz" abre um diálogo que monta um **prompt para colar no agente**. A geração direta pelo CLI (`main/ai.js`) continua como botão secundário "Gerar direto".
+- "Gerar flashcards/quiz/resumo" abre um diálogo cuja ação principal é **Gerar com agy** (`main/ai.js`); sem o `agy`, a ação principal vira **Copiar prompt** para colar em outro agente.
 
 ## Formatos de flashcard reconhecidos em notas
 
@@ -105,8 +130,9 @@ O tema do cartão é o título Markdown mais próximo acima dele.
 
 ## Pendências e ideias
 
-- Geração com Claude ainda não foi validada de ponta a ponta (o CLI não estava autenticado na máquina de desenvolvimento).
+- Geração com agy validada de ponta a ponta (cartões, quiz e resumo, com `.md` e PDF) no agy 1.5.9. A lista de modelos é fixa; poderia vir de `agy models`.
 - Sem pré-visualização para `.docx`/`.pptx` (abre na app padrão). Só `.zip` é visualizado; `.7z`/`.rar`/`.tar` não.
 - O servidor MCP foi testado por stdio (testes automatizados), mas ainda não dentro de um cliente real (Claude Code, Claude Desktop, Cursor).
 - Mudar a lista de pastas ocultas exige reabrir o app.
+- PDF: marcadores são só por página (sem cor/nota) e não há anotações/realces gravados no arquivo.
 - Ideias: grafo de notas, importação de baralhos `.apkg`, anotações em PDF, modo exame cronometrado, ícone próprio e build assinado.

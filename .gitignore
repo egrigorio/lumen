@@ -2,3 +2,4 @@ node_modules/
 dist/
 npm-install.log
 .DS_Store
+main/build-info.json

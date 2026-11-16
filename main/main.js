@@ -289,7 +289,7 @@ function registerIpc() {
   });
 
   handle('ai:status', () => ai.status());
-  handle('ai:generate', (opts) => ai.generate({ ...opts, absPath: vault.resolve(opts.path), model: store.data.settings.aiModel || 'haiku' }));
+  handle('ai:generate', (opts) => ai.generate({ ...opts, absPath: vault.resolve(opts.path), model: store.data.settings.aiModel || 'fast' }));
   handle('ai:cancel', (id) => ai.cancel(id));
 
   // Usado pelo contador de tempo de estudo: só conta com a janela em foco e o usuário ativo.

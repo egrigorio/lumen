@@ -11,7 +11,7 @@ const DEFAULTS = () => ({
     dailyGoalXp: 60,
     theme: 'auto',
     aiConsent: false,
-    aiModel: 'haiku',
+    aiModel: 'fast', // 'fast' (Gemini Flash) | 'quality' (Claude Sonnet) via agy
     subjects: {}, // id -> { name, emoji, color }
     ignoreNames: [
       'node_modules', '.git', 'build', '__pycache__', '.conda', '.cache', '.vscode', '__MACOSX',

@@ -260,8 +260,9 @@ function renderInspector(root, path, kind, info, ctx) {
   if (GENERATABLE.includes(kind) && !studyKind(path)) {
     cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'cards' }) }, ico('sparkles', 12), 'Gerar flashcards'));
     cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'quiz' }) }, ico('quiz', 12), 'Gerar quiz'));
+    cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'summary' }) }, ico('file-text', 12), 'Gerar resumo'));
   }
-  if (cardBits.length) root.append(section('Flashcards e quizzes', h('div', { class: 'insp-actions' }, cardBits),
+  if (cardBits.length) root.append(section('Flashcards, quizzes e resumos', h('div', { class: 'insp-actions' }, cardBits),
     quizzes.length > 0 && h('div', { class: 'insp-links' }, quizzes.map((q) =>
       h('button', { class: 'link-row', onClick: () => openView('quiz-run', { id: q.id }) }, ico('quiz', 13), h('span', null, q.title))))));
 

@@ -35,7 +35,7 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 | `main/main.js` | Janela (titlebar `hiddenInset`, vibrancy), menu nativo, protocolo `lumen://`, handlers IPC |
 | `main/vault.js` | Acesso ao vault: listar, ler, gravar notas, índice, busca de texto, backlinks, watcher |
 | `main/store.js` | Persistência: um JSON (`lumen-data.json`) em `userData`, escrita atômica com debounce |
-| `main/ai.js` | Geração de flashcards/quizzes chamando o Claude Code CLI (`claude -p --json-schema`) |
+| `main/ai.js` | Geração de resumos, flashcards e quizzes chamando o Antigravity CLI (`agy -p --json-schema`) |
 | `main/updater.js` | Atualização automática: compara o commit do build com o GitHub, gera a versão nova e troca o app |
 | `main/zip.js` | Leitura de arquivos .zip (yauzl): listar entradas, abrir uma entrada, ler texto |
 | `main/preload.js` | Ponte `window.lumen` (contextIsolation + sandbox) |
@@ -85,7 +85,10 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 - Flashcards de notas têm `origin: 'note'` e são sincronizados por `key` (hash de tipo + frente): editar a nota preserva o agendamento. A sincronização só é automática depois que o usuário clica em "Importar e sincronizar" naquela nota.
 - "Prática livre" (`cram`) registra a revisão nas estatísticas, mas só reagenda o cartão se a resposta for "Errei".
 - Tempo de estudo: a cada 15 s, só conta se a janela está em foco e o sistema teve atividade nos últimos 120 s (`powerMonitor`), e só em arquivo aberto, revisão ou quiz.
-- Geração com IA envia o conteúdo do arquivo à Anthropic: há aviso de consentimento na primeira vez. Depende de o usuário ter o `claude` CLI instalado **e autenticado** (`claude` → `/login`).
+- **Geração com IA usa o Antigravity CLI (`agy`)**, procurado em `~/.local/bin`, Homebrew e `PATH`. Roda `agy -p <prompt> --output-format json --json-schema … --sandbox` numa pasta temporária com uma **cópia** do material (texto vai inline no prompt; PDF e outros são copiados para o agente ler), que é apagada no fim. A resposta é um envelope `{ status: 'SUCCESS', response, structured_output }`; `structured_output` às vezes vem vazio, então `parseResult` cai para o JSON escrito em `response`.
+- Modelos (`settings.aiModel`): `fast` → `gemini-3.8-flash-medium`, `quality` → `claude-sonnet-4-6` (ids de `agy models`); valores antigos `haiku`/`sonnet` são mapeados.
+- Geração envia o conteúdo do arquivo ao provedor do modelo (Google ou Anthropic): há aviso de consentimento na primeira vez. Depende de o `agy` estar instalado **e autenticado**. O serviço às vezes devolve 503: o erro aparece no diálogo com "Tentar de novo".
+- **Resumos** (`kind: 'summary'`): o agy devolve `{ title, markdown }`; o diálogo mostra a prévia e "Salvar como nota" grava `<cadeira>/lumen/<nome> — resumo.md` (sem sobrescrever: acrescenta " 2", " 3"…), com link `[[…]]` para o material.
 
 ## Atualização automática
 
@@ -106,7 +109,7 @@ O caminho principal para criar flashcards e quizzes é o agente do usuário, nã
 - A validação existe em dois lugares (`mcp/format.js` em CommonJS e `studyfiles.js` em ESM). **Mantenha os dois em sincronia.**
 - **Servidor MCP** (`mcp/server.js`): JSON-RPC por stdio escrito à mão, sem dependências, para rodar com o próprio binário do app (`ELECTRON_RUN_AS_NODE=1`). No app empacotado fica em `Contents/Resources/mcp/` (via `extraResources`, fora do asar). Lê `lumen-data.json` só para leitura (pasta de estudo, nomes das cadeiras, pontos fracos) e escreve apenas os JSON de conjuntos. Ferramentas: `lumen_overview`, `lumen_list_files`, `lumen_read_file`, `lumen_search`, `lumen_list_study_sets`, `lumen_create_flashcards`, `lumen_create_quiz`. Só escreva em stdout mensagens do protocolo.
 - A tela **Agente de IA** (`views/agent.js`) mostra o comando/configuração por cliente (dados de `agent:info` no main) e a mensagem de onboarding.
-- "Gerar flashcards/quiz" abre um diálogo que monta um **prompt para colar no agente**. A geração direta pelo CLI (`main/ai.js`) continua como botão secundário "Gerar direto".
+- "Gerar flashcards/quiz/resumo" abre um diálogo cuja ação principal é **Gerar com agy** (`main/ai.js`); sem o `agy`, a ação principal vira **Copiar prompt** para colar em outro agente.
 
 ## Formatos de flashcard reconhecidos em notas
 
@@ -123,7 +126,7 @@ O tema do cartão é o título Markdown mais próximo acima dele.
 
 ## Pendências e ideias
 
-- Geração com Claude ainda não foi validada de ponta a ponta (o CLI não estava autenticado na máquina de desenvolvimento).
+- Geração com agy validada de ponta a ponta (cartões, quiz e resumo, com `.md` e PDF) no agy 1.5.9. A lista de modelos é fixa; poderia vir de `agy models`.
 - Sem pré-visualização para `.docx`/`.pptx` (abre na app padrão). Só `.zip` é visualizado; `.7z`/`.rar`/`.tar` não.
 - O servidor MCP foi testado por stdio (testes automatizados), mas ainda não dentro de um cliente real (Claude Code, Claude Desktop, Cursor).
 - Mudar a lista de pastas ocultas exige reabrir o app.

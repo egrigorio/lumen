@@ -66,6 +66,7 @@ function rowMenu(event, entry) {
     !entry.dir && ['markdown', 'pdf', 'text', 'code', 'notebook'].includes(kind) && '-',
     !entry.dir && ['markdown', 'pdf', 'text', 'code', 'notebook'].includes(kind) && { label: 'Gerar flashcards…', icon: 'sparkles', run: () => openGenerate({ path: entry.path, kind: 'cards' }) },
     !entry.dir && ['markdown', 'pdf', 'text', 'code', 'notebook'].includes(kind) && { label: 'Gerar quiz…', icon: 'quiz', run: () => openGenerate({ path: entry.path, kind: 'quiz' }) },
+    !entry.dir && ['markdown', 'pdf', 'text', 'code', 'notebook'].includes(kind) && { label: 'Gerar resumo…', icon: 'file-text', run: () => openGenerate({ path: entry.path, kind: 'summary' }) },
   ]);
 }
 

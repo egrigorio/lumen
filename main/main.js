@@ -232,7 +232,7 @@ function registerIpc() {
     event.returnValue = true;
   });
 
-  handle('update:status', () => updater.status);
+  handle('update:status', () => ({ ...updater.status, current: updater.info?.commit || null, builtAt: updater.info?.builtAt || null }));
   handle('update:check', () => updater.check({ manual: true }));
   handle('update:apply', () => updater.apply());
 

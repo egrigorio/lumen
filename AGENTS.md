@@ -100,6 +100,7 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 - Só atualiza para frente: o commit instalado precisa estar no histórico do remoto; se não estiver (build de outro branch, squash merge), o commit remoto precisa ser mais recente que o build.
 - Ao clicar, `apply()` grava `userData/updater/apply.sh`, que espera o processo sair, copia o app novo com `ditto` para o lugar do atual (com `.old` de segurança) e reabre com `open`. O caminho do bundle vem de `process.execPath`.
 - Processos abertos pelo Finder não têm o Homebrew no PATH: `updater.js` acrescenta `/opt/homebrew/bin` e `/usr/local/bin`. O acesso ao repositório privado usa as credenciais do Git (Keychain).
+- **Configurações → Atualizações** mostra a versão instalada (commit e data do build), o estado do atualizador e o botão **Procurar atualizações**, que vira **Reiniciar e atualizar** quando a versão nova está pronta. O `app.js` reemite cada `update:status` como evento `lumen:update` na `window`; `update:status` (IPC) inclui `current` e `builtAt`.
 - Registro da última verificação: `userData/updater/update.log`.
 - Testar sem mexer no app instalado: gere com `npm run dist`, copie `dist/mac-arm64/Lumen.app` para uma pasta temporária e abra o binário com `LUMEN_USER_DATA=<dir>`. Atenção: o app reaberto pelo `apply.sh` (via `open`) não herda variáveis de ambiente e usa os dados reais.
 

@@ -295,6 +295,8 @@ async function applyUpdate() {
 }
 function onUpdateStatus(status) {
   paintUpdate(status);
+  // Configurações escuta este evento para mostrar o estado da atualização.
+  window.dispatchEvent(new CustomEvent('lumen:update', { detail: status }));
   if (!status?.manual) return;
   if (status.state === 'idle' && status.upToDate) toast('O Lumen está atualizado.', { kind: 'success' });
   else if (status.state === 'preparing') toast('Nova versão encontrada. Preparando em segundo plano: o botão aparece quando estiver pronta.', { timeout: 6000 });

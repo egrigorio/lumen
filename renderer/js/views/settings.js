@@ -1,4 +1,4 @@
-// Configurações: pasta de estudo, meta diária, aparência, cadeiras e geração com IA.
+// Configurações: pasta de estudo, meta diária, aparência, cadeiras, geração com IA e atualizações.
 import { h, clear, ico, segmented, toast, debounce } from '../dom.js';
 import { state, on, subject, getSubjectIds, updateSettings, updateSubject, SUBJECT_COLORS } from '../state.js';
 
@@ -17,6 +17,8 @@ export async function chooseVault() {
 export function renderSettings(container) {
   const page = h('div', { class: 'page narrow' });
   container.append(page);
+  const updateSection = h('section', { class: 'card form' });
+  const offUpdate = watchUpdates(updateSection);
   const paint = () => {
     clear(page);
     const s = state.data.settings;
@@ -71,9 +73,56 @@ export function renderSettings(container) {
       h('div', { class: 'form-row' }, h('div', null, h('strong', null, 'Aviso antes de enviar conteúdo')),
         segmented([{ value: false, label: 'Mostrar' }, { value: true, label: 'Ocultar' }], Boolean(s.aiConsent), (v) => updateSettings({ aiConsent: v })))));
 
+    page.append(updateSection);
     page.append(h('p', { class: 'muted small center' }, ico('info', 12), ' Os dados de estudo ficam em ~/Library/Application Support/Lumen/lumen-data.json'));
   };
   paint();
   const off = on('index', paint);
-  return () => off();
+  return () => { off(); offUpdate(); };
+}
+
+// ---------- Atualizações (ver main/updater.js) ----------
+// Mostra a versão instalada e o estado do atualizador; "Procurar atualizações" verifica o GitHub e, se houver
+// versão nova, ela é preparada em segundo plano e o botão vira "Reiniciar e atualizar".
+function watchUpdates(section) {
+  let status = null;
+  let applying = false;
+  const paint = () => {
+    const st = status?.state || 'idle';
+    const short = status?.current ? status.current.slice(0, 7) : null;
+    const built = status?.builtAt ? new Date(status.builtAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : null;
+    const info = {
+      disabled: ['Atualização automática desligada', 'Só funciona no Lumen instalado (gerado com npm run dist).'],
+      checking: ['Procurando atualizações…', 'Consultando o GitHub.'],
+      preparing: ['Preparando a versão nova…', 'Isso leva alguns minutos e roda em segundo plano; pode continuar estudando.'],
+      ready: ['Nova versão pronta', status?.message || 'Reinicie o Lumen para usar a versão nova.'],
+      error: ['Não foi possível atualizar', status?.error || 'Erro desconhecido.'],
+      idle: [status?.upToDate ? 'O Lumen está atualizado' : 'Atualização automática ligada', 'O Lumen procura versões novas ao abrir e a cada 30 minutos.'],
+    }[st] || ['', ''];
+    const pill = { ready: ['ok', 'Disponível'], error: ['warn', 'Erro'], disabled: ['warn', 'Desligada'], preparing: ['', 'Preparando'], checking: ['', 'Procurando'] }[st]
+      || (status?.upToDate ? ['ok', 'Atualizado'] : null);
+    const busy = st === 'checking' || st === 'preparing';
+    const action = st === 'ready'
+      ? h('button', { class: 'btn primary', disabled: applying, onClick: async () => {
+        applying = true; paint();
+        try { await api.update.apply(); } catch (err) { applying = false; toast(err.message, { kind: 'error', timeout: 8000 }); paint(); }
+      } }, ico('refresh', 13), applying ? 'Reiniciando…' : 'Reiniciar e atualizar')
+      : h('button', { class: 'btn', disabled: busy || st === 'disabled', onClick: () => {
+        status = { ...status, state: 'checking' }; paint();
+        api.update.check().catch((err) => toast(err.message, { kind: 'error' }));
+      } }, busy ? h('span', { class: 'spinner small' }) : ico('refresh', 13), 'Procurar atualizações');
+    clear(section).append(h('h2', { class: 'card-title' }, 'Atualizações'),
+      h('div', { class: 'form-row' },
+        h('div', null, h('strong', null, info[0]), h('p', { class: 'muted small' }, info[1])),
+        pill ? h('span', { class: `pill ${pill[0]}` }, pill[1]) : ''),
+      h('div', { class: 'form-row' },
+        h('div', null, h('strong', null, 'Versão instalada'),
+          h('p', { class: 'muted small' }, short ? `Commit ${short}${built ? ` · gerada em ${built}` : ''}` : 'Modo de desenvolvimento')),
+        action));
+  };
+  const onStatus = (e) => { status = { ...status, ...e.detail }; paint(); };
+  window.addEventListener('lumen:update', onStatus);
+  api.update.status().then((s) => { status = s; paint(); }).catch(() => paint());
+  paint();
+  return () => window.removeEventListener('lumen:update', onStatus);
 }

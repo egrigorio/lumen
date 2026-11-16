@@ -263,6 +263,7 @@ body.inspector-hidden #inspector { display: none; }
 .notice.error { background: color-mix(in srgb, var(--bad) 12%, transparent); color: var(--bad-text); }
 .notice.ok { background: color-mix(in srgb, var(--good) 10%, transparent); }
 .spinner { width: 26px; height: 26px; border-radius: 50%; border: 3px solid var(--hover); border-top-color: var(--accent); animation: spin 0.8s linear infinite; }
+.spinner.small { width: 12px; height: 12px; border-width: 2px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---------- Abas e barra de ferramentas ---------- */

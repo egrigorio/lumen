@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('lumen', {
   agent: {
     status: () => invoke('agent:status'),
     newChat: (opts) => invoke('agent:new', opts),
+    folder: (rel) => invoke('agent:folder', rel),
     prompt: (opts) => invoke('agent:prompt', opts),
     cancel: (chatId) => invoke('agent:cancel', chatId),
     setConfig: (opts) => invoke('agent:config', opts),

@@ -439,6 +439,7 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
     opts.onClosePane && h('button', { class: 'icon-btn', title: 'Fechar painel (⇧⌘\\)', 'aria-label': 'Fechar painel ao lado', onClick: opts.onClosePane }, ico('x', 15)));
   const body = h('div', { class: 'file-body' });
   const view = h('div', { class: 'file-view' }, h('div', { class: 'file-bar' }, crumbs, ctx.actions), body);
+  view.dataset.path = path; // o assistente usa para saber de qual arquivo vem um texto selecionado (Citar)
   container.append(view);
 
   let info = null;

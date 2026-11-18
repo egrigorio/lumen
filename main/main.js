@@ -318,6 +318,7 @@ function registerIpc() {
 
   handle('agent:status', () => agent.status());
   handle('agent:new', (opts) => agent.newChat({ ...opts, absPath: opts.path ? vault.resolve(opts.path) : null }));
+  handle('agent:folder', (rel) => agent.folderContext(rel));
   handle('agent:prompt', (opts) => agent.prompt(opts));
   handle('agent:cancel', (chatId) => agent.cancel(chatId));
   handle('agent:config', (opts) => agent.setConfig(opts));
@@ -369,7 +370,7 @@ app.whenReady().then(() => {
   applyVaultConfig();
   registerProtocol();
   updater = new Updater({ onStatus: (status) => send('update:status', status) });
-  agent = new AgentHost({ appRoot: APP_ROOT, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, dataFile: store.file, send, askRenderer });
+  agent = new AgentHost({ appRoot: APP_ROOT, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, dataFile: store.file, send, askRenderer, vault });
   registerIpc();
   buildMenu();
   createWindow();

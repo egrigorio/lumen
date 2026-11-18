@@ -32,7 +32,6 @@ contextBridge.exposeInMainWorld('lumen', {
     external: (url) => invoke('shell:external', url),
   },
   docx: {
-    read: (rel) => invoke('docx:read', rel),
     write: (rel, model) => invoke('docx:write', rel, model),
     create: (dir, name) => invoke('docx:create', dir, name),
     copyName: (rel) => invoke('docx:copyName', rel),

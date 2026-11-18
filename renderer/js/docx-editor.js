@@ -7,8 +7,44 @@ import { fileMeta, setFileMeta } from './state.js';
 import { openFile } from './router.js';
 import { domProvider } from './find.js';
 import DOMPurify from '/node_modules/dompurify/dist/purify.es.mjs';
+import { docxToHtml, deobfuscateFont, fontStack } from './lib/docx-read.js';
 
 const api = window.lumen;
+const zipUrl = (path, entry) => `lumen://zip/${path.split('/').map(encodeURIComponent).join('/')}?entry=${encodeURIComponent(entry)}`;
+
+// Acesso às partes do .docx pelo protocolo lumen://zip (ver main/main.js).
+function zipIo(path) {
+  const parser = new DOMParser();
+  return {
+    readText: async (entry) => { const r = await fetch(zipUrl(path, entry)); return r.ok ? r.text() : null; },
+    readDataUrl: async (entry) => {
+      const r = await fetch(zipUrl(path, entry));
+      if (!r.ok) return null;
+      const blob = await r.blob();
+      const type = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp' }[entry.split('.').pop().toLowerCase()];
+      return new Promise((resolve) => { const fr = new FileReader(); fr.onload = () => resolve(fr.result); fr.onerror = () => resolve(null); fr.readAsDataURL(type ? blob.slice(0, blob.size, type) : blob); });
+    },
+    parseXml: (text) => parser.parseFromString(text, 'application/xml'),
+  };
+}
+
+// Fontes embutidas no documento (ex.: exportados do Google Docs) são registradas uma vez por sessão.
+const loadedFonts = new Set();
+async function registerFonts(path, fonts) {
+  await Promise.all(fonts.map(async (f) => {
+    const id = `${f.family}|${f.weight}|${f.style}`;
+    if (loadedFonts.has(id)) return;
+    try {
+      const r = await fetch(zipUrl(path, f.part));
+      if (!r.ok) return;
+      const bytes = deobfuscateFont(new Uint8Array(await r.arrayBuffer()), f.key);
+      const face = new FontFace(f.family, bytes, { weight: String(f.weight), style: f.style });
+      await face.load();
+      document.fonts.add(face);
+      loadedFonts.add(id);
+    } catch {}
+  }));
+}
 
 const FONTS = ['Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Helvetica', 'Times New Roman', 'Verdana'];
 const STYLES = [
@@ -56,7 +92,7 @@ const firstFamily = (css) => String(css || '').split(',')[0].trim().replace(/^["
 const FONT_SIZE_ATTR = { 1: 7.5, 2: 10, 3: 12, 4: 13.5, 5: 18, 6: 24, 7: 36 };
 
 // ---------- Serialização: DOM do editor → modelo de blocos (formato em main/docx.js) ----------
-export function serialize(root) {
+export function serialize(root, opts = {}) {
   const blocks = [];
   let listSeq = 0;
 
@@ -111,50 +147,110 @@ export function serialize(root) {
     }
   }
 
+  // Formatação de caractere herdada do bloco (o leitor põe no bloco a que vem do estilo do parágrafo).
+  function blockFmt(el) {
+    const st = el.style;
+    const f = {};
+    if (!st) return f;
+    if (st.fontFamily) f.font = firstFamily(st.fontFamily);
+    if (st.fontSize) f.size = toPt(st.fontSize) || undefined;
+    if (st.color) f.color = toHex(st.color) || undefined;
+    if (st.fontWeight) f.bold = st.fontWeight === 'bold' || Number(st.fontWeight) >= 600;
+    if (st.fontStyle) f.italic = st.fontStyle === 'italic';
+    if (st.textTransform === 'uppercase') f.caps = true;
+    for (const k of Object.keys(f)) if (f[k] === undefined) delete f[k];
+    return f;
+  }
+
   function paragraphFor(el, ctx) {
     const tag = el.tagName;
-    const b = { type: 'paragraph', runs: [] };
+    const st = el.style || {};
+    const b = { type: 'paragraph', runs: [], base: { ...(ctx.base || {}), ...blockFmt(el) } };
     if (/^H[1-6]$/.test(tag)) b.style = el.classList.contains('doc-title') ? 'title' : tag.toLowerCase();
     else if (el.classList?.contains('doc-subtitle')) b.style = 'subtitle';
-    const align = (el.style?.textAlign || el.getAttribute?.('align') || '').toLowerCase();
+    const align = (st.textAlign || el.getAttribute?.('align') || '').toLowerCase();
     b.align = { start: 'left', end: 'right', center: 'center', right: 'right', justify: 'justify', left: 'left' }[align];
     if (ctx.list) b.list = ctx.list;
     else {
-      const ml = parseFloat(el.style?.marginLeft) || (tag === 'BLOCKQUOTE' ? INDENT_STEP : 0);
+      const ml = parseFloat(st.marginLeft) || (tag === 'BLOCKQUOTE' ? INDENT_STEP : 0);
       if (ml > 0) b.indent = ml;
-      const ti = parseFloat(el.style?.textIndent);
-      if (ti > 0) b.firstLine = ti;
+      const ti = parseFloat(st.textIndent);
+      if (ti) b.firstLine = ti;
     }
+    const mr = parseFloat(st.marginRight);
+    if (mr > 0) b.right = mr;
+    const pt = parseFloat(st.paddingTop);
+    const pb = parseFloat(st.paddingBottom);
+    if (pt > 0) b.before = pt;
+    if (pb > 0) b.after = pb;
+    if (st.lineHeight) {
+      const m = /^([\d.]+)(pt|px)?$/.exec(st.lineHeight);
+      if (m && !m[2]) b.line = { multiple: Math.round((Number(m[1]) / 1.15) * 100) / 100 };
+      else if (m) b.line = { exact: m[2] === 'pt' ? Number(m[1]) : Number(m[1]) * 0.75 };
+    }
+    const bg = toHex(st.backgroundColor);
+    if (bg && bg !== '#ffffff') b.shade = bg;
     return b;
+  }
+
+  // Borda de uma célula a partir do estilo inline (o leitor sempre escreve as quatro).
+  function cellBorder(td, side) {
+    const st = td.style;
+    const w = st[`border${side}Width`];
+    const style = st[`border${side}Style`];
+    if (!style) return undefined;
+    if (style === 'none' || style === 'hidden' || !parseFloat(w)) return null;
+    return { width: parseFloat(w), style, color: toHex(st[`border${side}Color`]) || '#000000' };
   }
 
   function finish(b, out) {
     while (b.runs.length && b.runs[b.runs.length - 1].type === 'break') b.runs.pop(); // <br> de preenchimento do Chromium
+    // Parágrafo vazio guarda o tamanho da fonte (define a altura da linha).
+    if (!b.runs.length && b.base.size) b.runs.push({ text: '', ...b.base });
+    delete b.base;
     out.push(b);
   }
 
-  function walkList(list, level, id, out) {
+  function walkList(list, level, id, out, base) {
     const kind = list.tagName === 'OL' ? 'number' : 'bullet';
+    const format = list.style.listStyleType || undefined;
+    const start = list.tagName === 'OL' && list.hasAttribute('start') ? Number(list.getAttribute('start')) || 1 : undefined;
     for (const child of list.children) {
-      if (child.tagName === 'LI') walkContainer(child, out, { list: { kind, level, id } });
-      else if (child.tagName === 'UL' || child.tagName === 'OL') walkList(child, level + 1, id, out);
+      if (child.tagName === 'LI') walkContainer(child, out, { list: { kind, level, id, format, start }, base });
+      else if (child.tagName === 'UL' || child.tagName === 'OL') walkList(child, level + 1, id, out, base);
     }
   }
 
   function walkBlock(el, out, ctx) {
     const tag = el.tagName;
     if (tag === 'UL' || tag === 'OL') {
-      if (ctx.list) walkList(el, ctx.list.level + 1, ctx.list.id, out);
-      else walkList(el, 0, ++listSeq, out);
+      if (ctx.list) walkList(el, ctx.list.level + 1, ctx.list.id, out, ctx.base);
+      else walkList(el, 0, ++listSeq, out, ctx.base);
     } else if (tag === 'TABLE') {
+      const cols = [...el.querySelectorAll(':scope > colgroup > col')].map((c) => parseFloat(c.style.width) || c.getBoundingClientRect().width);
+      const firstRow = el.rows[0];
+      const columns = cols.length ? cols : firstRow ? [...firstRow.cells].map((td) => td.getBoundingClientRect().width) : [];
+      const first = el.rows[0]?.cells[0];
+      const margins = first?.style.paddingLeft ? {
+        top: parseFloat(first.style.paddingTop) || 0, right: parseFloat(first.style.paddingRight) || 0,
+        bottom: parseFloat(first.style.paddingBottom) || 0, left: parseFloat(first.style.paddingLeft) || 0,
+      } : undefined;
       const rows = [...el.rows].map((tr) => ({
+        height: parseFloat(tr.style.height) || undefined,
         cells: [...tr.cells].map((td) => {
           const inner = [];
-          walkContainer(td, inner, {}, true);
-          return { blocks: inner, colspan: td.colSpan, rowspan: td.rowSpan };
+          walkContainer(td, inner, { base: ctx.base }, true);
+          const borders = { top: cellBorder(td, 'Top'), right: cellBorder(td, 'Right'), bottom: cellBorder(td, 'Bottom'), left: cellBorder(td, 'Left') };
+          const bg = toHex(td.style.backgroundColor);
+          return {
+            blocks: inner, colspan: td.colSpan, rowspan: td.rowSpan,
+            borders: Object.values(borders).some((v) => v !== undefined) ? borders : undefined,
+            shade: bg && bg !== '#ffffff' ? bg : undefined,
+            valign: td.style.verticalAlign || undefined,
+          };
         }),
       }));
-      out.push({ type: 'table', rows });
+      out.push({ type: 'table', rows, columns, margins });
     } else if (tag === 'HR') {
       if (el.classList.contains('page-break')) out.push({ type: 'pagebreak' });
     } else walkContainer(el, out, ctx);
@@ -168,17 +264,17 @@ export function serialize(root) {
     for (const child of el.childNodes) {
       if (child.nodeType === Node.ELEMENT_NODE && BLOCK_TAGS.has(child.tagName)) {
         flush();
-        walkBlock(child, out, child.tagName === 'LI' ? ctx : { list: ctx.list });
+        walkBlock(child, out, child.tagName === 'LI' ? ctx : { list: ctx.list, base: ctx.base });
         continue;
       }
       if (!cur && child.nodeType === Node.TEXT_NODE && !child.data.trim()) continue;
       cur ||= paragraphFor(el === root || cell ? document.createElement('p') : el, ctx);
-      inline(child, {}, cur.runs);
+      inline(child, cur.base, cur.runs);
     }
     flush();
   }
 
-  walkContainer(root, blocks, {});
+  walkContainer(root, blocks, { base: opts.base || {} });
   return { blocks };
 }
 
@@ -484,7 +580,7 @@ export function docxView(body, path, ctx) {
   async function editCopy() {
     try {
       const rel = await api.docx.copyName(path);
-      await api.docx.write(rel, serialize(page));
+      await api.docx.write(rel, model());
       setFileMeta(rel, { docxEdit: true });
       toast(`Cópia criada: ${baseName(rel)}`, { kind: 'success' });
       openFile(rel);
@@ -502,7 +598,16 @@ export function docxView(body, path, ctx) {
   // ----- Salvamento -----
   const paintStatus = (t) => { status.textContent = t; };
   const countWords = debounce(() => {
-    const n = (page.innerText.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) || []).length;
+    // Junta o texto por bloco (innerText fica vazio enquanto a vista está escondida).
+    const parts = [];
+    let lastBlock = null;
+    const walker = document.createTreeWalker(page, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const b = n.parentElement.closest(TEXT_BLOCKS + ', td');
+      parts.push(b !== lastBlock ? ' ' : '', n.data);
+      lastBlock = b;
+    }
+    const n = (parts.join('').match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) || []).length;
     words.textContent = `${n.toLocaleString('pt-BR')} ${n === 1 ? 'palavra' : 'palavras'}`;
   }, 300);
 
@@ -511,7 +616,7 @@ export function docxView(body, path, ctx) {
     if (saving) { await saving; if (!dirty) return; }
     dirty = false;
     paintStatus('Salvando…');
-    saving = api.docx.write(path, serialize(page)).then((res) => {
+    saving = api.docx.write(path, model()).then((res) => {
       mtime = res.mtime;
       if (!dirty) paintStatus('Salvo');
     }).catch((err) => {
@@ -581,9 +686,18 @@ export function docxView(body, path, ctx) {
   const repaintSoon = debounce(() => ctx.repaintInspector?.(), 400);
 
   // ----- Carregar -----
+  let docPage = null;
+  let docBase = {};
   async function load() {
-    const [res, info] = await Promise.all([api.docx.read(path), api.vault.stat(path)]);
+    const [res, info] = await Promise.all([docxToHtml(zipIo(path)), api.vault.stat(path)]);
     mtime = info.mtime;
+    await registerFonts(path, res.fonts || []);
+    docPage = res.page;
+    docBase = { font: res.base?.font || null, size: res.base?.size || 11 };
+    // Tamanho e margens da página; a base de texto do documento fica na própria página.
+    for (const [k, v] of Object.entries(docPage)) page.style.setProperty(`--page-${k}`, `${v}px`);
+    page.style.fontFamily = fontStack(docBase.font) || '';
+    page.style.fontSize = `${docBase.size}pt`;
     page.innerHTML = DOMPurify.sanitize(res.html, { FORBID_TAGS: ['style', 'script', 'form', 'input', 'button', 'iframe', 'object', 'embed'] });
     if (!page.firstElementChild) page.innerHTML = '<p><br></p>';
     dirty = false;
@@ -593,6 +707,7 @@ export function docxView(body, path, ctx) {
     countWords();
     updateOutline();
   }
+  const model = () => ({ ...serialize(page, { base: docBase }), page: docPage, base: docBase });
 
   try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch {}
   ctx.findProvider = (report) => (ctx.docFind ||= domProvider(() => page, report));

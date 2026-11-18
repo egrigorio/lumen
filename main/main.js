@@ -273,7 +273,6 @@ function registerIpc() {
   handle('shell:reveal', (rel) => shell.showItemInFolder(vault.resolve(rel)));
   handle('shell:external', (url) => (/^https?:|^mailto:/.test(url) ? shell.openExternal(url) : null));
 
-  handle('docx:read', (rel) => docxFiles.readDocx(vault.resolve(rel)));
   // Grava o .docx editado; o original é copiado para userData/docx-backups antes da primeira gravação.
   handle('docx:write', (rel, model) => docxFiles.writeDocx(vault.resolve(rel), model, { backupDir: path.join(app.getPath('userData'), 'docx-backups') }));
   handle('docx:create', (dir, name) => vault.createDocx(dir, name, (abs) => docxFiles.writeDocx(abs, { blocks: [] })));

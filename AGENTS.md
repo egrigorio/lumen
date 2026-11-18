@@ -37,7 +37,7 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 | `main/store.js` | Persistência: um JSON (`lumen-data.json`) em `userData`, escrita atômica com debounce |
 | `main/ai.js` | Geração de resumos, flashcards e quizzes chamando o Antigravity CLI (`agy -p --json-schema`) |
 | `main/updater.js` | Atualização automática: compara o commit do build com o GitHub, gera a versão nova e troca o app |
-| `main/docx.js` | Documentos do Word: .docx → HTML (árvore do mammoth) e modelo de blocos → .docx (biblioteca `docx`), com cópia de segurança |
+| `main/docx.js` | Documentos do Word: modelo de blocos → .docx (biblioteca `docx`), fontes embutidas, cópia de segurança; texto puro (mammoth) para o agy |
 | `main/zip.js` | Leitura de arquivos .zip (yauzl): listar entradas, abrir uma entrada, ler texto |
 | `main/preload.js` | Ponte `window.lumen` (contextIsolation + sandbox) |
 | `mcp/server.js` | Servidor MCP por stdio, sem dependências; roda fora do app (ver "Agentes de IA") |
@@ -56,7 +56,7 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 | `renderer/js/studyfiles.js` | Importa e sincroniza `*.flashcards.json` / `*.quiz.json` do vault |
 | `renderer/js/agent-prompts.js` | Prompts prontos para colar em agentes (onboarding e geração) |
 | `renderer/js/views/*` | Início, Flashcards/Revisão, Quizzes, Progresso, Agente de IA, Configurações |
-| `renderer/js/lib/*` | Módulos puros e testados: `srs.js`, `cards-parser.js`, `filetypes.js`, `icons.js`, `ipynb.js` |
+| `renderer/js/lib/*` | Módulos puros e testados: `srs.js`, `cards-parser.js`, `filetypes.js`, `icons.js`, `ipynb.js`, `docx-read.js` (.docx → HTML) |
 | `renderer/styles/app.css` | Todo o CSS; tokens em `:root`, tema escuro via `prefers-color-scheme` |
 
 ### Fluxo de dados
@@ -93,9 +93,10 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 - Geração envia o conteúdo do arquivo ao provedor do modelo (Google ou Anthropic): há aviso de consentimento na primeira vez. Depende de o `agy` estar instalado **e autenticado**. O serviço às vezes devolve 503: o erro aparece no diálogo com "Tentar de novo".
 - **Resumos** (`kind: 'summary'`): o agy devolve `{ title, markdown }`; o diálogo mostra a prévia e "Salvar como nota" grava `<cadeira>/lumen/<nome> — resumo.md` (sem sobrescrever: acrescenta " 2", " 3"…), com link `[[…]]` para o material.
 - **Perguntar ao agy** (`kind: 'ask'`): pedido livre do usuário sobre um material (inspetor e menu de contexto). O pedido vai no prompt entre `<pedido>` como a instrução a seguir; o material continua sendo só dados. A resposta (`{ title, markdown }`) usa a mesma tela do resumo e pode ser salva em `<cadeira>/lumen/<nome> — <título>.md`; "Pedir outra coisa" volta ao formulário mantendo o texto. ⌘↩ envia.
-- **Editor de .docx** (`kind: 'docx'` em `filetypes.js`; outros formatos do Office continuam como `office`). O main lê com `mammoth.convertToHtml` só para obter a árvore (`transformDocument`) e gera o HTML em `main/docx.js` (alinhamento, recuo, fonte, tamanho, realce, listas aninhadas, tabelas, imagens em data URI). O renderer serializa o DOM do editor num modelo de blocos (`serialize` em `docx-editor.js`; formato comentado em `main/docx.js`) e `docx:write` grava com a biblioteca `docx`, de forma atômica.
+- **Editor de .docx** (`kind: 'docx'` em `filetypes.js`; outros formatos do Office continuam como `office`). A leitura é nossa (`renderer/js/lib/docx-read.js`), não do mammoth: o mammoth só extrai a estrutura e descarta a aparência (estilos de `styles.xml`, cores, larguras de coluna, página). O leitor lê as partes por `lumen://zip` e resolve a formatação como o Word: `docDefaults` → cadeia `basedOn` do estilo do parágrafo → estilo de caractere → formatação direta, com cores e fontes do tema, numeração (`numbering.xml`, continua entre listas separadas via `start`), bordas, margens e larguras da tabela, `vMerge`, tamanho/margens da página e fontes embutidas (registradas com `FontFace`, desofuscadas). É um módulo puro: nos testes roda com jszip + `@xmldom/xmldom` (`test/docx-io.mjs`); use `kids`/`at` (o xmldom não tem `children` e `getAttribute` devolve `''`).
+- Formato do HTML: o bloco (p, h1…, li) recebe espaçamento (`padding-top/bottom`, para não colapsar como margem), alinhamento, recuo, `line-height` (múltiplo × 1,15) e a formatação de caractere do estilo; cada `span` só o que difere do bloco. `serialize` (docx-editor.js) lê esses estilos de volta e `docx:write` grava com a biblioteca `docx` (estilos de título neutros: a formatação vai nos trechos). As fontes embutidas do arquivo atual são relidas e embutidas de novo a cada gravação (só o peso regular).
 - A ida e volta perde cabeçalhos/rodapés, notas de rodapé, comentários, caixas de texto e configuração de página; ao abrir, um aviso lista o que o documento tem disso. Antes da primeira edição de um arquivo, `beforeinput` é cancelado e um diálogo pergunta "Editar o original" (grava `fileMeta(path).docxEdit = true`) ou "Editar uma cópia" (`<nome> (editado).docx`). Antes da primeira gravação por cima de um arquivo existente em cada execução, o original vai para `userData/docx-backups/`.
-- O mammoth não lê a cor direta dos runs: o Lumen grava a cor também como estilo de caractere `Lumen cor RRGGBB`, que volta pelo nome do estilo. Cores aplicadas no Word não aparecem no editor (e se perdem ao salvar). Realce só tem as cores do Word (`nearestHighlight`).
+- Fundo de trecho igual a uma cor de realce do Word vira `highlight`; outros viram sombreamento (`shd`). Não há suporte a estilos condicionais de tabela (primeira linha, faixas).
 - Toda ação da barra passa por `edit()` (aprovação → restaura a seleção salva em `selectionchange` → `execCommand` com `styleWithCSS`). Tamanho de fonte usa o truque `fontSize 7` → `<font style="font-size:Npt">`. Recuo fora de listas é `margin-left` em passos de 48 px; em listas, `indent`/`outdent` nativos.
 - Armadilha: `Element.append()` transforma `false` em texto. Em `clear(x).append(...)` use ternário (`cond ? h(…) : ''`), não `cond && h(…)`; dentro de `h()` o `false` já é ignorado.
 

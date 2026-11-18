@@ -1,194 +1,37 @@
-// Documentos do Word (.docx): leitura para HTML editável e gravação a partir de um modelo de blocos.
+// Documentos do Word (.docx): gravação a partir do modelo de blocos do editor e extração de texto.
 //
-// Leitura: o mammoth monta a árvore do documento (parágrafos, runs, listas, tabelas, imagens); o HTML é
-// gerado aqui para manter o que o editor sabe editar: alinhamento, recuo, fonte, tamanho, realce, cor.
-// Gravação: o renderer serializa o editor num modelo simples (ver `writeDocx`) e a biblioteca `docx`
-// monta o arquivo. A ida e volta perde o que o editor não representa (cabeçalhos/rodapés, notas,
-// comentários, caixas de texto, configuração de página), por isso o renderer avisa antes de gravar
-// por cima de um original e aqui fica uma cópia de segurança.
+// A leitura (.docx → HTML) fica em `renderer/js/lib/docx-read.js`, que roda no renderer lendo as partes
+// do pacote por lumen://zip. Aqui, o renderer manda o modelo montado por `serialize` (docx-editor.js) e
+// a biblioteca `docx` monta o arquivo. A ida e volta perde o que o editor não representa (cabeçalhos e
+// rodapés, notas, comentários, caixas de texto), por isso o renderer pergunta antes de editar um
+// original e aqui fica uma cópia de segurança.
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 const mammoth = require('mammoth');
 const docx = require('docx');
-
-// ---------- Leitura ----------
-
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-
-// Cores de realce do Word (w:highlight) e o valor CSS correspondente.
-const HIGHLIGHT = {
-  yellow: '#ffff00', green: '#00ff00', cyan: '#00ffff', magenta: '#ff00ff', blue: '#0000ff', red: '#ff0000',
-  darkBlue: '#000080', darkCyan: '#008080', darkGreen: '#008000', darkMagenta: '#800080', darkRed: '#800000',
-  darkYellow: '#808000', darkGray: '#808080', lightGray: '#c0c0c0', black: '#000000', white: '#ffffff',
-};
-
-// O mammoth não lê a cor direta dos runs; o Lumen grava a cor também como estilo de caractere
-// "Lumen cor RRGGBB", que volta aqui pelo nome do estilo.
-const COLOR_STYLE = /^Lumen cor ([0-9A-Fa-f]{6})$/;
-const colorStyleId = (hex) => `LumenCor${hex.toUpperCase()}`;
-
-const TWIP_PX = 1 / 15; // 1440 twips por polegada, 96 px por polegada
-
-function paragraphTag(p) {
-  const name = String(p.styleName || p.styleId || '').trim();
-  const m = /^(?:heading|título|titulo|ttulo)\s*([1-6])$/i.exec(name) || /^Heading([1-6])$/.exec(p.styleId || '');
-  if (m) return `h${m[1]}`;
-  if (/^(title|título|titulo|ttulo)$/i.test(name)) return 'h1 class="doc-title"';
-  if (/^(subtitle|subtítulo|subtitulo)$/i.test(name)) return 'p class="doc-subtitle"';
-  return 'p';
-}
-
-function paragraphStyle(p, inList) {
-  const css = [];
-  const align = { center: 'center', right: 'right', end: 'right', both: 'justify', distribute: 'justify' }[p.alignment];
-  if (align) css.push(`text-align:${align}`);
-  if (!inList) {
-    const start = Number(p.indent?.start) || 0;
-    if (start > 0) css.push(`margin-left:${Math.round(start * TWIP_PX)}px`);
-    const first = Number(p.indent?.firstLine) || 0;
-    if (first > 0) css.push(`text-indent:${Math.round(first * TWIP_PX)}px`);
-  }
-  return css.length ? ` style="${css.join(';')}"` : '';
-}
-
-async function renderInline(nodes, out) {
-  for (const n of nodes) {
-    if (n.type === 'text') out.push(esc(n.value));
-    else if (n.type === 'tab') out.push('\t');
-    else if (n.type === 'break') out.push(n.breakType === 'page' ? '<hr class="page-break">' : '<br>');
-    else if (n.type === 'checkbox') out.push(n.checked ? '☒' : '☐');
-    else if (n.type === 'image') {
-      try {
-        const data = await n.readAsBase64String();
-        const type = n.contentType || 'image/png';
-        if (/^image\/(png|jpe?g|gif|bmp)$/.test(type)) out.push(`<img src="data:${type};base64,${data}" alt="${esc(n.altText || '')}">`);
-      } catch {}
-    } else if (n.type === 'hyperlink') {
-      const href = n.href || (n.anchor ? `#${n.anchor}` : '');
-      const inner = [];
-      await renderInline(n.children || [], inner);
-      out.push(href ? `<a href="${esc(href)}">${inner.join('')}</a>` : inner.join(''));
-    } else if (n.type === 'run') {
-      const inner = [];
-      await renderInline(n.children || [], inner);
-      let html = inner.join('');
-      if (!html) continue;
-      const css = [];
-      const color = COLOR_STYLE.exec(n.styleName || '');
-      if (color) css.push(`color:#${color[1].toLowerCase()}`);
-      if (n.font) css.push(`font-family:${esc(JSON.stringify(n.font))}`);
-      if (n.fontSize) css.push(`font-size:${n.fontSize}pt`);
-      if (n.highlight && HIGHLIGHT[n.highlight]) css.push(`background-color:${HIGHLIGHT[n.highlight]}`);
-      if (n.isAllCaps) css.push('text-transform:uppercase');
-      if (n.isSmallCaps) css.push('font-variant:small-caps');
-      if (n.isBold) html = `<b>${html}</b>`;
-      if (n.isItalic) html = `<i>${html}</i>`;
-      if (n.isUnderline) html = `<u>${html}</u>`;
-      if (n.isStrikethrough) html = `<s>${html}</s>`;
-      if (n.verticalAlignment === 'superscript') html = `<sup>${html}</sup>`;
-      if (n.verticalAlignment === 'subscript') html = `<sub>${html}</sub>`;
-      out.push(css.length ? `<span style="${css.join(';')}">${html}</span>` : html);
-    } else if (n.children) {
-      await renderInline(n.children, out);
-    }
-  }
-}
-
-async function renderParagraphInner(p) {
-  const inner = [];
-  await renderInline(p.children || [], inner);
-  return inner.join('') || '<br>';
-}
-
-async function renderParagraph(p) {
-  const tag = paragraphTag(p);
-  return `<${tag}${paragraphStyle(p, false)}>${await renderParagraphInner(p)}</${tag.split(' ')[0]}>`;
-}
-
-// Converte uma sequência de elementos de corpo, agrupando parágrafos numerados em listas aninhadas.
-async function renderBlocks(children) {
-  const out = [];
-  const stack = []; // listas abertas: { tag, level }
-  const closeTo = (level) => {
-    while (stack.length && stack[stack.length - 1].level > level) out.push(`</li></${stack.pop().tag}>`);
-  };
-  for (const node of children) {
-    if (node.type === 'paragraph' && node.numbering) {
-      const level = Number(node.numbering.level) || 0;
-      const tag = node.numbering.isOrdered ? 'ol' : 'ul';
-      closeTo(level);
-      const top = stack[stack.length - 1];
-      if (top && top.level === level && top.tag !== tag) { out.push(`</li></${stack.pop().tag}>`); }
-      const cur = stack[stack.length - 1];
-      if (cur && cur.level === level) out.push('</li>');
-      else { stack.push({ tag, level }); out.push(`<${tag}>`); }
-      out.push(`<li${paragraphStyle(node, true)}>${await renderParagraphInner(node)}`);
-      continue;
-    }
-    closeTo(-1);
-    if (node.type === 'paragraph') out.push(await renderParagraph(node));
-    else if (node.type === 'table') out.push(await renderTable(node));
-    else if (node.children) out.push(await renderBlocks(node.children));
-  }
-  closeTo(-1);
-  return out.join('');
-}
-
-async function renderTable(table) {
-  const rows = [];
-  for (const row of table.children || []) {
-    if (row.type !== 'tableRow') continue;
-    const cells = [];
-    for (const cell of row.children || []) {
-      if (cell.type !== 'tableCell') continue;
-      const span = [cell.colSpan > 1 && `colspan="${cell.colSpan}"`, cell.rowSpan > 1 && `rowspan="${cell.rowSpan}"`].filter(Boolean).join(' ');
-      cells.push(`<td${span ? ` ${span}` : ''}>${(await renderBlocks(cell.children || [])) || '<p><br></p>'}</td>`);
-    }
-    rows.push(`<tr>${cells.join('')}</tr>`);
-  }
-  return `<table><tbody>${rows.join('')}</tbody></table>`;
-}
-
-// Abre o .docx e devolve { html, warnings }. Avisa sobre conteúdo que o editor não mantém.
-async function readDocx(abs) {
-  let tree = null;
-  const buffer = await fsp.readFile(abs);
-  const res = await mammoth.convertToHtml({ buffer }, {
-    // Só queremos a árvore: o HTML do mammoth é descartado (devolver um documento vazio poupa o trabalho).
-    transformDocument: (doc) => { tree = doc; return { ...doc, children: [] }; },
-  });
-  const warnings = new Set();
-  const visit = (n) => {
-    if (n.type === 'noteReference') warnings.add('notas de rodapé');
-    if (n.type === 'commentReference') warnings.add('comentários');
-    (n.children || []).forEach(visit);
-  };
-  if (tree) visit(tree);
-  for (const m of res.messages || []) if (/text ?box|wps:txbx/i.test(m.message)) warnings.add('caixas de texto');
-  const html = tree ? await renderBlocks(tree.children || []) : '';
-  return { html: html || '<p><br></p>', warnings: [...warnings] };
-}
+const JSZip = require('jszip');
 
 async function extractText(abs) {
   const res = await mammoth.extractRawText({ path: abs });
   return res.value;
 }
 
-// ---------- Gravação ----------
-//
-// Modelo (vem do renderer, `renderer/js/docx-editor.js`):
-//   { blocks: Block[] }
-//   Block = { type: 'paragraph', style?: 'normal'|'title'|'subtitle'|'h1'..'h6', align?, indent? (px),
-//             firstLine? (px), list?: { kind: 'bullet'|'number', level, id }, runs: Run[] }
-//         | { type: 'table', rows: [{ cells: [{ blocks: Block[], colspan?, rowspan? }] }] }
+// ---------- Modelo ----------
+//   { page?: { width, height, top, right, bottom, left } (px), base?: { font, size (pt) }, blocks: Block[] }
+//   Block = { type: 'paragraph', style?: 'normal'|'title'|'subtitle'|'h1'..'h6', align?, indent? (px), right? (px),
+//             firstLine? (px, negativo = deslocamento), before? (px), after? (px),
+//             line?: { multiple } | { exact (pt) }, shade? ('#rrggbb'),
+//             list?: { kind: 'bullet'|'number', level, id, format?, start? }, runs: Run[] }
+//         | { type: 'table', width? (px), columns?: px[], margins?: { top, right, bottom, left } (px),
+//             rows: [{ height? (px), cells: [{ blocks, colspan?, rowspan?, shade?, valign?,
+//                                              borders?: { top|right|bottom|left: { width (px), color, style } | null } }] }] }
 //         | { type: 'pagebreak' }
-//   Run   = { text, bold?, italic?, underline?, strike?, sup?, sub?, color? ('#rrggbb'), highlight? (nome do Word),
-//             background? ('#rrggbb'), font?, size? (pt), link? }
-//         | { type: 'break' } | { type: 'tab' }
-//         | { type: 'image', data (base64), mime, width, height }
+//   Run   = { text, bold?, italic?, underline?, strike?, sup?, sub?, color?, background?, font?, size? (pt), caps?, link? }
+//         | { type: 'break' } | { type: 'tab' } | { type: 'image', data (base64), mime, width, height }
 
 const PX_TWIP = 15;
+const twip = (px) => Math.round((Number(px) || 0) * PX_TWIP);
 const HEADINGS = {
   title: docx.HeadingLevel.TITLE, h1: docx.HeadingLevel.HEADING_1, h2: docx.HeadingLevel.HEADING_2,
   h3: docx.HeadingLevel.HEADING_3, h4: docx.HeadingLevel.HEADING_4, h5: docx.HeadingLevel.HEADING_5, h6: docx.HeadingLevel.HEADING_6,
@@ -196,38 +39,26 @@ const HEADINGS = {
 const ALIGN = { center: docx.AlignmentType.CENTER, right: docx.AlignmentType.RIGHT, justify: docx.AlignmentType.JUSTIFIED, left: docx.AlignmentType.LEFT };
 const IMAGE_TYPE = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/gif': 'gif', 'image/bmp': 'bmp' };
 const HEX = /^#?([0-9a-f]{6})$/i;
+const hex = (c) => HEX.exec(c || '')?.[1]?.toUpperCase();
 
-// Realce: o nome do Word mais próximo da cor pedida (o realce do Word só tem essas cores).
-function nearestHighlight(hex) {
-  const m = HEX.exec(hex || '');
-  if (!m) return null;
-  const rgb = (h) => [0, 2, 4].map((i) => Number.parseInt(h.replace('#', '').slice(i, i + 2), 16));
-  const [r, g, b] = rgb(m[1]);
-  let best = null;
-  let bestD = Infinity;
-  for (const [name, css] of Object.entries(HIGHLIGHT)) {
-    if (name === 'black' || name === 'white') continue;
-    const [R, G, B] = rgb(css);
-    const d = (r - R) ** 2 + (g - G) ** 2 + (b - B) ** 2;
-    if (d < bestD) { bestD = d; best = name; }
-  }
-  return best;
-}
+// Cores de realce do Word: um fundo igual a uma delas vira realce; os demais viram sombreamento do trecho.
+const HIGHLIGHT = {
+  yellow: 'FFFF00', green: '00FF00', cyan: '00FFFF', magenta: 'FF00FF', blue: '0000FF', red: 'FF0000',
+  darkBlue: '000080', darkCyan: '008080', darkGreen: '008000', darkMagenta: '800080', darkRed: '800000',
+  darkYellow: '808000', darkGray: '808080', lightGray: 'C0C0C0', black: '000000',
+};
+const HIGHLIGHT_BY_HEX = Object.fromEntries(Object.entries(HIGHLIGHT).map(([k, v]) => [v, k]));
 
-function buildRuns(runs, ctx) {
+const toggle = (v) => (v === true ? true : v === false ? false : undefined);
+
+function buildRuns(runs) {
   const out = [];
-  let linkGroup = null;
+  let group = null;
   const push = (child, link) => {
     if (link) {
-      if (!linkGroup || linkGroup.link !== link) {
-        linkGroup = { link, children: [] };
-        out.push(linkGroup);
-      }
-      linkGroup.children.push(child);
-    } else {
-      linkGroup = null;
-      out.push(child);
-    }
+      if (!group || group.link !== link) { group = { link, children: [] }; out.push(group); }
+      group.children.push(child);
+    } else { group = null; out.push(child); }
   };
   for (const r of runs || []) {
     if (r.type === 'break') { push(new docx.TextRun({ break: 1 }), null); continue; }
@@ -243,100 +74,199 @@ function buildRuns(runs, ctx) {
       continue;
     }
     if (!r.text) continue;
-    const color = HEX.exec(r.color || '')?.[1]?.toUpperCase();
-    if (color) ctx.colors.add(color);
-    const highlight = r.highlight && HIGHLIGHT[r.highlight] ? r.highlight : nearestHighlight(r.background);
+    const bg = hex(r.background);
     const parts = String(r.text).split('\t');
     const children = [];
     parts.forEach((t, i) => { if (i) children.push(new docx.Tab()); if (t) children.push(t); });
+    const link = r.link && /^(https?:|mailto:)/i.test(r.link) ? r.link : null;
     push(new docx.TextRun({
       children,
-      bold: Boolean(r.bold) || undefined,
-      italics: Boolean(r.italic) || undefined,
+      bold: toggle(r.bold),
+      italics: toggle(r.italic),
       underline: r.underline ? {} : undefined,
-      strike: Boolean(r.strike) || undefined,
-      superScript: Boolean(r.sup) || undefined,
-      subScript: Boolean(r.sub) || undefined,
-      color: color || (r.link ? '1155CC' : undefined),
-      style: color ? colorStyleId(color) : undefined,
-      highlight: highlight || undefined,
+      strike: r.strike ? true : undefined,
+      superScript: r.sup ? true : undefined,
+      subScript: r.sub ? true : undefined,
+      allCaps: r.caps ? true : undefined,
+      color: hex(r.color) || (link ? '1155CC' : undefined),
+      highlight: bg && HIGHLIGHT_BY_HEX[bg] ? HIGHLIGHT_BY_HEX[bg] : undefined,
+      shading: bg && !HIGHLIGHT_BY_HEX[bg] ? { type: docx.ShadingType.CLEAR, fill: bg, color: 'auto' } : undefined,
       font: r.font || undefined,
       size: r.size ? Math.round(Number(r.size) * 2) : undefined,
-    }), r.link && /^(https?:|mailto:)/i.test(r.link) ? r.link : null);
+    }), link);
   }
-  return out.map((x) => (x instanceof docx.TextRun || x instanceof docx.ImageRun ? x
-    : new docx.ExternalHyperlink({ link: x.link, children: x.children.map((c) => c) })));
+  return out.map((x) => (x instanceof docx.TextRun || x instanceof docx.ImageRun ? x : new docx.ExternalHyperlink({ link: x.link, children: x.children })));
 }
 
 function buildParagraph(b, ctx) {
-  const opts = { children: buildRuns(b.runs, ctx) };
+  const opts = { children: buildRuns(b.runs) };
   if (HEADINGS[b.style]) opts.heading = HEADINGS[b.style];
   if (b.style === 'subtitle') opts.style = 'Subtitle';
   if (ALIGN[b.align]) opts.alignment = ALIGN[b.align];
+  const spacing = {};
+  if (b.before) spacing.before = twip(b.before);
+  if (b.after) spacing.after = twip(b.after);
+  if (b.line?.multiple) { spacing.line = Math.round(b.line.multiple * 240); spacing.lineRule = docx.LineRuleType.AUTO; }
+  else if (b.line?.exact) { spacing.line = Math.round(b.line.exact * 20); spacing.lineRule = docx.LineRuleType.EXACT; }
+  // Sem espaçamento explícito, zera o do estilo (o editor mostra o que está no bloco).
+  opts.spacing = { before: spacing.before || 0, after: spacing.after || 0, ...spacing };
+  if (hex(b.shade)) opts.shading = { type: docx.ShadingType.CLEAR, fill: hex(b.shade), color: 'auto' };
   if (b.list) {
     const level = Math.min(8, Math.max(0, Number(b.list.level) || 0));
-    if (b.list.kind === 'number') {
-      if (!ctx.listInstances.has(b.list.id)) ctx.listInstances.set(b.list.id, ctx.listInstances.size + 1);
-      opts.numbering = { reference: 'lumen-number', level, instance: ctx.listInstances.get(b.list.id) };
-    } else {
-      opts.numbering = { reference: 'lumen-bullet', level };
-    }
-  } else if (b.indent > 0 || b.firstLine > 0) {
-    opts.indent = { left: Math.round((b.indent || 0) * PX_TWIP) || undefined, firstLine: Math.round((b.firstLine || 0) * PX_TWIP) || undefined };
+    opts.numbering = { reference: ctx.listRef(b.list), level };
+  } else {
+    const indent = {};
+    if (b.indent > 0) indent.left = twip(b.indent);
+    if (b.right > 0) indent.right = twip(b.right);
+    if (b.firstLine > 0) indent.firstLine = twip(b.firstLine);
+    if (b.firstLine < 0) indent.hanging = twip(-b.firstLine);
+    if (Object.keys(indent).length) opts.indent = indent;
   }
   return new docx.Paragraph(opts);
+}
+
+const BORDER_STYLE = { solid: docx.BorderStyle.SINGLE, dashed: docx.BorderStyle.DASHED, dotted: docx.BorderStyle.DOTTED, double: docx.BorderStyle.DOUBLE };
+function border(b) {
+  if (!b) return { style: docx.BorderStyle.NONE, size: 0, color: 'auto' };
+  return { style: BORDER_STYLE[b.style] || docx.BorderStyle.SINGLE, size: Math.max(2, Math.round(Number(b.width || 1) * 0.75 * 8)), color: hex(b.color) || '000000' };
+}
+
+function buildTable(b, ctx) {
+  const rows = (b.rows || []).filter((r) => r.cells?.length);
+  if (!rows.length) return [];
+  const cols = Math.max(...rows.map((r) => r.cells.reduce((n, c) => n + (c.colspan || 1), 0)));
+  const widths = b.columns?.length === cols ? b.columns.map(twip) : Array.from({ length: cols }, () => Math.round(9026 / cols));
+  const m = b.margins || {};
+  const table = new docx.Table({
+    width: { size: widths.reduce((a, c) => a + c, 0), type: docx.WidthType.DXA },
+    columnWidths: widths,
+    layout: docx.TableLayoutType.FIXED,
+    margins: { top: twip(m.top || 0), bottom: twip(m.bottom || 0), left: twip(m.left ?? 7.2), right: twip(m.right ?? 7.2) },
+    rows: rows.map((r) => new docx.TableRow({
+      height: r.height ? { value: twip(r.height), rule: docx.HeightRule.ATLEAST } : undefined,
+      children: r.cells.map((c) => new docx.TableCell({
+        children: (() => { const k = buildBlocks(c.blocks, ctx); return k.length ? k : [new docx.Paragraph('')]; })(),
+        columnSpan: c.colspan > 1 ? c.colspan : undefined,
+        rowSpan: c.rowspan > 1 ? c.rowspan : undefined,
+        shading: hex(c.shade) ? { type: docx.ShadingType.CLEAR, fill: hex(c.shade), color: 'auto' } : undefined,
+        verticalAlign: c.valign === 'middle' ? docx.VerticalAlign.CENTER : c.valign === 'bottom' ? docx.VerticalAlign.BOTTOM : docx.VerticalAlign.TOP,
+        borders: c.borders ? { top: border(c.borders.top), bottom: border(c.borders.bottom), left: border(c.borders.left), right: border(c.borders.right) } : undefined,
+      })),
+    })),
+  });
+  return [table];
 }
 
 function buildBlocks(blocks, ctx) {
   const out = [];
   for (const b of blocks || []) {
+    const prevTable = out[out.length - 1] instanceof docx.Table;
     if (b.type === 'pagebreak') out.push(new docx.Paragraph({ children: [new docx.PageBreak()] }));
     else if (b.type === 'table') {
-      const rows = (b.rows || []).filter((r) => r.cells?.length).map((r) => new docx.TableRow({
-        children: r.cells.map((c) => new docx.TableCell({
-          children: (() => { const k = buildBlocks(c.blocks, ctx); return k.length ? k : [new docx.Paragraph('')]; })(),
-          columnSpan: c.colspan > 1 ? c.colspan : undefined,
-          rowSpan: c.rowspan > 1 ? c.rowspan : undefined,
-        })),
-      }));
-      if (rows.length) {
-        out.push(new docx.Table({ rows, width: { size: 100, type: docx.WidthType.PERCENTAGE } }));
-        out.push(new docx.Paragraph('')); // o Word exige um parágrafo depois de uma tabela no fim de uma célula/documento
-      }
+      if (prevTable) out.push(new docx.Paragraph('')); // duas tabelas seguidas se fundiriam no Word
+      out.push(...buildTable(b, ctx));
     } else out.push(buildParagraph(b, ctx));
   }
+  // O Word exige um parágrafo depois de uma tabela no fim do documento ou de uma célula.
+  if (out[out.length - 1] instanceof docx.Table) out.push(new docx.Paragraph(''));
   return out;
 }
 
-const BULLETS = ['●', '○', '■'];
-function listLevels(kind) {
-  return Array.from({ length: 9 }, (_, level) => ({
-    level,
-    format: kind === 'number' ? [docx.LevelFormat.DECIMAL, docx.LevelFormat.LOWER_LETTER, docx.LevelFormat.LOWER_ROMAN][level % 3] : docx.LevelFormat.BULLET,
-    text: kind === 'number' ? `%${level + 1}.` : BULLETS[level % 3],
-    alignment: docx.AlignmentType.LEFT,
-    style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } },
-  }));
+// Cada lista vira uma definição de numeração própria, com o formato e o início de cada nível.
+const NUM_FORMAT = {
+  decimal: docx.LevelFormat.DECIMAL, 'decimal-leading-zero': docx.LevelFormat.DECIMAL_ZERO, 'lower-alpha': docx.LevelFormat.LOWER_LETTER,
+  'upper-alpha': docx.LevelFormat.UPPER_LETTER, 'lower-roman': docx.LevelFormat.LOWER_ROMAN, 'upper-roman': docx.LevelFormat.UPPER_ROMAN,
+  'lower-latin': docx.LevelFormat.LOWER_LETTER, 'upper-latin': docx.LevelFormat.UPPER_LETTER,
+};
+const BULLET_CHAR = { disc: '●', circle: '○', square: '■' };
+const DEFAULT_NUM = ['decimal', 'lower-alpha', 'lower-roman'];
+const DEFAULT_BULLET = ['disc', 'circle', 'square'];
+
+function listLevels(info) {
+  return Array.from({ length: 9 }, (_, level) => {
+    const l = info.levels[level] || {};
+    const kind = l.kind || info.kind;
+    const fmt = l.format || (kind === 'number' ? DEFAULT_NUM[level % 3] : DEFAULT_BULLET[level % 3]);
+    const numbered = kind === 'number' && NUM_FORMAT[fmt];
+    const custom = /^"(.*)"$/.exec(fmt);
+    return {
+      level,
+      format: numbered ? NUM_FORMAT[fmt] : docx.LevelFormat.BULLET,
+      text: numbered ? `%${level + 1}.` : custom ? custom[1].trim() || '•' : BULLET_CHAR[fmt] || '●',
+      start: numbered ? l.start || 1 : undefined,
+      alignment: docx.AlignmentType.LEFT,
+      style: { paragraph: { indent: { left: 720 * (level + 1), hanging: 360 } } },
+    };
+  });
 }
 
-async function buildDocx(model) {
-  const ctx = { colors: new Set(), listInstances: new Map() };
+// Fontes embutidas no arquivo atual (ex.: exportados do Google Docs) passam para o arquivo novo,
+// senão o documento perde a fonte em outro computador. A biblioteca só embute o peso regular.
+async function embeddedFonts(abs) {
+  let zip;
+  try { zip = await JSZip.loadAsync(await fsp.readFile(abs)); } catch { return []; }
+  const table = await zip.file('word/fontTable.xml')?.async('string');
+  const rels = await zip.file('word/_rels/fontTable.xml.rels')?.async('string');
+  if (!table || !rels) return [];
+  const targets = new Map([...rels.matchAll(/<Relationship\b[^>]*>/g)].map(([tag]) => [/Id="([^"]+)"/.exec(tag)?.[1], /Target="([^"]+)"/.exec(tag)?.[1]]));
+  const fonts = [];
+  for (const [, attrs, body] of table.matchAll(/<w:font\b([^>]*?)(?<!\/)>([\s\S]*?)<\/w:font>/g)) {
+    const name = /w:name="([^"]+)"/.exec(attrs)?.[1];
+    const embed = /<w:embedRegular\b([^>]*)\/>/.exec(body)?.[1];
+    if (!name || !embed) continue;
+    const target = targets.get(/r:id="([^"]+)"/.exec(embed)?.[1]);
+    const file = target && zip.file(path.posix.join('word', target));
+    if (!file) continue;
+    const data = Buffer.from(await file.async('uint8array'));
+    const key = /w:fontKey="([^"]+)"/.exec(embed)?.[1];
+    const hex = key?.replace(/[{}-]/g, '');
+    if (hex?.length === 32) { // desfaz a ofuscação (ECMA-376 §17.8.1); a biblioteca ofusca de novo
+      const k = [];
+      for (let i = 30; i >= 0; i -= 2) k.push(Number.parseInt(hex.slice(i, i + 2), 16));
+      for (let i = 0; i < 32 && i < data.length; i++) data[i] ^= k[i % 16];
+    }
+    fonts.push({ name, data });
+  }
+  return fonts;
+}
+
+async function buildDocx(model, { fonts = [] } = {}) {
+  const lists = new Map();
+  const ctx = {
+    listRef(list) {
+      const id = `lumen-list-${list.id}`;
+      if (!lists.has(id)) lists.set(id, { kind: list.kind, levels: [] });
+      const info = lists.get(id);
+      const lv = info.levels[list.level] ||= { kind: list.kind, format: list.format, start: list.start };
+      if (!lv.format && list.format) lv.format = list.format;
+      return id;
+    },
+  };
   const children = buildBlocks(model?.blocks, ctx);
+  const p = model?.page;
+  const base = model?.base || {};
+  const plainHeading = (id, name) => ({ id, name, basedOn: 'Normal', next: 'Normal', quickFormat: true, run: {}, paragraph: { spacing: { before: 0, after: 0 } } });
   const doc = new docx.Document({
     creator: 'Lumen',
+    fonts: fonts.length ? fonts : undefined,
     styles: {
-      default: { document: { run: { font: 'Arial', size: 22 } } },
-      characterStyles: [...ctx.colors].map((hex) => ({
-        id: colorStyleId(hex), name: `Lumen cor ${hex}`, basedOn: 'DefaultParagraphFont', run: { color: hex },
-      })),
-    },
-    numbering: {
-      config: [
-        { reference: 'lumen-bullet', levels: listLevels('bullet') },
-        { reference: 'lumen-number', levels: listLevels('number') },
+      default: { document: { run: { font: base.font || 'Arial', size: Math.round((base.size || 11) * 2) }, paragraph: { spacing: { before: 0, after: 0 } } } },
+      // Os títulos levam a formatação nos próprios trechos; os estilos ficam neutros para não somar cor/tamanho.
+      paragraphStyles: [
+        plainHeading('Title', 'Title'), plainHeading('Subtitle', 'Subtitle'),
+        ...[1, 2, 3, 4, 5, 6].map((n) => plainHeading(`Heading${n}`, `heading ${n}`)),
       ],
     },
-    sections: [{ children: children.length ? children : [new docx.Paragraph('')] }],
+    numbering: { config: [...lists].map(([reference, info]) => ({ reference, levels: listLevels(info) })) },
+    sections: [{
+      properties: p ? {
+        page: {
+          size: { width: twip(p.width), height: twip(p.height) },
+          margin: { top: twip(p.top), right: twip(p.right), bottom: twip(p.bottom), left: twip(p.left) },
+        },
+      } : undefined,
+      children: children.length ? children : [new docx.Paragraph('')],
+    }],
   });
   return docx.Packer.toBuffer(doc);
 }
@@ -346,7 +276,7 @@ async function buildDocx(model) {
 const backedUp = new Set();
 async function writeDocx(abs, model, { backupDir } = {}) {
   if (!/\.docx$/i.test(abs)) throw new Error('Só é possível salvar arquivos .docx.');
-  const buffer = await buildDocx(model);
+  const buffer = await buildDocx(model, { fonts: await embeddedFonts(abs) });
   if (backupDir && !backedUp.has(abs) && fs.existsSync(abs)) {
     await fsp.mkdir(backupDir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -362,4 +292,4 @@ async function writeDocx(abs, model, { backupDir } = {}) {
   return { mtime: s.mtimeMs };
 }
 
-module.exports = { readDocx, writeDocx, buildDocx, extractText, nearestHighlight, HIGHLIGHT };
+module.exports = { writeDocx, buildDocx, extractText };

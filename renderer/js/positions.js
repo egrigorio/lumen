@@ -27,6 +27,15 @@ window.addEventListener('beforeunload', () => { if (timer) { clearTimeout(timer)
 
 export const getPosition = (path) => load()[path] || null;
 
+// Arquivo renomeado: a posição acompanha o novo caminho.
+export function movePosition(from, to) {
+  const all = load();
+  if (!all[from]) return;
+  all[to] = all[from];
+  delete all[from];
+  persist();
+}
+
 export function setPosition(path, pos) {
   load()[path] = { ...pos, t: Date.now() };
   persist();

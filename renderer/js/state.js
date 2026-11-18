@@ -210,6 +210,21 @@ export function recentFiles(limit = 8) {
     .map(([p]) => p);
 }
 
+// Arquivo renomeado: move tudo o que é indexado por caminho (metadados, cartões, quizzes) para o novo.
+export function movePath(from, to) {
+  const meta = state.data.fileMeta;
+  if (meta[from]) { meta[to] = { ...meta[from], ...(meta[to] || {}) }; delete meta[from]; }
+  for (const list of [state.data.cards, state.data.quizzes]) {
+    for (const item of list) {
+      if (item.source === from) item.source = to;
+      if (item.file === from) item.file = to;
+    }
+  }
+  commit('fileMeta');
+  commit('cards');
+  commit('quizzes');
+}
+
 // ---------- Flashcards ----------
 export const topicOf = (card) => card.topic || (card.source ? stripExt(baseName(card.source)) : 'Geral');
 

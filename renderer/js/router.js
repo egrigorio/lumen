@@ -108,6 +108,27 @@ export function closeTab(path) {
   }
 }
 
+// Arquivo renomeado: troca o caminho nas abas, no painel lateral, na rota e no histórico (não emite; o app redesenha).
+export function renamePath(from, to) {
+  ui.tabs = ui.tabs.map((p) => (p === from ? to : p)).filter((p, i, a) => a.indexOf(p) === i);
+  if (ui.split === from) ui.split = to;
+  const fix = (r) => (r.type === 'file' && r.path === from ? { ...r, path: to } : r);
+  ui.route = fix(ui.route);
+  ui.history = ui.history.map(fix);
+  ui.future = ui.future.map(fix);
+  saveUi();
+}
+
+// Move uma aba para `index` (posição final na lista, já sem a própria aba).
+export function moveTab(path, index) {
+  const from = ui.tabs.indexOf(path);
+  if (from === -1) return;
+  ui.tabs.splice(from, 1);
+  ui.tabs.splice(Math.max(0, Math.min(index, ui.tabs.length)), 0, path);
+  saveUi();
+  emit('tabs');
+}
+
 export function goBack() {
   const prev = ui.history.pop();
   if (!prev) return;

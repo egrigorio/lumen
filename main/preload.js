@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('lumen', {
     stat: (rel) => invoke('vault:stat', rel),
     readText: (rel) => invoke('vault:readText', rel),
     writeNote: (rel, text) => invoke('vault:writeNote', rel, text),
+    rename: (rel, newBase) => invoke('vault:rename', rel, newBase),
     createNote: (dir, name) => invoke('vault:createNote', dir, name),
     createFolder: (dir, name) => invoke('vault:createFolder', dir, name),
     index: () => invoke('vault:index'),

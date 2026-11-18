@@ -254,10 +254,10 @@ function buildMenu() {
         { type: 'separator' },
         { label: 'Revisar cartões de hoje', accelerator: 'Cmd+R', click: cmd('review-due') },
         { type: 'separator' },
-        { label: 'Tamanho real', accelerator: 'Cmd+0', click: () => setZoom(1) },
-        { label: 'Aumentar zoom', accelerator: 'Cmd+Plus', click: () => setZoom(zoomFactor + ZOOM_STEP) },
-        { label: 'Aumentar zoom', accelerator: 'Cmd+=', visible: false, click: () => setZoom(zoomFactor + ZOOM_STEP) },
-        { label: 'Diminuir zoom', accelerator: 'Cmd+-', click: () => setZoom(zoomFactor - ZOOM_STEP) },
+        { label: 'Tamanho real', accelerator: 'Cmd+0', click: cmd('zoom-reset') },
+        { label: 'Aumentar zoom', accelerator: 'Cmd+Plus', click: cmd('zoom-in') },
+        { label: 'Aumentar zoom', accelerator: 'Cmd+=', visible: false, click: cmd('zoom-in') },
+        { label: 'Diminuir zoom', accelerator: 'Cmd+-', click: cmd('zoom-out') },
         { type: 'separator' },
         { role: 'togglefullscreen', label: 'Tela cheia' },
         { role: 'toggleDevTools', label: 'Ferramentas do desenvolvedor', accelerator: 'Cmd+Alt+J' },
@@ -343,6 +343,7 @@ function registerIpc() {
 
   handle('agent:status', () => agent.status());
   handle('agent:new', (opts) => agent.newChat({ ...opts, absPath: opts.path ? vault.resolve(opts.path) : null }));
+  handle('ui:zoom', (dir) => setZoom(dir === 'in' ? zoomFactor + ZOOM_STEP : dir === 'out' ? zoomFactor - ZOOM_STEP : 1));
   handle('agent:folder', (rel) => agent.folderContext(rel));
   handle('agent:prompt', (opts) => agent.prompt(opts));
   handle('agent:cancel', (chatId) => agent.cancel(chatId));

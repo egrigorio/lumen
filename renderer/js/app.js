@@ -13,7 +13,8 @@ import { renderQuizList, renderQuizRun } from './views/quiz.js';
 import { renderStats } from './views/stats.js';
 import { renderSettings, chooseVault } from './views/settings.js';
 import { renderAgent } from './views/agent.js';
-import { initStudyFiles } from './studyfiles.js';
+import { initStudyFiles, withStudySyncHeld } from './studyfiles.js';
+import { pendingDocxSaves } from './docx-editor.js';
 import { kindOf } from './lib/filetypes.js';
 
 const api = window.lumen;
@@ -178,12 +179,17 @@ function beginRename(el, path) {
 
 // Renomeia no vault e atualiza tudo o que apontava para o caminho antigo. Só renomeia: o main recusa sobrescrever.
 async function doRename(path, base) {
+  return withStudySyncHeld(() => doRenameInner(path, base));
+}
+
+async function doRenameInner(path, base) {
   // As vistas do arquivo são descartadas antes (o cleanup grava posição e salva edições pendentes no caminho antigo).
   const dropped = [...cache.values()].filter((e) => e.path === path);
   for (const entry of dropped) {
     for (const p of Object.values(panes)) if (p.current === entry) p.current = null;
     destroyEntry(entry);
   }
+  while (pendingDocxSaves.size) await Promise.allSettled([...pendingDocxSaves]);
   let to;
   try {
     to = await api.vault.rename(path, base);
@@ -458,6 +464,12 @@ function handleCommand(id) {
     case 'toggle-inspector': return toggleInspector();
     case 'toggle-edit': return focusedEntry()?.handle.toggleEdit?.();
     case 'find': return focusedEntry()?.handle.find?.('open');
+    case 'zoom-in': case 'zoom-out': case 'zoom-reset': {
+      // Com um PDF em foco, o zoom é do PDF; senão, da interface.
+      const dir = id === 'zoom-in' ? 'in' : id === 'zoom-out' ? 'out' : 'reset';
+      if (focusedEntry()?.handle.zoom?.(dir)) return;
+      return api.zoomUI(dir);
+    }
     case 'find-next': return focusedEntry()?.handle.find?.('next');
     case 'find-prev': return focusedEntry()?.handle.find?.('prev');
     case 'toggle-split': return toggleSplit();

@@ -74,6 +74,7 @@ contextBridge.exposeInMainWorld('lumen', {
     apply: () => invoke('update:apply'),
     onStatus: (fn) => ipcRenderer.on('update:status', (_e, status) => fn(status)),
   },
+  zoomUI: (dir) => invoke('ui:zoom', dir),
   onMenu: (fn) => ipcRenderer.on('menu:command', (_e, id) => fn(id)),
   onFullscreen: (fn) => ipcRenderer.on('window:fullscreen', (_e, on) => fn(on)),
 });

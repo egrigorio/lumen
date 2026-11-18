@@ -505,6 +505,7 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
     onExternalChange: () => ctx.onExternalChange?.(),
     toggleEdit: () => ctx.toggleEdit?.(),
     toggleThumbs: () => ctx.pdf?.toggleThumbs(),
+    zoom: (dir) => ctx.pdf?.zoom?.(dir),
     find: (kind) => ctx.findBar.command(kind),
     onHide: () => { position.save(); position.pauseMedia(); ctx.findBar.suspend(); },
     onShow: () => { ctx.findBar.resume(); },

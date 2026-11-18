@@ -318,6 +318,7 @@ export function pdfView(body, path, ctx) {
     ready,
     findProvider: (report) => { findReport = report; return findProvider; },
     toggleThumbs: () => toggleThumbs(),
+    zoom: (dir) => { if (dir === 'in') zoom(1); else if (dir === 'out') zoom(-1); else setScale('page-width'); return true; },
     inspectorSections,
     focus: () => container.focus({ preventScroll: true }),
     cleanup() {

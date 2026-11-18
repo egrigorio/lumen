@@ -76,10 +76,19 @@ export async function syncAllStudyFiles({ announce = false } = {}) {
   for (const f of files) await syncOne(f, { announce });
 }
 
+// Durante um rename o watcher pode avisar "arquivo sumiu" antes de os caminhos serem migrados;
+// sincronizar nesse intervalo apagaria os cartões. Segura a sincronização e roda uma vez no fim.
+let holds = 0;
+export async function withStudySyncHeld(fn) {
+  holds++;
+  try { return await fn(); } finally { holds--; if (!holds) syncAllStudyFiles({ announce: false }).catch((err) => console.error(err)); }
+}
+
 export function initStudyFiles() {
   let first = true;
   // 'index' é emitido no arranque e a cada mudança no vault (ver sidebar.js).
   on('index', () => {
+    if (holds) return;
     const announce = !first;
     first = false;
     syncAllStudyFiles({ announce }).catch((err) => console.error(err));

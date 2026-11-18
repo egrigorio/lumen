@@ -101,6 +101,9 @@ const firstFamily = (css) => String(css || '').split(',')[0].trim().replace(/^["
 const FONT_SIZE_ATTR = { 1: 7.5, 2: 10, 3: 12, 4: 13.5, 5: 18, 6: 24, 7: 36 };
 
 // ---------- Serialização: DOM do editor → modelo de blocos (formato em main/docx.js) ----------
+// Gravações em andamento: o rename espera por elas para não recriar o nome antigo.
+export const pendingDocxSaves = new Set();
+
 export function serialize(root, opts = {}) {
   const blocks = [];
   let listSeq = 0;
@@ -632,7 +635,9 @@ export function docxView(body, path, ctx) {
       dirty = true;
       paintStatus('Erro ao salvar');
       toast(err.message, { kind: 'error' });
-    }).finally(() => { saving = null; });
+    }).finally(() => { saving = null; pendingDocxSaves.delete(saving0); });
+    const saving0 = saving;
+    pendingDocxSaves.add(saving0);
     await saving;
   }, 1000);
 

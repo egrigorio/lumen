@@ -36,11 +36,13 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 | `main/vault.js` | Acesso ao vault: listar, ler, gravar notas, índice, busca de texto, backlinks, watcher |
 | `main/store.js` | Persistência: um JSON (`lumen-data.json`) em `userData`, escrita atômica com debounce |
 | `main/ai.js` | Geração de resumos, flashcards e quizzes chamando o Antigravity CLI (`agy -p --json-schema`) |
+| `main/agent.js` | Assistente: host do `agy acp` (Agent Client Protocol), sessões por arquivo, ponte por socket para as ferramentas do documento |
 | `main/updater.js` | Atualização automática: compara o commit do build com o GitHub, gera a versão nova e troca o app |
 | `main/docx.js` | Documentos do Word: modelo de blocos → .docx (biblioteca `docx`), fontes embutidas, cópia de segurança; texto puro (mammoth) para o agy |
 | `main/zip.js` | Leitura de arquivos .zip (yauzl): listar entradas, abrir uma entrada, ler texto |
 | `main/preload.js` | Ponte `window.lumen` (contextIsolation + sandbox) |
 | `mcp/server.js` | Servidor MCP por stdio, sem dependências; roda fora do app (ver "Agentes de IA") |
+| `mcp/live.js` | Ponte MCP por stdio que o agy inicia por sessão; repassa as ferramentas `doc_*` ao app pelo socket |
 | `mcp/format.js` | Formato e validação dos conjuntos de estudo em JSON (CommonJS) |
 | `renderer/js/state.js` | Fonte de verdade no renderer: mutações, XP, sequência, domínio, pontos fracos |
 | `renderer/js/router.js` | Rotas (`view` ou `file`), abas, histórico, painel ao lado (`ui.split`) e painel ativo (`ui.focus`) |
@@ -52,6 +54,7 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 | `renderer/js/viewer.js` | Leitor/editor por tipo de arquivo + inspetor lateral |
 | `renderer/js/md.js` | Markdown → HTML sanitizado (marked, DOMPurify, highlight.js, KaTeX, wikilinks) |
 | `renderer/js/docx-editor.js` | Editor de .docx estilo Google Docs (contenteditable + execCommand), serialização DOM → modelo, salvamento automático |
+| `renderer/js/assistant.js` | Chat do assistente no inspetor (mensagens em streaming, ferramentas, permissões, menu ⋯) |
 | `renderer/js/viewer-extra.js` | Visualizador de .zip e pré-visualização de conjuntos JSON |
 | `renderer/js/studyfiles.js` | Importa e sincroniza `*.flashcards.json` / `*.quiz.json` do vault |
 | `renderer/js/agent-prompts.js` | Prompts prontos para colar em agentes (onboarding e geração) |
@@ -111,6 +114,16 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 - Registro da última verificação: `userData/updater/update.log`.
 - Testar sem mexer no app instalado: gere com `npm run dist`, copie `dist/mac-arm64/Lumen.app` para uma pasta temporária e abra o binário com `LUMEN_USER_DATA=<dir>`. Atenção: o app reaberto pelo `apply.sh` (via `open`) não herda variáveis de ambiente e usa os dados reais.
 
+## Assistente no inspetor (agy pelo ACP)
+
+- O inspetor tem seções recolhíveis (estado em `localStorage['lumen.inspCollapsed']`, por título) e largura ajustável pela alça à esquerda (`--insp-w`, `lumen.inspWidth`; duplo clique volta a 320 px). O assistente é a última seção e ocupa o resto da altura. Ele é criado uma vez por vista (`createAssistant` em `renderFile`) e não é redesenhado com o resto do inspetor, para não perder o foco nem a conversa.
+- `main/agent.js` mantém um processo `agy acp` (JSON-RPC por stdio, NDJSON). Cada arquivo aberto tem a sua sessão (`session/new` com `cwd` numa pasta temporária e dois servidores MCP: `lumen_doc` = `mcp/live.js` e `lumen` = `mcp/server.js`, os dois rodando com o binário do app e `ELECTRON_RUN_AS_NODE`). O prompt de sistema vai em `_meta.antigravity.systemPrompt.append`; o modelo muda com `session/set_config_option` (`configId: 'model'`). Atualizações (`session/update`) vão ao renderer como `agent:update`. PDFs e outros materiais são copiados para a pasta da sessão; `.docx` e notas não (só são editados pelas ferramentas).
+- `mcp/live.js` liga de volta ao main por um socket Unix em `os.tmpdir()` (o caminho em `userData` pode passar do limite de 104 caracteres) com token aleatório. O main pergunta ao renderer (`askRenderer` → `agent:tool`; resposta por `agent:reply`) e o assistente executa em `ctx.docApi`.
+- `ctx.docApi` (docx-editor.js `createDocApi`, viewer.js `noteDocApi`): `info` (inclui a seleção), `read` (docx: um bloco por linha `[n] (tipo) texto`, numerado a cada leitura), `edit({ operations })`, `undo(token)`, `exportPdf(name)`. Todas as referências de um `doc_edit` são resolvidas contra a mesma numeração antes de aplicar. Conteúdo inserido em Markdown copia o `style` de um bloco do mesmo tipo do documento, para combinar. Editar um original passa pela mesma pergunta "original ou cópia" do editor.
+- Permissões: ferramentas `mcp_lumen_*` são liberadas pelo main; as outras (terminal, arquivos do agy) aparecem no chat com os botões que o agy oferece.
+- PDF: `doc:exportPdf` imprime HTML numa janela invisível (`printToPDF` com `preferCSSPageSize`) e grava ao lado do arquivo sem sobrescrever. O HTML leva as regras CSS do editor (`.docx-page`, `:root`) e as fontes embutidas como `@font-face` em data URL.
+- Menu ⋯ do assistente: nova conversa, gerar flashcards/quiz/resumo (`openGenerate`), copiar contexto para outro agente, exportar PDF e a tela de MCP.
+
 ## Agentes de IA (MCP e conjuntos JSON)
 
 O caminho principal para criar flashcards e quizzes é o agente do usuário, não o app:
@@ -141,5 +154,6 @@ O tema do cartão é o título Markdown mais próximo acima dele.
 - Sem pré-visualização para `.doc`/`.pptx`/`.xlsx` (abre na app padrão). Editor de `.docx`: sem redimensionar imagens, sem cabeçalhos/rodapés e sem paginação real (a página cresce). Só `.zip` é visualizado; `.7z`/`.rar`/`.tar` não.
 - O servidor MCP foi testado por stdio (testes automatizados), mas ainda não dentro de um cliente real (Claude Code, Claude Desktop, Cursor).
 - Mudar a lista de pastas ocultas exige reabrir o app.
+- Assistente: a conversa acaba quando a aba fecha (ou a vista sai do cache) e não é guardada; o ACP permite `session/load`, ainda não usado. PDFs são lidos pelo agente a partir de uma cópia (sem ferramenta própria do Lumen). Testes: `test/agent.test.mjs` cobre a ponte MCP; o fluxo com o agy foi testado à mão (agy 1.5.11).
 - PDF: marcadores são só por página (sem cor/nota) e não há anotações/realces gravados no arquivo.
 - Ideias: grafo de notas, importação de baralhos `.apkg`, anotações em PDF, modo exame cronometrado, ícone próprio e build assinado.

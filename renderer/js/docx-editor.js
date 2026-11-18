@@ -8,6 +8,7 @@ import { openFile } from './router.js';
 import { domProvider } from './find.js';
 import DOMPurify from '/node_modules/dompurify/dist/purify.es.mjs';
 import { docxToHtml, deobfuscateFont, fontStack } from './lib/docx-read.js';
+import { renderMarkdown } from './md.js';
 
 const api = window.lumen;
 const zipUrl = (path, entry) => `lumen://zip/${path.split('/').map(encodeURIComponent).join('/')}?entry=${encodeURIComponent(entry)}`;
@@ -30,6 +31,12 @@ function zipIo(path) {
 
 // Fontes embutidas no documento (ex.: exportados do Google Docs) são registradas uma vez por sessão.
 const loadedFonts = new Set();
+const fontData = new Map(); // família → [{ weight, style, url }] (para o PDF exportado)
+const bytesToDataUrl = (bytes, type) => new Promise((resolve) => {
+  const fr = new FileReader();
+  fr.onload = () => resolve(fr.result);
+  fr.readAsDataURL(new Blob([bytes], { type }));
+});
 async function registerFonts(path, fonts) {
   await Promise.all(fonts.map(async (f) => {
     const id = `${f.family}|${f.weight}|${f.style}`;
@@ -42,6 +49,8 @@ async function registerFonts(path, fonts) {
       await face.load();
       document.fonts.add(face);
       loadedFonts.add(id);
+      if (!fontData.has(f.family)) fontData.set(f.family, []);
+      fontData.get(f.family).push({ weight: f.weight, style: f.style, url: await bytesToDataUrl(bytes, 'font/ttf') });
     } catch {}
   }));
 }
@@ -722,6 +731,7 @@ export function docxView(body, path, ctx) {
     } catch {}
   };
   ctx.cleanup.push(() => { save.flush(); pop?.close?.(); });
+  ctx.docApi = createDocApi({ page, path, ensureApproval, changed, getSelection: () => (savedRange && !savedRange.collapsed && page.contains(savedRange.commonAncestorContainer) ? savedRange.toString() : ''), getPage: () => docPage, getBase: () => docBase });
   return load();
 }
 
@@ -737,3 +747,301 @@ export async function createDocxIn(dir) {
   } catch (err) { toast(err.message, { kind: 'error' }); return null; }
 }
 
+
+// ---------- API para o assistente (ferramentas doc_read / doc_edit / doc_export_pdf) ----------
+// Os blocos são numerados na ordem do documento a cada leitura; doc_edit resolve todos os números
+// contra a mesma numeração antes de aplicar, então apagar um bloco não desloca os outros da lista.
+const LEAF = 'p, h1, h2, h3, h4, h5, h6, li, pre, blockquote, div, hr.page-break';
+
+function leafBlocks(page) {
+  return [...page.querySelectorAll(LEAF)].filter((el) => {
+    if (el.matches('hr')) return true;
+    if (el.tagName === 'LI') return true;
+    return !el.querySelector('p, h1, h2, h3, h4, h5, h6, li, pre, blockquote, div');
+  });
+}
+
+// Texto do bloco sem as listas aninhadas (num item de lista).
+function ownTextNodes(el) {
+  const out = [];
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (n.parentElement.closest('ul, ol') !== el.closest('ul, ol') && el.tagName === 'LI' ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) out.push(n);
+  return out;
+}
+const blockText = (el) => ownTextNodes(el).map((n) => n.data).join('');
+
+function describe(el) {
+  if (el.matches('hr')) return 'quebra de página';
+  const tag = el.tagName;
+  let type = el.classList.contains('doc-title') ? 'título do documento' : el.classList.contains('doc-subtitle') ? 'subtítulo'
+    : /^H[1-6]$/.test(tag) ? `título ${tag[1]}` : tag === 'LI' ? null : 'parágrafo';
+  if (tag === 'LI') {
+    let level = 0;
+    for (let l = el.parentElement?.parentElement?.closest('ul, ol'); l; l = l.parentElement?.closest('ul, ol')) level++;
+    type = `item de lista ${el.parentElement.tagName === 'OL' ? 'numerada' : 'com marcadores'}${level ? `, nível ${level + 1}` : ''}`;
+  }
+  const align = el.style.textAlign;
+  if (align && align !== 'left' && align !== 'start') type += `, ${{ center: 'centralizado', right: 'à direita', justify: 'justificado' }[align] || align}`;
+  const td = el.closest('td, th');
+  if (td) {
+    const table = td.closest('table');
+    const tables = [...el.closest('.docx-page').querySelectorAll('table')];
+    type = `tabela ${tables.indexOf(table) + 1}, linha ${td.parentElement.rowIndex + 1}, coluna ${td.cellIndex + 1}: ${type}`;
+  }
+  return type;
+}
+
+// Range de um trecho do bloco (o texto pode estar dividido entre vários nós de formatação).
+function findRange(el, needle, from = 0) {
+  const nodes = ownTextNodes(el);
+  const full = nodes.map((n) => n.data).join('');
+  const norm = (t) => t.replace(/ /g, ' ');
+  let i = norm(full).indexOf(norm(needle), from);
+  if (i < 0) i = norm(full).toLowerCase().indexOf(norm(needle).toLowerCase(), from);
+  if (i < 0 || !needle) return null;
+  const end = i + needle.length;
+  const range = document.createRange();
+  let pos = 0;
+  let started = false;
+  for (const n of nodes) {
+    const len = n.data.length;
+    if (!started && i <= pos + len) { range.setStart(n, i - pos); started = true; }
+    if (started && end <= pos + len) { range.setEnd(n, end - pos); return { range, index: i }; }
+    pos += len;
+  }
+  return null;
+}
+
+function wholeRange(el) {
+  const nodes = ownTextNodes(el);
+  if (!nodes.length) return null;
+  const range = document.createRange();
+  range.setStart(nodes[0], 0);
+  range.setEnd(nodes[nodes.length - 1], nodes[nodes.length - 1].data.length);
+  return range;
+}
+
+function replaceRange(range, text) {
+  const start = range.startContainer;
+  range.deleteContents();
+  if (start.nodeType === Node.TEXT_NODE && start.parentNode) {
+    start.insertData(range.startOffset, text);
+  } else range.insertNode(document.createTextNode(text));
+}
+
+function createDocApi({ page, path, ensureApproval, changed, getSelection, getPage, getBase }) {
+  const undoStack = new Map();
+  let seq = 0;
+
+  // Estilo de um bloco do mesmo tipo já presente no documento, para o conteúdo novo combinar com ele.
+  const exampleStyle = (tag, cls) => {
+    const sel = cls ? `${tag}.${cls}` : tag === 'p' ? 'p:not(.doc-subtitle)' : tag === 'h1' ? 'h1:not(.doc-title)' : tag;
+    return page.querySelector(`${sel}[style]`)?.getAttribute('style') || null;
+  };
+
+  function fromMarkdown(md) {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = renderMarkdown(String(md || ''));
+    for (const el of tpl.content.querySelectorAll('*')) { el.removeAttribute('id'); el.removeAttribute('class'); }
+    for (const el of tpl.content.querySelectorAll('p, h1, h2, h3, h4, h5, h6, li')) {
+      const st = exampleStyle(el.tagName.toLowerCase());
+      if (st) el.setAttribute('style', st.replace(/text-align:[^;]+;?/, ''));
+    }
+    for (const t of tpl.content.querySelectorAll('table')) t.style.width = '100%';
+    return [...tpl.content.childNodes].filter((n) => n.nodeType === Node.ELEMENT_NODE);
+  }
+
+  const topOf = (el) => {
+    // Inserir depois de um item de lista que não é lista vai para depois da lista inteira.
+    let top = el;
+    while (top.parentElement && top.parentElement !== page && !top.parentElement.matches('td, th')) top = top.parentElement;
+    return top;
+  };
+
+  function applyOp(op, blocks, touched) {
+    const get = (n) => {
+      const el = blocks[Number(n) - 1];
+      if (!el || !el.isConnected) throw new Error(`Bloco ${n} não existe (o documento tem ${blocks.length} blocos; releia com doc_read).`);
+      return el;
+    };
+    switch (op.op) {
+      case 'replace_text': {
+        const el = get(op.block);
+        let count = 0;
+        let from = 0;
+        for (;;) {
+          const hit = findRange(el, String(op.find ?? ''), from);
+          if (!hit) break;
+          replaceRange(hit.range, String(op.replace ?? ''));
+          from = hit.index + String(op.replace ?? '').length;
+          count++;
+          if (!op.all) break;
+        }
+        if (!count) throw new Error(`Trecho não encontrado no bloco ${op.block}: "${String(op.find).slice(0, 80)}"`);
+        touched.add(el);
+        return;
+      }
+      case 'set_text': {
+        const el = get(op.block);
+        const r = wholeRange(el);
+        if (r) replaceRange(r, String(op.text ?? ''));
+        else el.prepend(document.createTextNode(String(op.text ?? '')));
+        el.querySelectorAll(':scope > br:last-child').forEach((b) => { if (el.textContent) b.remove(); });
+        touched.add(el);
+        return;
+      }
+      case 'insert': {
+        const nodes = fromMarkdown(op.markdown);
+        if (!nodes.length) throw new Error('Markdown vazio.');
+        const ref = op.after != null ? Number(op.after) : op.before != null ? Number(op.before) : null;
+        if (ref == null) throw new Error('Informe "after" ou "before".');
+        if (ref === 0) page.prepend(...nodes);
+        else {
+          const el = get(ref);
+          const isList = (n) => n.matches('ul, ol');
+          if (el.tagName === 'LI' && nodes.every(isList)) {
+            const items = nodes.flatMap((l) => [...l.children]);
+            if (op.after != null) el.after(...items); else el.before(...items);
+            items.forEach((i) => touched.add(i));
+            return;
+          }
+          const anchor = topOf(el);
+          if (op.after != null) anchor.after(...nodes); else anchor.before(...nodes);
+        }
+        nodes.forEach((n) => touched.add(n));
+        return;
+      }
+      case 'delete': {
+        for (const n of op.blocks || []) {
+          const el = get(n);
+          const list = el.closest('ul, ol');
+          const cell = el.closest('td, th');
+          el.remove();
+          if (list && !list.querySelector('li')) list.remove();
+          if (cell && !cell.firstElementChild) cell.innerHTML = '<p><br></p>';
+        }
+        return;
+      }
+      case 'set_style': {
+        const el = get(op.block);
+        const style = String(op.style || 'normal');
+        const tag = style === 'title' ? 'h1' : /^h[1-6]$/.test(style) ? style : 'p';
+        const cls = style === 'title' ? 'doc-title' : style === 'subtitle' ? 'doc-subtitle' : null;
+        if (el.tagName === 'LI') throw new Error('Itens de lista não têm estilo de parágrafo.');
+        const next = document.createElement(tag);
+        if (cls) next.className = cls;
+        const st = exampleStyle(tag, cls);
+        if (st) next.setAttribute('style', st);
+        if (el.style.textAlign) next.style.textAlign = el.style.textAlign;
+        next.append(...el.childNodes);
+        // A formatação de caractere do estilo antigo ficava no bloco; trechos com estilo próprio continuam.
+        el.replaceWith(next);
+        touched.add(next);
+        return;
+      }
+      case 'format': {
+        const el = get(op.block);
+        const hit = op.find ? findRange(el, String(op.find)) : { range: wholeRange(el) };
+        if (!hit?.range) throw new Error(`Trecho não encontrado no bloco ${op.block}: "${String(op.find).slice(0, 80)}"`);
+        const span = document.createElement('span');
+        if (op.bold != null) span.style.fontWeight = op.bold ? '700' : '400';
+        if (op.italic != null) span.style.fontStyle = op.italic ? 'italic' : 'normal';
+        const deco = [op.underline && 'underline', op.strike && 'line-through'].filter(Boolean).join(' ');
+        if (deco) span.style.textDecoration = deco;
+        if (op.color) span.style.color = op.color;
+        if (op.highlight !== undefined) span.style.backgroundColor = op.highlight || 'transparent';
+        if (op.size) span.style.fontSize = `${Number(op.size)}pt`;
+        if (op.font) span.style.fontFamily = fontStack(String(op.font));
+        span.append(hit.range.extractContents());
+        hit.range.insertNode(span);
+        touched.add(el);
+        return;
+      }
+      case 'align': {
+        const el = get(op.block);
+        el.style.textAlign = { left: '', center: 'center', right: 'right', justify: 'justify' }[op.align] ?? '';
+        touched.add(el);
+        return;
+      }
+      default:
+        throw new Error(`Operação desconhecida: ${op.op}`);
+    }
+  }
+
+  function exportHtml() {
+    const p = getPage() || { width: 816, height: 1056, top: 96, right: 96, bottom: 96, left: 96 };
+    const base = getBase() || {};
+    const rules = [];
+    for (const sheet of document.styleSheets) {
+      let list;
+      try { list = sheet.cssRules; } catch { continue; }
+      for (const r of list) if (r.selectorText === ':root' || r.selectorText?.includes('.docx-page')) rules.push(r.cssText); // :root de fora de @media = tema claro
+    }
+    const faces = [...fontData].flatMap(([family, list]) => list.map((f) => `@font-face{font-family:"${family}";font-weight:${f.weight};font-style:${f.style};src:url(${f.url})}`));
+    const body = page.cloneNode(true);
+    body.removeAttribute('contenteditable');
+    body.querySelectorAll('.ai-flash').forEach((e) => e.classList.remove('ai-flash'));
+    return `<!doctype html><html><head><meta charset="utf-8"><style>
+@page { size: ${p.width}px ${p.height}px; margin: ${p.top}px ${p.right}px ${p.bottom}px ${p.left}px; }
+html, body { margin: 0; background: #fff; }
+${faces.join('\n')}
+${rules.join('\n')}
+.docx-page { width: auto !important; min-height: 0 !important; padding: 0 !important; margin: 0 !important; box-shadow: none !important; font-family: ${fontStack(base.font) || 'Arial, sans-serif'}; font-size: ${base.size || 11}pt; }
+.docx-page hr.page-break { border: 0; margin: 0; break-after: page; }
+table, tr, img { break-inside: avoid; }
+</style></head><body>${body.outerHTML}</body></html>`;
+  }
+
+  return {
+    kind: 'docx',
+    info: () => ({ arquivo: path, tipo: 'Documento do Word (.docx)', editavel: true, selecao: getSelection() || null }),
+    read({ from, to } = {}) {
+      const blocks = leafBlocks(page);
+      const a = Math.max(1, Number(from) || 1);
+      const b = Math.min(blocks.length, Number(to) || blocks.length);
+      const lines = [];
+      for (let i = a; i <= b; i++) {
+        const el = blocks[i - 1];
+        lines.push(`[${i}] (${describe(el)}) ${blockText(el).replace(/\s+/g, ' ').trim()}`);
+      }
+      const sel = getSelection();
+      return `Documento: ${path} — ${blocks.length} blocos${a > 1 || b < blocks.length ? ` (mostrando ${a}–${b})` : ''}.${sel ? `\nSeleção do usuário: "${sel.slice(0, 2000)}"` : ''}\n\n${lines.join('\n')}`;
+    },
+    async edit({ operations, summary }) {
+      if (!Array.isArray(operations) || !operations.length) throw new Error('Nenhuma operação.');
+      if (!(await ensureApproval())) throw new Error('O usuário não autorizou editar este documento.');
+      const before = page.innerHTML;
+      const blocks = leafBlocks(page);
+      const touched = new Set();
+      const errors = [];
+      let applied = 0;
+      for (const op of operations) {
+        try { applyOp(op, blocks, touched); applied++; } catch (err) { errors.push(`${op.op || '?'}: ${err.message}`); }
+      }
+      if (!page.firstElementChild) page.innerHTML = '<p><br></p>';
+      if (applied) {
+        for (const el of touched) if (el.isConnected) { el.classList.add('ai-flash'); setTimeout(() => { el.classList.remove('ai-flash'); if (!el.classList.length) el.removeAttribute('class'); }, 2400); }
+        [...touched].find((el) => el.isConnected)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        changed();
+      }
+      const token = ++seq;
+      if (applied) undoStack.set(token, before);
+      return { applied, errors, token: applied ? token : null, summary: summary || '', result: `${applied} de ${operations.length} operações aplicadas.${errors.length ? `\nErros:\n- ${errors.join('\n- ')}` : ''}\n\nDocumento agora:\n${this.read()}` };
+    },
+    undo(token) {
+      const before = undoStack.get(token);
+      if (before == null) return false;
+      page.innerHTML = before;
+      undoStack.delete(token);
+      changed();
+      return true;
+    },
+    async exportPdf(name) {
+      const base = (name || baseName(path).replace(/\.docx$/i, '')).replace(/[\\/:*?"<>|]/g, '-');
+      const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
+      return api.doc.exportPdf(`${dir}${base}.pdf`, exportHtml());
+    },
+  };
+}

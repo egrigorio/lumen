@@ -235,4 +235,4 @@ function isUseful(kind, d) {
   return Array.isArray(d.questions) && d.questions.length > 0;
 }
 
-module.exports = { AI, parseResult, resolveModel };
+module.exports = { AI, parseResult, resolveModel, findAgy };

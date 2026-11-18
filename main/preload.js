@@ -36,11 +36,27 @@ contextBridge.exposeInMainWorld('lumen', {
     create: (dir, name) => invoke('docx:create', dir, name),
     copyName: (rel) => invoke('docx:copyName', rel),
   },
+  doc: {
+    exportPdf: (rel, html) => invoke('doc:exportPdf', rel, html),
+  },
+  agent: {
+    status: () => invoke('agent:status'),
+    newChat: (opts) => invoke('agent:new', opts),
+    prompt: (opts) => invoke('agent:prompt', opts),
+    cancel: (chatId) => invoke('agent:cancel', chatId),
+    setConfig: (opts) => invoke('agent:config', opts),
+    close: (chatId) => invoke('agent:close', chatId),
+    info: () => invoke('agent:info'),
+    onUpdate: (fn) => ipcRenderer.on('agent:update', (_e, msg) => fn(msg)),
+    // Pedidos do main que esperam resposta: o retorno de `fn` (ou a exceção) volta como resposta.
+    onRequest: (channel, fn) => ['agent:tool', 'agent:permission'].includes(channel) && ipcRenderer.on(channel, async (_e, msg) => {
+      try { ipcRenderer.send('agent:reply', { requestId: msg.requestId, result: await fn(msg) }); } catch (err) { ipcRenderer.send('agent:reply', { requestId: msg.requestId, error: err.message || String(err) }); }
+    }),
+  },
   zip: {
     list: (rel) => invoke('zip:list', rel),
     readText: (rel, entry) => invoke('zip:readText', rel, entry),
   },
-  agent: { info: () => invoke('agent:info') },
   ai: {
     status: () => invoke('ai:status'),
     generate: (opts) => invoke('ai:generate', opts),

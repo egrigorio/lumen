@@ -182,6 +182,31 @@ function onFocusChange() {
   applyLayout();
 }
 
+// Alça para arrastar a largura do inspetor (o assistente precisa de espaço); guardada entre sessões.
+function inspectorResizer() {
+  const apply = (w) => document.documentElement.style.setProperty('--insp-w', `${w}px`);
+  try { const w = Number(localStorage.getItem('lumen.inspWidth')); if (w) apply(w); } catch {}
+  const handle = h('div', { class: 'insp-resizer', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Largura do inspetor', title: 'Arraste para mudar a largura' });
+  handle.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = els.inspector.getBoundingClientRect().width;
+    let w = startW;
+    document.body.classList.add('resizing');
+    const move = (ev) => { w = Math.max(240, Math.min(Math.round(window.innerWidth * 0.55), startW + startX - ev.clientX)); apply(w); };
+    const up = () => {
+      document.removeEventListener('mousemove', move);
+      document.removeEventListener('mouseup', up);
+      document.body.classList.remove('resizing');
+      try { localStorage.setItem('lumen.inspWidth', String(w)); } catch {}
+    };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+  });
+  handle.addEventListener('dblclick', () => { apply(320); try { localStorage.removeItem('lumen.inspWidth'); } catch {} });
+  return handle;
+}
+
 function setupPanes() {
   panes.main.el = h('section', { class: 'pane pane-main', 'aria-label': 'Painel principal' });
   panes.side.el = h('section', { class: 'pane pane-side', 'aria-label': 'Painel ao lado' });
@@ -388,7 +413,7 @@ async function main() {
       els.focus,
       h('button', { class: 'search-chip', title: 'Abrir rapidamente (⌘P)', onClick: () => openPalette('files') }, ico('search', 14), h('span', null, 'Buscar'), h('kbd', null, '⌘P')),
       els.inspectorToggle));
-  root.append(els.sidebar, h('main', { id: 'main' }, toolbar, h('div', { id: 'stage' }, setupPanes(), els.inspector)));
+  root.append(els.sidebar, h('main', { id: 'main' }, toolbar, h('div', { id: 'stage' }, setupPanes(), inspectorResizer(), els.inspector)));
 
   await initSidebar(els.sidebar);
   await initStudyFiles();

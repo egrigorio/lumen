@@ -6,16 +6,15 @@ import { kindOf, formatBytes } from './lib/filetypes.js';
 import { renderNotebook } from './lib/ipynb.js';
 import { parseCards } from './lib/cards-parser.js';
 import { renderMarkdown, outlineOf, highlight, sanitize } from './md.js';
-import { openGenerate } from './generate.js';
 import { zipView, studySetView } from './viewer-extra.js';
 import { studyKind } from './studyfiles.js';
 import { pdfView } from './pdf.js';
 import { docxView } from './docx-editor.js';
 import { createFindBar, domProvider, textareaProvider } from './find.js';
 import { getPosition, setPosition } from './positions.js';
+import { createAssistant } from './assistant.js';
 
 const api = window.lumen;
-const GENERATABLE = ['markdown', 'pdf', 'text', 'code', 'notebook', 'docx'];
 const STATUS = [
   { value: 'none', label: 'Para estudar' },
   { value: 'studying', label: 'Estudando' },
@@ -168,12 +167,83 @@ function noteView(body, path, ctx) {
     } catch {}
   };
   ctx.cleanup.push(() => save.flush());
+  ctx.docApi = noteDocApi({ path, getText: () => text, setText: (t) => { textarea.value = t; textarea.dispatchEvent(new Event('input')); if (mode !== 'edit') renderPreview(); },
+    getSelection: () => (mode !== 'read' && textarea.selectionEnd > textarea.selectionStart ? textarea.value.slice(textarea.selectionStart, textarea.selectionEnd) : String(document.getSelection() || '').trim()),
+    getPreview: () => renderMarkdown(text, { path }) });
   ctx.scrollToHeading = (id) => {
     if (mode === 'edit') { mode = 'read'; modeControl.setValue(mode); applyMode(); }
     preview.querySelector(`#${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
   body.append(wrap);
   return loadText();
+}
+
+// API do assistente para notas Markdown (as notas são do usuário/Lumen: editáveis sem confirmação).
+function noteDocApi({ path, getText, setText, getSelection, getPreview }) {
+  const undo = new Map();
+  let seq = 0;
+  return {
+    kind: 'markdown',
+    info: () => ({ arquivo: path, tipo: 'Nota Markdown', editavel: true, selecao: getSelection() || null }),
+    read({ from, to } = {}) {
+      const lines = getText().split('\n');
+      const a = Math.max(1, Number(from) || 1);
+      const b = Math.min(lines.length, Number(to) || lines.length);
+      const sel = getSelection();
+      return `Nota: ${path} — ${lines.length} linhas.${sel ? `\nSeleção do usuário: "${sel.slice(0, 2000)}"` : ''}\n\n${lines.slice(a - 1, b).map((l, i) => `${String(a + i).padStart(4)}| ${l}`).join('\n')}`;
+    },
+    async edit({ operations, summary }) {
+      const before = getText();
+      let t = before;
+      const errors = [];
+      let applied = 0;
+      for (const op of operations || []) {
+        try {
+          if (op.op === 'replace_text') {
+            if (!op.find || !t.includes(op.find)) throw new Error(`Trecho não encontrado: "${String(op.find).slice(0, 80)}"`);
+            t = op.all ? t.split(op.find).join(op.replace ?? '') : t.replace(op.find, () => op.replace ?? '');
+          } else if (op.op === 'insert') {
+            const lines = t.split('\n');
+            const at = Math.max(0, Math.min(lines.length, Number(op.after ?? (Number(op.before) - 1)) || 0));
+            lines.splice(at, 0, ...String(op.markdown ?? '').split('\n'));
+            t = lines.join('\n');
+          } else if (op.op === 'delete_lines') {
+            const lines = t.split('\n');
+            lines.splice(Number(op.from) - 1, Number(op.to) - Number(op.from) + 1);
+            t = lines.join('\n');
+          } else throw new Error(`Operação desconhecida: ${op.op}`);
+          applied++;
+        } catch (err) { errors.push(`${op.op || '?'}: ${err.message}`); }
+      }
+      const token = ++seq;
+      if (applied) { undo.set(token, before); setText(t); }
+      return { applied, errors, token: applied ? token : null, summary: summary || '', result: `${applied} de ${(operations || []).length} operações aplicadas.${errors.length ? `\nErros:\n- ${errors.join('\n- ')}` : ''}` };
+    },
+    undo(token) {
+      if (!undo.has(token)) return false;
+      setText(undo.get(token));
+      undo.delete(token);
+      return true;
+    },
+    async exportPdf(name) {
+      const css = [];
+      for (const sheet of document.styleSheets) {
+        let list;
+        try { list = sheet.cssRules; } catch { continue; }
+        for (const r of list) if (r.selectorText === ':root' || (r.selectorText && /(^|[\s,])\.md\b|\.hljs|\.katex/.test(r.selectorText))) css.push(r.cssText); // :root de fora de @media = tema claro
+      }
+      const html = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="lumen://app/node_modules/katex/dist/katex.min.css"><style>
+@page { size: A4; margin: 2cm; }
+html, body { margin: 0; background: #fff; color: #1d1d1f; font: 11pt -apple-system, "Helvetica Neue", sans-serif; }
+${css.join('\n')}
+.md { max-width: none !important; padding: 0 !important; margin: 0 !important; }
+pre, table, img { break-inside: avoid; }
+</style></head><body><article class="md">${getPreview()}</article></body></html>`;
+      const base = (name || stripExt(baseName(path))).replace(/[\\/:*?"<>|]/g, '-');
+      const dir = dirName(path);
+      return api.doc.exportPdf(`${dir ? `${dir}/` : ''}${base}.pdf`, html);
+    },
+  };
 }
 
 async function textView(body, path, kind) {
@@ -219,8 +289,25 @@ function stars(value, onChange) {
   return el;
 }
 
+// Seções recolhíveis; o estado vale para todos os arquivos.
+const collapsedKeys = () => { try { return new Set(JSON.parse(localStorage.getItem('lumen.inspCollapsed')) || []); } catch { return new Set(); } };
+function setCollapsed(key, on) {
+  const set = collapsedKeys();
+  if (on) set.add(key); else set.delete(key);
+  try { localStorage.setItem('lumen.inspCollapsed', JSON.stringify([...set])); } catch {}
+}
 function section(title, ...content) {
-  return h('section', { class: 'insp-section' }, h('h3', { class: 'insp-title' }, title), content);
+  const collapsed = collapsedKeys().has(title);
+  const btn = h('button', { class: 'insp-title-btn', 'aria-expanded': String(!collapsed) },
+    h('span', { class: 'insp-title' }, title), h('span', { class: 'spacer' }), ico('chevron-down', 13, 'insp-chev'));
+  const el = h('section', { class: `insp-section ${collapsed ? 'collapsed' : ''}` }, h('div', { class: 'insp-head' }, btn), h('div', { class: 'insp-content' }, content));
+  btn.addEventListener('click', () => {
+    const c = !el.classList.contains('collapsed');
+    el.classList.toggle('collapsed', c);
+    btn.setAttribute('aria-expanded', String(!c));
+    setCollapsed(title, c);
+  });
+  return el;
 }
 
 function renderInspector(root, path, kind, info, ctx) {
@@ -258,13 +345,7 @@ function renderInspector(root, path, kind, info, ctx) {
   } else if (synced) {
     cardBits.push(h('p', { class: 'muted small' }, 'Sincronizado com a nota: editar a nota atualiza os cartões.'));
   }
-  if (GENERATABLE.includes(kind) && !studyKind(path)) {
-    cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'cards' }) }, ico('sparkles', 12), 'Gerar flashcards'));
-    cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'quiz' }) }, ico('quiz', 12), 'Gerar quiz'));
-    cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'summary' }) }, ico('file-text', 12), 'Gerar resumo'));
-    cardBits.push(h('button', { class: 'btn small', onClick: () => openGenerate({ path, kind: 'ask' }) }, ico('brain', 12), 'Perguntar ao agy'));
-  }
-  if (cardBits.length) root.append(section('Flashcards, quizzes e resumos', h('div', { class: 'insp-actions' }, cardBits),
+  if ((cardBits.length || quizzes.length) && !studyKind(path)) root.append(section('Flashcards e quizzes', h('div', { class: 'insp-actions' }, cardBits),
     quizzes.length > 0 && h('div', { class: 'insp-links' }, quizzes.map((q) =>
       h('button', { class: 'link-row', onClick: () => openView('quiz-run', { id: q.id }) }, ico('quiz', 13), h('span', null, q.title))))));
 
@@ -361,7 +442,13 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
   container.append(view);
 
   let info = null;
-  const paintInspector = () => renderInspector(inspectorRoot, path, kind, info, ctx);
+  // O inspetor tem as seções (redesenhadas a cada mudança) e o assistente, que fica sempre o mesmo elemento.
+  const inspTop = h('div', { class: 'insp-top' });
+  const assistant = ['image', 'video', 'audio'].includes(kind) ? null
+    : createAssistant({ path, kind, ctx, collapsed: collapsedKeys().has('Assistente'), onToggle: (c) => setCollapsed('Assistente', c) });
+  inspectorRoot.append(inspTop, assistant?.el || '');
+  ctx.cleanup.push(() => assistant?.dispose());
+  const paintInspector = () => renderInspector(inspTop, path, kind, info, ctx);
   ctx.repaintInspector = paintInspector;
   ctx.onText = debounce((t) => { ctx.text = t; paintInspector(); }, 250);
   const offChange = on('change', (what) => { if (['cards', 'quizzes', 'review'].includes(what)) paintInspector(); });
@@ -394,6 +481,7 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
       else if (kind === 'notebook') await notebookView(body, path);
       else if (kind === 'code' || kind === 'text') await textView(body, path, kind);
       else externalView(body, path, kind);
+      assistant?.ready();
       position.restore();
     } catch (err) {
       body.classList.remove('flush');

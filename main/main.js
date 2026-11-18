@@ -8,6 +8,7 @@ const { Vault } = require('./vault');
 const { AI } = require('./ai');
 const zip = require('./zip');
 const docxFiles = require('./docx');
+const { AgentHost } = require('./agent');
 const { Updater } = require('./updater');
 
 const APP_ROOT = path.join(__dirname, '..');
@@ -33,6 +34,35 @@ let updater = null;
 let store = null;
 const vault = new Vault();
 const ai = new AI();
+let agent = null;
+
+// Pedidos do main para o renderer que esperam resposta (ferramentas do assistente, permissões).
+const rendererWaits = new Map();
+let rendererSeq = 0;
+function askRenderer(channel, payload, timeoutMs = 5 * 60 * 1000) {
+  return new Promise((resolve, reject) => {
+    if (!win || win.isDestroyed()) { reject(new Error('A janela do Lumen está fechada.')); return; }
+    const id = ++rendererSeq;
+    const timer = setTimeout(() => { rendererWaits.delete(id); reject(new Error('Sem resposta do Lumen.')); }, timeoutMs);
+    rendererWaits.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
+    win.webContents.send(channel, { ...payload, requestId: id });
+  });
+}
+
+// Gera um PDF a partir de HTML pronto (documento do editor ou nota), numa janela invisível.
+async function htmlToPdf(html) {
+  const tmp = path.join(app.getPath('temp'), `lumen-pdf-${Date.now()}.html`);
+  await fsp.writeFile(tmp, html, 'utf8');
+  const pdfWin = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
+  try {
+    await pdfWin.loadFile(tmp);
+    await pdfWin.webContents.executeJavaScript('document.fonts.ready.then(() => true)', true).catch(() => {});
+    return await pdfWin.webContents.printToPDF({ printBackground: true, preferCSSPageSize: true, margins: { marginType: 'none' } });
+  } finally {
+    pdfWin.destroy();
+    fsp.rm(tmp, { force: true }).catch(() => {});
+  }
+}
 
 function applyVaultConfig() {
   const s = store.data.settings;
@@ -278,6 +308,27 @@ function registerIpc() {
   handle('docx:create', (dir, name) => vault.createDocx(dir, name, (abs) => docxFiles.writeDocx(abs, { blocks: [] })));
   handle('docx:copyName', (rel) => vault.freeName(rel, ' (editado)'));
 
+  handle('doc:exportPdf', async (rel, html) => {
+    if (!/\.pdf$/i.test(rel)) throw new Error('Caminho de PDF inválido.');
+    const target = await vault.freeName(rel, '');
+    const data = await htmlToPdf(html);
+    await fsp.writeFile(vault.resolve(target), data);
+    return target;
+  });
+
+  handle('agent:status', () => agent.status());
+  handle('agent:new', (opts) => agent.newChat({ ...opts, absPath: opts.path ? vault.resolve(opts.path) : null }));
+  handle('agent:prompt', (opts) => agent.prompt(opts));
+  handle('agent:cancel', (chatId) => agent.cancel(chatId));
+  handle('agent:config', (opts) => agent.setConfig(opts));
+  handle('agent:close', (chatId) => agent.close(chatId));
+  ipcMain.on('agent:reply', (_e, { requestId, result, error }) => {
+    const w = rendererWaits.get(requestId);
+    if (!w) return;
+    rendererWaits.delete(requestId);
+    if (error) w.reject(new Error(error)); else w.resolve(result);
+  });
+
   handle('zip:list', (rel) => zip.listEntries(vault.resolve(rel)));
   handle('zip:readText', (rel, entry) => zip.readEntryText(vault.resolve(rel), entry));
 
@@ -318,6 +369,7 @@ app.whenReady().then(() => {
   applyVaultConfig();
   registerProtocol();
   updater = new Updater({ onStatus: (status) => send('update:status', status) });
+  agent = new AgentHost({ appRoot: APP_ROOT, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, dataFile: store.file, send, askRenderer });
   registerIpc();
   buildMenu();
   createWindow();
@@ -326,5 +378,5 @@ app.whenReady().then(() => {
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
-app.on('before-quit', () => store && store.flushSync());
+app.on('before-quit', () => { if (store) store.flushSync(); agent?.dispose(); });
 app.on('window-all-closed', () => app.quit());

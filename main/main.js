@@ -133,6 +133,23 @@ function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
 }
 
+// Zoom da interface (⌘+ / ⌘− / ⌘0): fator do webContents, guardado em userData/zoom.json.
+const ZOOM_MIN = 0.6;
+const ZOOM_MAX = 2;
+const ZOOM_STEP = 0.1;
+let zoomFactor = 1;
+function loadZoom() {
+  try {
+    const z = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'zoom.json'), 'utf8')).factor;
+    if (Number.isFinite(z)) zoomFactor = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z));
+  } catch {}
+}
+function setZoom(next) {
+  zoomFactor = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(next * 100) / 100));
+  win?.webContents.setZoomFactor(zoomFactor);
+  try { fs.writeFileSync(path.join(app.getPath('userData'), 'zoom.json'), JSON.stringify({ factor: zoomFactor })); } catch {}
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1360,
@@ -154,6 +171,8 @@ function createWindow() {
       spellcheck: true,
     },
   });
+  // O zoom é por origem e a página é recarregada; reaplica a cada carga.
+  win.webContents.on('did-finish-load', () => win?.webContents.setZoomFactor(zoomFactor));
   win.once('ready-to-show', () => win.show());
   win.loadURL(`lumen://app/renderer/index.html${process.env.LUMEN_SMOKE ? '?solid=1' : ''}`);
 
@@ -234,6 +253,11 @@ function buildMenu() {
         { label: 'Mostrar/ocultar miniaturas do PDF', accelerator: 'Cmd+Alt+T', click: cmd('toggle-thumbs') },
         { type: 'separator' },
         { label: 'Revisar cartões de hoje', accelerator: 'Cmd+R', click: cmd('review-due') },
+        { type: 'separator' },
+        { label: 'Tamanho real', accelerator: 'Cmd+0', click: () => setZoom(1) },
+        { label: 'Aumentar zoom', accelerator: 'Cmd+Plus', click: () => setZoom(zoomFactor + ZOOM_STEP) },
+        { label: 'Aumentar zoom', accelerator: 'Cmd+=', visible: false, click: () => setZoom(zoomFactor + ZOOM_STEP) },
+        { label: 'Diminuir zoom', accelerator: 'Cmd+-', click: () => setZoom(zoomFactor - ZOOM_STEP) },
         { type: 'separator' },
         { role: 'togglefullscreen', label: 'Tela cheia' },
         { role: 'toggleDevTools', label: 'Ferramentas do desenvolvedor', accelerator: 'Cmd+Alt+J' },
@@ -363,6 +387,7 @@ if (process.env.LUMEN_USER_DATA) app.setPath('userData', path.resolve(process.en
 app.whenReady().then(() => {
   store = new Store(app.getPath('userData'));
   store.load();
+  loadZoom();
   const theme = store.data.settings.theme;
   nativeTheme.themeSource = theme === 'auto' ? 'system' : theme;
   vault.onChange = (paths) => send('vault:changed', paths);

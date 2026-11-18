@@ -250,7 +250,15 @@ async function textView(body, path, kind) {
   const res = await api.vault.readText(path);
   const lang = kindOf(baseName(path)).lang;
   const code = h('code', { class: 'hljs', html: kind === 'code' || lang ? highlight(res.text, lang) : esc(res.text) });
-  body.append(h('pre', { class: 'code-view' }, code),
+  // Gutter com os números de linha: os números saem de `data-n` via ::before (não são texto, então
+  // não entram na seleção/cópia nem na busca ⌘F). Mesma fonte e line-height do código, sem quebra de linha.
+  const lines = res.text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').length;
+  const gutter = h('pre', { class: 'code-gutter', 'aria-hidden': 'true' });
+  const frag = document.createDocumentFragment();
+  for (let i = 1; i <= lines; i++) { const l = document.createElement('span'); l.dataset.n = i; frag.append(l); }
+  gutter.append(frag);
+  gutter.style.minWidth = `${String(lines).length + 2}ch`;
+  body.append(h('div', { class: 'code-view' }, gutter, h('pre', { class: 'code-text' }, code)),
     res.truncated && h('p', { class: 'muted center' }, 'Arquivo grande: mostrando apenas o início.'));
 }
 

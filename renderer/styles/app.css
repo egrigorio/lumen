@@ -429,7 +429,12 @@ details.card summary { font-weight: 500; cursor: default; }
 .file-body.flush { overflow: hidden; }
 .media-view { height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--bg-2); }
 .media-view img, .media-view video { max-width: 100%; max-height: 100%; border-radius: 8px; box-shadow: var(--shadow-card); }
-.code-view { margin: 0; padding: 18px 22px; font: 12px/1.6 var(--mono); user-select: text; tab-size: 4; min-height: 100%; }
+.code-view { display: flex; align-items: flex-start; width: max-content; min-width: 100%; min-height: 100%; box-sizing: border-box; padding: 18px 22px 18px 0; font: 12px/1.6 var(--mono); tab-size: 4; }
+.code-view pre { margin: 0; font: inherit; }
+.code-text { flex: 1; user-select: text; padding-left: 14px; }
+.code-gutter { position: sticky; left: 0; flex: none; box-sizing: content-box; padding: 0 10px 0 22px; text-align: right; color: var(--text-3); background: var(--bg); user-select: none; -webkit-user-select: none; pointer-events: none; }
+.code-gutter span { display: block; }
+.code-gutter span::before { content: attr(data-n); }
 .note-wrap { height: 100%; display: flex; }
 .note-wrap.mode-read { display: block; overflow: auto; }
 .note-wrap.mode-split > * { flex: 1 1 50%; min-width: 0; }

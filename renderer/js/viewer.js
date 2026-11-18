@@ -249,25 +249,51 @@ pre, table, img { break-inside: avoid; }
 async function textView(body, path, kind) {
   const res = await api.vault.readText(path);
   const lang = kindOf(baseName(path)).lang;
-  const code = h('code', { class: 'hljs', html: kind === 'code' || lang ? highlight(res.text, lang) : esc(res.text) });
-  // Gutter com os números de linha: os números saem de `data-n` via ::before (não são texto, então
-  // não entram na seleção/cópia nem na busca ⌘F). Mesma fonte e line-height do código, sem quebra de linha.
-  const lines = res.text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').length;
+  body.append(codeBlock(res.text, { plain: !(kind === 'code' || lang), lang }),
+    res.truncated && h('p', { class: 'muted center' }, 'Arquivo grande: mostrando apenas o início.'));
+}
+
+// Bloco de código com gutter de números de linha (os números saem de `data-n` via ::before: não são
+// texto, então não entram na seleção/cópia nem na busca ⌘F). Mesma fonte e line-height do código.
+function codeBlock(text, { plain = false, lang } = {}) {
+  const code = h('code', { class: 'hljs', html: plain ? esc(text) : highlight(text, lang) });
+  const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').length;
   const gutter = h('pre', { class: 'code-gutter', 'aria-hidden': 'true' });
   const frag = document.createDocumentFragment();
   for (let i = 1; i <= lines; i++) { const l = document.createElement('span'); l.dataset.n = i; frag.append(l); }
   gutter.append(frag);
   gutter.style.minWidth = `${String(lines).length + 2}ch`;
-  body.append(h('div', { class: 'code-view' }, gutter, h('pre', { class: 'code-text' }, code)),
-    res.truncated && h('p', { class: 'muted center' }, 'Arquivo grande: mostrando apenas o início.'));
+  return h('div', { class: 'code-view' }, gutter, h('pre', { class: 'code-text' }, code));
 }
 
-async function notebookView(body, path) {
+async function notebookView(body, path, ctx) {
   const res = await api.vault.readText(path);
   let nb = null;
   try { nb = JSON.parse(res.text); } catch {}
   const html = renderNotebook(nb, { renderMarkdown: (src) => renderMarkdown(src, { path }), highlight });
-  body.append(h('article', { class: 'md notebook', html: sanitize(html) }));
+  const formatted = h('article', { class: 'md notebook', html: sanitize(html) });
+  // Bruto: o JSON do arquivo (células, ids, metadados, saídas), com números de linha. Se veio minificado
+  // numa linha só, indenta como o Jupyter (1 espaço) para dar para ler.
+  const raw = h('div', { class: 'nb-raw' }, codeBlock(nb && res.text.split('\n').length < 3 ? JSON.stringify(nb, null, 1) : res.text, { lang: 'json' }),
+    res.truncated && h('p', { class: 'muted center' }, 'Arquivo grande: mostrando apenas o início.'));
+  body.append(formatted, raw);
+  let mode = 'formatted';
+  try { if (localStorage.getItem('lumen.nbMode') === 'raw') mode = 'raw'; } catch {}
+  const control = segmented([
+    { value: 'formatted', label: 'Formatado', icon: 'eye' },
+    { value: 'raw', label: 'Bruto', icon: 'file-code' },
+  ], mode, (v) => set(v));
+  function set(v) {
+    mode = v;
+    try { localStorage.setItem('lumen.nbMode', v); } catch {}
+    formatted.hidden = v !== 'formatted';
+    raw.hidden = v !== 'raw';
+    control.setValue?.(v);
+    ctx.findBar?.refresh?.();
+  }
+  ctx.actions.prepend(control);
+  ctx.toggleEdit = () => set(mode === 'raw' ? 'formatted' : 'raw');
+  set(mode);
 }
 
 function externalView(body, path, kind) {
@@ -487,7 +513,7 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
       else if (kind === 'image') body.append(h('div', { class: 'media-view' }, h('img', { src: vaultUrl(path), alt: name })));
       else if (kind === 'video') body.append(h('div', { class: 'media-view' }, h('video', { src: vaultUrl(path), controls: true })));
       else if (kind === 'audio') body.append(h('div', { class: 'media-view' }, h('audio', { src: vaultUrl(path), controls: true })));
-      else if (kind === 'notebook') await notebookView(body, path);
+      else if (kind === 'notebook') await notebookView(body, path, ctx);
       else if (kind === 'code' || kind === 'text') await textView(body, path, kind);
       else externalView(body, path, kind);
       assistant?.ready();

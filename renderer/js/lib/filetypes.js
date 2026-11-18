@@ -54,6 +54,7 @@ export function kindOf(name) {
   if (VIDEO.includes(ext)) return { kind: 'video', icon: 'file-video', lang: '' };
   if (AUDIO.includes(ext)) return { kind: 'audio', icon: 'file-audio', lang: '' };
   if (NOTEBOOK.includes(ext)) return { kind: 'notebook', icon: 'notebook', lang: '' };
+  if (ext === 'docx') return { kind: 'docx', icon: 'file-doc', lang: '' };
   if (OFFICE.includes(ext)) {
     return { kind: 'office', icon: OFFICE_SLIDES.includes(ext) ? 'file-slides' : 'file-doc', lang: '' };
   }

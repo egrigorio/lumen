@@ -4,6 +4,7 @@ import { state, on, subject, setSubjectIds, cardCounts, streak, levelInfo, today
 import { ui, openView, openFile } from './router.js';
 import { kindOf } from './lib/filetypes.js';
 import { openGenerate } from './generate.js';
+import { createDocxIn } from './docx-editor.js';
 
 const api = window.lumen;
 const NAV = [
@@ -19,6 +20,8 @@ const children = new Map(); // dir -> entries
 let navEl; let treeEl; let footerEl;
 
 const saveExpanded = () => localStorage.setItem('lumen.expanded', JSON.stringify([...expanded]));
+
+const GEN_KINDS = ['markdown', 'pdf', 'text', 'code', 'notebook', 'docx'];
 
 async function load(dir) {
   try { children.set(dir, await api.vault.list(dir)); } catch { children.delete(dir); expanded.delete(dir); }
@@ -57,17 +60,18 @@ function rowMenu(event, entry) {
     { label: 'Mostrar no Finder', icon: 'folder-open', run: () => api.shell.reveal(entry.path) },
     '-',
     { label: 'Nova nota aqui', icon: 'edit', run: () => createNoteIn(dir) },
+    { label: 'Novo documento do Word aqui', icon: 'file-doc', run: () => createDocxIn(dir) },
     { label: 'Nova pasta…', icon: 'folder', run: async () => {
       const name = await promptDialog({ title: 'Nova pasta', label: `Em ${dir || 'pasta de estudo'}`, placeholder: 'Nome da pasta' });
       if (!name) return;
       try { await api.vault.createFolder(dir, name); expanded.add(dir); await load(dir); renderTree(); } catch (err) { toast(err.message, { kind: 'error' }); }
     } },
     { label: 'Adicionar conteúdo…', icon: 'plus', run: () => importInto(dir) },
-    !entry.dir && ['markdown', 'pdf', 'text', 'code', 'notebook'].includes(kind) && '-',
-    !entry.dir && ['markdown', 'pdf', 'text', 'code', 'notebook'].includes(kind) && { label: 'Gerar flashcards…', icon: 'sparkles', run: () => openGenerate({ path: entry.path, kind: 'cards' }) },
-    !entry.dir && ['markdown', 'pdf', 'text', 'code', 'notebook'].includes(kind) && { label: 'Gerar quiz…', icon: 'quiz', run: () => openGenerate({ path: entry.path, kind: 'quiz' }) },
-    !entry.dir && ['markdown', 'pdf', 'text', 'code', 'notebook'].includes(kind) && { label: 'Gerar resumo…', icon: 'file-text', run: () => openGenerate({ path: entry.path, kind: 'summary' }) },
-    !entry.dir && ['markdown', 'pdf', 'text', 'code', 'notebook'].includes(kind) && { label: 'Perguntar ao agy…', icon: 'brain', run: () => openGenerate({ path: entry.path, kind: 'ask' }) },
+    !entry.dir && GEN_KINDS.includes(kind) && '-',
+    !entry.dir && GEN_KINDS.includes(kind) && { label: 'Gerar flashcards…', icon: 'sparkles', run: () => openGenerate({ path: entry.path, kind: 'cards' }) },
+    !entry.dir && GEN_KINDS.includes(kind) && { label: 'Gerar quiz…', icon: 'quiz', run: () => openGenerate({ path: entry.path, kind: 'quiz' }) },
+    !entry.dir && GEN_KINDS.includes(kind) && { label: 'Gerar resumo…', icon: 'file-text', run: () => openGenerate({ path: entry.path, kind: 'summary' }) },
+    !entry.dir && GEN_KINDS.includes(kind) && { label: 'Perguntar ao agy…', icon: 'brain', run: () => openGenerate({ path: entry.path, kind: 'ask' }) },
   ]);
 }
 

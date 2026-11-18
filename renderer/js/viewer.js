@@ -10,11 +10,12 @@ import { openGenerate } from './generate.js';
 import { zipView, studySetView } from './viewer-extra.js';
 import { studyKind } from './studyfiles.js';
 import { pdfView } from './pdf.js';
+import { docxView } from './docx-editor.js';
 import { createFindBar, domProvider, textareaProvider } from './find.js';
 import { getPosition, setPosition } from './positions.js';
 
 const api = window.lumen;
-const GENERATABLE = ['markdown', 'pdf', 'text', 'code', 'notebook'];
+const GENERATABLE = ['markdown', 'pdf', 'text', 'code', 'notebook', 'docx'];
 const STATUS = [
   { value: 'none', label: 'Para estudar' },
   { value: 'studying', label: 'Estudando' },
@@ -269,6 +270,11 @@ function renderInspector(root, path, kind, info, ctx) {
 
   if (ctx.pdf) root.append(...ctx.pdf.inspectorSections(section));
 
+  if (kind === 'docx' && ctx.docOutline?.length) {
+    root.append(section('Índice', h('div', { class: 'outline' }, ctx.docOutline.map((o) =>
+      h('button', { class: 'outline-item', style: { paddingLeft: `${(o.level - 1) * 12 + 6}px` }, onClick: () => ctx.scrollToHeading?.(o.el) }, o.text)))));
+  }
+
   if (kind === 'markdown' && ctx.text != null) {
     const outline = outlineOf(ctx.text);
     if (outline.length) {
@@ -380,6 +386,7 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
       if (studyKind(path)) await studySetView(body, path, studyKind(path));
       else if (/\.zip$/i.test(name)) await zipView(body, path);
       else if (kind === 'markdown') await noteView(body, path, ctx);
+      else if (kind === 'docx') await docxView(body, path, ctx);
       else if (kind === 'pdf') { ctx.pdf = pdfView(body, path, ctx); ctx.cleanup.push(() => ctx.pdf.cleanup()); await ctx.pdf.ready; }
       else if (kind === 'image') body.append(h('div', { class: 'media-view' }, h('img', { src: vaultUrl(path), alt: name })));
       else if (kind === 'video') body.append(h('div', { class: 'media-view' }, h('video', { src: vaultUrl(path), controls: true })));

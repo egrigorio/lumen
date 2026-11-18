@@ -37,6 +37,7 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 | `main/store.js` | Persistência: um JSON (`lumen-data.json`) em `userData`, escrita atômica com debounce |
 | `main/ai.js` | Geração de resumos, flashcards e quizzes chamando o Antigravity CLI (`agy -p --json-schema`) |
 | `main/updater.js` | Atualização automática: compara o commit do build com o GitHub, gera a versão nova e troca o app |
+| `main/docx.js` | Documentos do Word: .docx → HTML (árvore do mammoth) e modelo de blocos → .docx (biblioteca `docx`), com cópia de segurança |
 | `main/zip.js` | Leitura de arquivos .zip (yauzl): listar entradas, abrir uma entrada, ler texto |
 | `main/preload.js` | Ponte `window.lumen` (contextIsolation + sandbox) |
 | `mcp/server.js` | Servidor MCP por stdio, sem dependências; roda fora do app (ver "Agentes de IA") |
@@ -50,6 +51,7 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 | `renderer/js/sidebar.js` | Navegação e árvore de arquivos (carregada pasta a pasta) |
 | `renderer/js/viewer.js` | Leitor/editor por tipo de arquivo + inspetor lateral |
 | `renderer/js/md.js` | Markdown → HTML sanitizado (marked, DOMPurify, highlight.js, KaTeX, wikilinks) |
+| `renderer/js/docx-editor.js` | Editor de .docx estilo Google Docs (contenteditable + execCommand), serialização DOM → modelo, salvamento automático |
 | `renderer/js/viewer-extra.js` | Visualizador de .zip e pré-visualização de conjuntos JSON |
 | `renderer/js/studyfiles.js` | Importa e sincroniza `*.flashcards.json` / `*.quiz.json` do vault |
 | `renderer/js/agent-prompts.js` | Prompts prontos para colar em agentes (onboarding e geração) |
@@ -71,7 +73,7 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 
 ## Regras e decisões
 
-- **O app nunca altera materiais originais.** A única escrita no vault é de notas `.md` (`vault.writeNote`) e a cópia de arquivos importados. Dados de estudo ficam em `userData`, não no vault.
+- **O app nunca altera materiais originais sem pedir.** As escritas no vault são notas `.md` (`vault.writeNote`), a cópia de arquivos importados e documentos `.docx` editados (ver abaixo), estes só depois de o usuário escolher "Editar o original" ou "Editar uma cópia". Dados de estudo ficam em `userData`, não no vault.
 - Todo caminho vindo do renderer é relativo ao vault e validado em `Vault.resolve` (bloqueia `..`). Itens ocultos (`ignoreNames`, `ignorePaths`, dotfiles) também são bloqueados no protocolo.
 - Arquivos chamados `token` são ocultados por padrão (podem conter credenciais).
 - **Vistas de arquivo ficam vivas.** Cada aba aberta tem a sua vista num `.view-host` guardado em `cache` (`app.js`); trocar de aba só esconde (`visibility: hidden`, mantém tamanho e rolagem) e mostra. Até `MAX_CACHED_VIEWS` (10) vistas; abas fechadas são destruídas. Vistas fixas (Início, Flashcards…) são recriadas a cada visita. `renderFile` devolve `{ cleanup, onShow, onHide, onExternalChange, toggleEdit, toggleThumbs, find }`.
@@ -91,6 +93,10 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 - Geração envia o conteúdo do arquivo ao provedor do modelo (Google ou Anthropic): há aviso de consentimento na primeira vez. Depende de o `agy` estar instalado **e autenticado**. O serviço às vezes devolve 503: o erro aparece no diálogo com "Tentar de novo".
 - **Resumos** (`kind: 'summary'`): o agy devolve `{ title, markdown }`; o diálogo mostra a prévia e "Salvar como nota" grava `<cadeira>/lumen/<nome> — resumo.md` (sem sobrescrever: acrescenta " 2", " 3"…), com link `[[…]]` para o material.
 - **Perguntar ao agy** (`kind: 'ask'`): pedido livre do usuário sobre um material (inspetor e menu de contexto). O pedido vai no prompt entre `<pedido>` como a instrução a seguir; o material continua sendo só dados. A resposta (`{ title, markdown }`) usa a mesma tela do resumo e pode ser salva em `<cadeira>/lumen/<nome> — <título>.md`; "Pedir outra coisa" volta ao formulário mantendo o texto. ⌘↩ envia.
+- **Editor de .docx** (`kind: 'docx'` em `filetypes.js`; outros formatos do Office continuam como `office`). O main lê com `mammoth.convertToHtml` só para obter a árvore (`transformDocument`) e gera o HTML em `main/docx.js` (alinhamento, recuo, fonte, tamanho, realce, listas aninhadas, tabelas, imagens em data URI). O renderer serializa o DOM do editor num modelo de blocos (`serialize` em `docx-editor.js`; formato comentado em `main/docx.js`) e `docx:write` grava com a biblioteca `docx`, de forma atômica.
+- A ida e volta perde cabeçalhos/rodapés, notas de rodapé, comentários, caixas de texto e configuração de página; ao abrir, um aviso lista o que o documento tem disso. Antes da primeira edição de um arquivo, `beforeinput` é cancelado e um diálogo pergunta "Editar o original" (grava `fileMeta(path).docxEdit = true`) ou "Editar uma cópia" (`<nome> (editado).docx`). Antes da primeira gravação por cima de um arquivo existente em cada execução, o original vai para `userData/docx-backups/`.
+- O mammoth não lê a cor direta dos runs: o Lumen grava a cor também como estilo de caractere `Lumen cor RRGGBB`, que volta pelo nome do estilo. Cores aplicadas no Word não aparecem no editor (e se perdem ao salvar). Realce só tem as cores do Word (`nearestHighlight`).
+- Toda ação da barra passa por `edit()` (aprovação → restaura a seleção salva em `selectionchange` → `execCommand` com `styleWithCSS`). Tamanho de fonte usa o truque `fontSize 7` → `<font style="font-size:Npt">`. Recuo fora de listas é `margin-left` em passos de 48 px; em listas, `indent`/`outdent` nativos.
 - Armadilha: `Element.append()` transforma `false` em texto. Em `clear(x).append(...)` use ternário (`cond ? h(…) : ''`), não `cond && h(…)`; dentro de `h()` o `false` já é ignorado.
 
 ## Atualização automática
@@ -131,7 +137,7 @@ O tema do cartão é o título Markdown mais próximo acima dele.
 ## Pendências e ideias
 
 - Geração com agy validada de ponta a ponta (cartões, quiz e resumo, com `.md` e PDF) no agy 1.5.9. A lista de modelos é fixa; poderia vir de `agy models`.
-- Sem pré-visualização para `.docx`/`.pptx` (abre na app padrão). Só `.zip` é visualizado; `.7z`/`.rar`/`.tar` não.
+- Sem pré-visualização para `.doc`/`.pptx`/`.xlsx` (abre na app padrão). Editor de `.docx`: sem redimensionar imagens, sem cabeçalhos/rodapés e sem paginação real (a página cresce). Só `.zip` é visualizado; `.7z`/`.rar`/`.tar` não.
 - O servidor MCP foi testado por stdio (testes automatizados), mas ainda não dentro de um cliente real (Claude Code, Claude Desktop, Cursor).
 - Mudar a lista de pastas ocultas exige reabrir o app.
 - PDF: marcadores são só por página (sem cor/nota) e não há anotações/realces gravados no arquivo.

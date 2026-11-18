@@ -111,6 +111,24 @@ class Vault {
     }
   }
 
+  // Caminho livre ao lado de `rel`, com sufixo (" (editado)", " (editado) 2"…).
+  async freeName(rel, suffix) {
+    const ext = path.extname(rel);
+    const base = rel.slice(0, rel.length - ext.length) + suffix;
+    for (let i = 1; ; i++) {
+      const candidate = `${base}${i > 1 ? ` ${i}` : ''}${ext}`;
+      try { await fsp.access(this.resolve(candidate)); } catch { return candidate; }
+    }
+  }
+
+  // Novo documento do Word vazio; `write(abs)` grava o arquivo (main/docx.js).
+  async createDocx(dirRel, name, write) {
+    const base = name.replace(/[\\/:*?"<>|]/g, '-').replace(/\.docx$/i, '').trim() || 'Documento sem título';
+    const rel = await this.freeName(dirRel ? `${dirRel}/${base}.docx` : `${base}.docx`, '');
+    await write(this.resolve(rel));
+    return rel;
+  }
+
   async createFolder(dirRel, name) {
     const clean = name.replace(/[\\/:*?"<>|]/g, '-').trim();
     if (!clean) throw new Error('Nome inválido.');

@@ -7,6 +7,7 @@ const { Store } = require('./store');
 const { Vault } = require('./vault');
 const { AI } = require('./ai');
 const zip = require('./zip');
+const docxFiles = require('./docx');
 const { Updater } = require('./updater');
 
 const APP_ROOT = path.join(__dirname, '..');
@@ -271,6 +272,12 @@ function registerIpc() {
   handle('shell:open', (rel) => shell.openPath(vault.resolve(rel)));
   handle('shell:reveal', (rel) => shell.showItemInFolder(vault.resolve(rel)));
   handle('shell:external', (url) => (/^https?:|^mailto:/.test(url) ? shell.openExternal(url) : null));
+
+  handle('docx:read', (rel) => docxFiles.readDocx(vault.resolve(rel)));
+  // Grava o .docx editado; o original é copiado para userData/docx-backups antes da primeira gravação.
+  handle('docx:write', (rel, model) => docxFiles.writeDocx(vault.resolve(rel), model, { backupDir: path.join(app.getPath('userData'), 'docx-backups') }));
+  handle('docx:create', (dir, name) => vault.createDocx(dir, name, (abs) => docxFiles.writeDocx(abs, { blocks: [] })));
+  handle('docx:copyName', (rel) => vault.freeName(rel, ' (editado)'));
 
   handle('zip:list', (rel) => zip.listEntries(vault.resolve(rel)));
   handle('zip:readText', (rel, entry) => zip.readEntryText(vault.resolve(rel), entry));

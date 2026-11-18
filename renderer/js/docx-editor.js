@@ -732,6 +732,7 @@ export function docxView(body, path, ctx) {
   };
   ctx.cleanup.push(() => { save.flush(); pop?.close?.(); });
   ctx.docApi = createDocApi({ page, path, ensureApproval, changed, getSelection: () => (savedRange && !savedRange.collapsed && page.contains(savedRange.commonAncestorContainer) ? savedRange.toString() : ''), getPage: () => docPage, getBase: () => docBase });
+  if (window.__lumen) (window.__lumen.docApis ||= {})[path] = ctx.docApi; // gancho do teste de fumaça
   return load();
 }
 
@@ -823,12 +824,14 @@ function wholeRange(el) {
   return range;
 }
 
+// Troca o conteúdo do range por texto, herdando a formatação do ponto inicial. A posição é lida ANTES de
+// apagar: quando o range atravessa vários nós, deleteContents() move o início para o elemento pai.
 function replaceRange(range, text) {
   const start = range.startContainer;
+  const offset = range.startOffset;
   range.deleteContents();
-  if (start.nodeType === Node.TEXT_NODE && start.parentNode) {
-    start.insertData(range.startOffset, text);
-  } else range.insertNode(document.createTextNode(text));
+  if (start.nodeType === Node.TEXT_NODE && start.isConnected) start.insertData(Math.min(offset, start.length), text);
+  else range.insertNode(document.createTextNode(text));
 }
 
 function createDocApi({ page, path, ensureApproval, changed, getSelection, getPage, getBase }) {
@@ -869,6 +872,7 @@ function createDocApi({ page, path, ensureApproval, changed, getSelection, getPa
     switch (op.op) {
       case 'replace_text': {
         const el = get(op.block);
+        if (!op.find && !blockText(el).trim()) return applyOp({ op: 'set_text', block: op.block, text: op.replace }, blocks, touched);
         let count = 0;
         let from = 0;
         for (;;) {
@@ -887,8 +891,11 @@ function createDocApi({ page, path, ensureApproval, changed, getSelection, getPa
         const el = get(op.block);
         const r = wholeRange(el);
         if (r) replaceRange(r, String(op.text ?? ''));
-        else el.prepend(document.createTextNode(String(op.text ?? '')));
-        el.querySelectorAll(':scope > br:last-child').forEach((b) => { if (el.textContent) b.remove(); });
+        else {
+          el.querySelectorAll(':scope > br').forEach((b) => b.remove());
+          const nested = el.tagName === 'LI' ? el.querySelector(':scope > ul, :scope > ol') : null;
+          el.insertBefore(document.createTextNode(String(op.text ?? '')), nested || el.firstChild);
+        }
         touched.add(el);
         return;
       }
@@ -1018,7 +1025,15 @@ table, tr, img { break-inside: avoid; }
       const errors = [];
       let applied = 0;
       for (const op of operations) {
-        try { applyOp(op, blocks, touched); applied++; } catch (err) { errors.push(`${op.op || '?'}: ${err.message}`); }
+        // Cada operação é atômica: se falhar, os blocos que ela tocaria voltam como estavam.
+        const targets = [op.block, ...(op.blocks || [])].map((n) => blocks[Number(n) - 1]).filter((el) => el?.isConnected);
+        const saved = targets.map((el) => [el, el.innerHTML]);
+        try { applyOp(op, blocks, touched); applied++; } catch (err) {
+          for (const [el, html] of saved) if (el.isConnected) el.innerHTML = html;
+          const internal = err instanceof DOMException || !/bloco|trecho|operação|markdown|informe|lista/i.test(err.message);
+          errors.push(`${op.op || '?'} no bloco ${op.block ?? (op.blocks || []).join(', ')}: ${internal ? 'o Lumen não conseguiu aplicar esta operação (nada foi alterado neste bloco). Tente outra forma: replace_text com um trecho menor, ou insert + delete.' : err.message}`);
+          if (internal) console.error('[assistente] doc_edit', op, err);
+        }
       }
       if (!page.firstElementChild) page.innerHTML = '<p><br></p>';
       if (applied) {

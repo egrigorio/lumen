@@ -191,7 +191,9 @@ export function createAssistant({ path, kind, ctx, collapsed, onToggle }) {
           }
           const status = u.status || 'in_progress';
           t.dataset.status = status;
-          t.querySelector('.tool-label').textContent = toolLabel(u);
+          const label = toolLabel(u);
+          t.querySelector('.tool-label').textContent = label.length > 90 ? `${label.slice(0, 90)}…` : label;
+          t.title = label;
           clear(t.querySelector('.tool-ico')).append(ico(status === 'completed' ? 'check' : status === 'failed' ? 'alert' : 'refresh', 12));
           thinking.hidden = status === 'completed' ? !running : true;
           scrollDown();
@@ -200,6 +202,9 @@ export function createAssistant({ path, kind, ctx, collapsed, onToggle }) {
         case 'config_option_update':
           configOptions = u.configOptions || configOptions;
           paintModels();
+          break;
+        case 'lumen_blocked':
+          note([ico('lock', 12), h('span', null, 'Bloqueado: o assistente não usa o terminal nem escreve arquivos.')], 'muted');
           break;
         case 'lumen_stopped':
           started = null;

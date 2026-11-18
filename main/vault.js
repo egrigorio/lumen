@@ -111,6 +111,51 @@ class Vault {
     }
   }
 
+  // Parte final do nome que o usuário não edita: a extensão (ou ".flashcards.json"/".quiz.json" dos conjuntos de estudo).
+  static fixedSuffix(name) {
+    const m = /\.(flashcards|quiz)\.json$/i.exec(name);
+    return m ? m[0] : path.extname(name);
+  }
+
+  // Valida o nome (sem extensão) digitado pelo usuário; devolve a mensagem de erro ou null.
+  static checkBaseName(base) {
+    if (!base || !base.trim()) return 'O nome não pode ficar vazio.';
+    if (/[\\/:*?"<>|\u0000-\u001f]/.test(base)) return 'O nome não pode ter / \\ : * ? " < > |';
+    if (base.startsWith('.')) return 'O nome não pode começar com ponto.';
+    if (/[. ]$/.test(base) || /^\s/.test(base)) return 'O nome não pode começar com espaço nem terminar com espaço ou ponto.';
+    if (Buffer.byteLength(base) > 200) return 'O nome é longo demais.';
+    return null;
+  }
+
+  // Renomeia um arquivo (nunca pasta) mantendo a pasta e a extensão. Nunca sobrescreve: se já existe um
+  // arquivo com o nome (sem distinguir maiúsculas), falha. Devolve o novo caminho relativo.
+  async renameFile(rel, newBase) {
+    if (typeof rel !== 'string' || typeof newBase !== 'string') throw new Error('Pedido inválido.');
+    const from = this.resolve(rel);
+    if (this.isIgnored(this.rel(from))) throw new Error('Esse arquivo não pode ser renomeado.');
+    const base = newBase.trim();
+    const bad = Vault.checkBaseName(base);
+    if (bad) throw new Error(bad);
+    const s = await fsp.stat(from);
+    if (s.isDirectory()) throw new Error('Só arquivos podem ser renomeados.');
+    const name = path.posix.basename(rel);
+    const toName = base + Vault.fixedSuffix(name);
+    if (toName === name) return rel;
+    const dir = path.posix.dirname(rel);
+    const toRel = dir === '.' ? toName : `${dir}/${toName}`;
+    if (this.isIgnored(toRel)) throw new Error('Esse nome está reservado.');
+    const to = this.resolve(toRel);
+    if (path.dirname(to) !== path.dirname(from)) throw new Error('Nome inválido.');
+    // Trocar só maiúsculas/minúsculas é o mesmo arquivo; fora isso, nada pode existir no destino.
+    if (toName.toLowerCase() !== name.toLowerCase()) {
+      const siblings = await fsp.readdir(path.dirname(from));
+      if (siblings.some((n) => n.toLowerCase() === toName.toLowerCase())) throw new Error(`Já existe um arquivo chamado "${toName}".`);
+    }
+    await fsp.rename(from, to);
+    this.index = null;
+    return toRel;
+  }
+
   // Caminho livre ao lado de `rel`, com sufixo (" (editado)", " (editado) 2"…).
   async freeName(rel, suffix) {
     const ext = path.extname(rel);

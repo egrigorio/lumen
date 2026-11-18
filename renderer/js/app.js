@@ -1,7 +1,9 @@
 // Inicialização do renderer: shell (barra lateral, barra de ferramentas, abas), rotas, atalhos e contador de estudo.
 import { h, clear, ico, toast, baseName, stripExt, contextMenu } from './dom.js';
 import * as store from './state.js';
-import { ui, openView, openFile, openSide, closeTab, closeSplit, toggleSplit, setFocus, focusedPath, goBack, goForward, toggleSidebar, toggleInspector, navigate } from './router.js';
+import { ui, openView, openFile, openSide, closeTab, closeSplit, toggleSplit, setFocus, focusedPath, goBack, goForward, toggleSidebar, toggleInspector, navigate, renamePath, moveTab } from './router.js';
+import { startRename } from './rename.js';
+import { movePosition } from './positions.js';
 import { initSidebar, createNoteIn, importInto, currentDir } from './sidebar.js';
 import { renderFile } from './viewer.js';
 import { openPalette } from './palette.js';
@@ -113,6 +115,94 @@ function syncInspector() {
   }
 }
 
+// ---------- Reordenar abas e renomear ----------
+let dragTab = null; // caminho da aba que está sendo arrastada (só quando vem da barra de abas)
+
+function clearTabDrop() {
+  for (const t of els.tabs.querySelectorAll('.drop-before, .drop-after')) t.classList.remove('drop-before', 'drop-after');
+}
+
+// Posição de inserção (0..n, na lista original) para o cursor em `x`, e o índice final da aba depois de movida.
+function tabSlot(x) {
+  const tabs = [...els.tabs.querySelectorAll('.tab')];
+  let slot = tabs.length;
+  for (let i = 0; i < tabs.length; i++) {
+    const r = tabs[i].getBoundingClientRect();
+    if (x < r.left + r.width / 2) { slot = i; break; }
+  }
+  const from = ui.tabs.indexOf(dragTab);
+  return { tabs, slot, final: from !== -1 && from < slot ? slot - 1 : slot, from };
+}
+
+function setupTabDnd() {
+  els.tabs.addEventListener('dragover', (e) => {
+    if (!dragTab) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    clearTabDrop();
+    const { tabs, slot, final, from } = tabSlot(e.clientX);
+    if (final === from) return; // não mudaria nada
+    if (slot < tabs.length) tabs[slot].classList.add('drop-before');
+    else tabs[tabs.length - 1]?.classList.add('drop-after');
+  });
+  els.tabs.addEventListener('dragleave', (e) => { if (!els.tabs.contains(e.relatedTarget)) clearTabDrop(); });
+  els.tabs.addEventListener('drop', (e) => {
+    if (!dragTab) return;
+    e.preventDefault();
+    const { final, from } = tabSlot(e.clientX);
+    const path = dragTab;
+    dragTab = null;
+    clearTabDrop();
+    if (final !== from) moveTab(path, final);
+  });
+  // Duplo clique no título da aba ou no nome do arquivo (barra do arquivo) renomeia. Delegado: as abas são
+  // redesenhadas a cada clique, então um ouvinte por elemento perderia o evento.
+  els.tabs.addEventListener('dblclick', (e) => {
+    const title = e.target.closest('.tab-title');
+    const path = title?.closest('.tab')?.dataset.path;
+    if (title && path) { e.preventDefault(); beginRename(title, path); }
+  });
+  els.panes.addEventListener('dblclick', (e) => {
+    const crumb = e.target.closest('.crumb.current');
+    if (!crumb) return;
+    const pane = Object.values(panes).find((p) => p.el.contains(crumb));
+    const path = pane?.current?.path;
+    if (path) { e.preventDefault(); beginRename(crumb, path); }
+  });
+}
+
+function beginRename(el, path) {
+  if (!store.state.index.includes(path)) return;
+  startRename(el, path, (base) => doRename(path, base));
+}
+
+// Renomeia no vault e atualiza tudo o que apontava para o caminho antigo. Só renomeia: o main recusa sobrescrever.
+async function doRename(path, base) {
+  // As vistas do arquivo são descartadas antes (o cleanup grava posição e salva edições pendentes no caminho antigo).
+  const dropped = [...cache.values()].filter((e) => e.path === path);
+  for (const entry of dropped) {
+    for (const p of Object.values(panes)) if (p.current === entry) p.current = null;
+    destroyEntry(entry);
+  }
+  let to;
+  try {
+    to = await api.vault.rename(path, base);
+  } catch (err) {
+    renderRoute(); renderSplit();
+    throw err;
+  }
+  if (to !== path) {
+    movePosition(path, to);
+    store.movePath(path, to);
+    renamePath(path, to);
+  }
+  renderRoute();
+  renderSplit();
+  await store.refreshIndex();
+  store.commit('fileMeta'); // a árvore da barra lateral se redesenha
+  if (to !== path) toast(`Renomeado para ${baseName(to)}`);
+}
+
 function renderTabs() {
   clear(els.tabs);
   const mainPath = ui.route.type === 'file' ? ui.route.path : null;
@@ -120,11 +210,17 @@ function renderTabs() {
   for (const path of ui.tabs) {
     const active = path === focused;
     const visible = !active && (path === mainPath || path === ui.split);
-    const tab = h('div', { class: `tab ${active ? 'active' : ''} ${visible ? 'visible' : ''}`, title: `${path}\n⌥ clique: abrir ao lado`, role: 'tab', 'aria-selected': String(active), draggable: 'true',
+    const tab = h('div', { class: `tab ${active ? 'active' : ''} ${visible ? 'visible' : ''}`, title: `${path}\n⌥ clique: abrir ao lado · duplo clique: renomear`, role: 'tab', 'aria-selected': String(active), draggable: 'true', 'data-path': path,
       onClick: (e) => openFile(path, { side: e.altKey }),
       onAuxclick: (e) => { if (e.button === 1) closeTab(path); },
-      onDragstart: (e) => { e.dataTransfer.setData('text/lumen-path', path); e.dataTransfer.effectAllowed = 'move'; document.body.classList.add('dragging-tab'); },
-      onDragend: () => { document.body.classList.remove('dragging-tab'); els.dropHint.className = 'drop-hint'; },
+      onDragstart: (e) => {
+        e.dataTransfer.setData('text/lumen-path', path);
+        e.dataTransfer.setData('text/lumen-tab', path);
+        e.dataTransfer.effectAllowed = 'move';
+        dragTab = path;
+        document.body.classList.add('dragging-tab');
+      },
+      onDragend: () => { dragTab = null; clearTabDrop(); document.body.classList.remove('dragging-tab'); els.dropHint.className = 'drop-hint'; },
       onContextmenu: (e) => contextMenu(e, [
         { label: 'Abrir ao lado', run: () => openSide(path) },
         ui.split && { label: 'Abrir no painel esquerdo', run: () => openFile(path, { side: false }) },
@@ -415,6 +511,7 @@ async function main() {
       els.inspectorToggle));
   root.append(els.sidebar, h('main', { id: 'main' }, toolbar, h('div', { id: 'stage' }, setupPanes(), inspectorResizer(), els.inspector)));
 
+  setupTabDnd();
   await initSidebar(els.sidebar);
   await initStudyFiles();
   // Abas de arquivos que deixaram de existir são descartadas.

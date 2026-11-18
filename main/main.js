@@ -280,6 +280,7 @@ function registerIpc() {
   handle('vault:stat', (rel) => vault.stat(rel));
   handle('vault:readText', (rel) => vault.readText(rel));
   handle('vault:writeNote', (rel, text) => vault.writeNote(rel, text));
+  handle('vault:rename', (rel, newBase) => vault.renameFile(rel, newBase));
   handle('vault:createNote', (dir, name) => vault.createNote(dir, name));
   handle('vault:createFolder', (dir, name) => vault.createFolder(dir, name));
   handle('vault:index', () => vault.getIndex());

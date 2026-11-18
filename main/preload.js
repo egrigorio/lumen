@@ -16,7 +16,7 @@ contextBridge.exposeInMainWorld('lumen', {
     choose: () => invoke('vault:choose'),
     list: (rel) => invoke('vault:list', rel),
     stat: (rel) => invoke('vault:stat', rel),
-    readText: (rel) => invoke('vault:readText', rel),
+    readText: (rel, limit) => invoke('vault:readText', rel, limit),
     writeNote: (rel, text) => invoke('vault:writeNote', rel, text),
     rename: (rel, newBase) => invoke('vault:rename', rel, newBase),
     createNote: (dir, name) => invoke('vault:createNote', dir, name),
@@ -31,6 +31,10 @@ contextBridge.exposeInMainWorld('lumen', {
     open: (rel) => invoke('shell:open', rel),
     reveal: (rel) => invoke('shell:reveal', rel),
     external: (url) => invoke('shell:external', url),
+  },
+  ipynb: {
+    write: (rel, text) => invoke('ipynb:write', rel, text),
+    copyName: (rel) => invoke('ipynb:copyName', rel),
   },
   docx: {
     write: (rel, model) => invoke('docx:write', rel, model),

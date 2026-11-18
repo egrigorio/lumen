@@ -302,7 +302,7 @@ function registerIpc() {
   });
   handle('vault:list', (rel) => vault.list(rel));
   handle('vault:stat', (rel) => vault.stat(rel));
-  handle('vault:readText', (rel) => vault.readText(rel));
+  handle('vault:readText', (rel, limit) => vault.readText(rel, limit));
   handle('vault:writeNote', (rel, text) => vault.writeNote(rel, text));
   handle('vault:rename', (rel, newBase) => vault.renameFile(rel, newBase));
   handle('vault:createNote', (dir, name) => vault.createNote(dir, name));
@@ -331,6 +331,8 @@ function registerIpc() {
   // Grava o .docx editado; o original é copiado para userData/docx-backups antes da primeira gravação.
   handle('docx:write', (rel, model) => docxFiles.writeDocx(vault.resolve(rel), model, { backupDir: path.join(app.getPath('userData'), 'docx-backups') }));
   handle('docx:create', (dir, name) => vault.createDocx(dir, name, (abs) => docxFiles.writeDocx(abs, { blocks: [] })));
+  handle('ipynb:write', (rel, text) => vault.writeIpynb(rel, text, { backupDir: path.join(app.getPath('userData'), 'ipynb-backups') }));
+  handle('ipynb:copyName', (rel) => vault.freeName(rel, ' (editado)'));
   handle('docx:copyName', (rel) => vault.freeName(rel, ' (editado)'));
 
   handle('doc:exportPdf', async (rel, html) => {

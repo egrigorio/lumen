@@ -865,3 +865,7 @@ button.zip-row:hover { background: var(--hover); }
 .msg-quote { margin: 0 0 6px; padding: 2px 0 2px 8px; border-left: 2px solid var(--accent); color: var(--text-2); font-size: 12px; font-style: italic; }
 .quote-fab { position: fixed; z-index: 1000; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 4px 10px; border-radius: 14px; border: 0; background: var(--accent); color: var(--on-accent); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25); cursor: pointer; }
 .quote-fab[hidden] { display: none; }
+.save-state.bad { color: var(--bad); }
+.nb-editor { min-height: 100%; white-space: pre; overflow: auto; tab-size: 2; padding: 20px 28px; }
+.nb-host { display: flex; flex-direction: column; min-height: 100%; }
+.nb-host > .nb-editor { flex: 1; }

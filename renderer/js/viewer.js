@@ -1,5 +1,5 @@
 // Vista de arquivo: leitor/editor de notas Markdown, PDF, imagens, vídeo, código, notebooks — e o inspetor lateral.
-import { h, clear, ico, toast, debounce, segmented, emptyState, baseName, dirName, stripExt, vaultUrl, formatDuration, relativeTime, esc } from './dom.js';
+import { h, clear, ico, toast, debounce, segmented, modal, emptyState, baseName, dirName, stripExt, vaultUrl, formatDuration, relativeTime, esc } from './dom.js';
 import { state, on, subject, subjectOf, fileMeta, setFileMeta, touchFile, syncNoteCards, noteHasSyncedCards, dueCards } from './state.js';
 import { openFile, openView, ui } from './router.js';
 import { kindOf, formatBytes } from './lib/filetypes.js';
@@ -267,33 +267,149 @@ function codeBlock(text, { plain = false, lang } = {}) {
 }
 
 async function notebookView(body, path, ctx) {
-  const res = await api.vault.readText(path);
-  let nb = null;
-  try { nb = JSON.parse(res.text); } catch {}
-  const html = renderNotebook(nb, { renderMarkdown: (src) => renderMarkdown(src, { path }), highlight });
-  const formatted = h('article', { class: 'md notebook', html: sanitize(html) });
-  // Bruto: o JSON do arquivo (células, ids, metadados, saídas), com números de linha. Se veio minificado
-  // numa linha só, indenta como o Jupyter (1 espaço) para dar para ler.
-  const raw = h('div', { class: 'nb-raw' }, codeBlock(nb && res.text.split('\n').length < 3 ? JSON.stringify(nb, null, 1) : res.text, { lang: 'json' }),
-    res.truncated && h('p', { class: 'muted center' }, 'Arquivo grande: mostrando apenas o início.'));
-  body.append(formatted, raw);
+  const res = await api.vault.readText(path, 64 * 1024 * 1024); // saídas com imagens deixam o .ipynb grande
+  let text = res.text;
+  let savedText = text;
+  // Editar um arquivo cortado (acima de 64 MB) gravaria só o começo: nesse caso não há edição.
+  const editable = !res.truncated;
+  const RAW_MAX = 2 * 1024 * 1024; // realçar dezenas de MB travaria a janela
+  const host = h('div', { class: 'nb-host' });
+  const textarea = h('textarea', { class: 'editor nb-editor', spellcheck: false, 'aria-label': 'JSON do notebook' });
+  const status = h('span', { class: 'save-state muted' });
+  body.append(host);
+
   let mode = 'formatted';
-  try { if (localStorage.getItem('lumen.nbMode') === 'raw') mode = 'raw'; } catch {}
-  const control = segmented([
+  try { const m = localStorage.getItem('lumen.nbMode'); if (m === 'raw' || (m === 'edit' && editable)) mode = m; } catch {}
+  let stale = true; // as vistas de leitura precisam ser refeitas a partir de `text`
+  let formatted = null;
+  let raw = null;
+  let saving = null;
+  let approval = null;
+  const approved = () => Boolean(fileMeta(path).ipynbEdit);
+
+  function build() {
+    let nb = null;
+    try { nb = JSON.parse(text); } catch {}
+    formatted = h('article', { class: 'md notebook', html: sanitize(renderNotebook(nb, { renderMarkdown: (src) => renderMarkdown(src, { path }), highlight })) });
+    // Se veio minificado numa linha só, indenta como o Jupyter (1 espaço) para dar para ler.
+    let rawText = nb && text.split('\n').length < 3 ? JSON.stringify(nb, null, 1) : text;
+    const cut = rawText.length > RAW_MAX;
+    if (cut) rawText = rawText.slice(0, RAW_MAX);
+    raw = h('div', { class: 'nb-raw' }, codeBlock(rawText, { lang: 'json' }),
+      (cut || res.truncated) && h('p', { class: 'muted center' }, 'Arquivo grande: mostrando apenas o início.'));
+    stale = false;
+  }
+
+  function paint() {
+    if (mode === 'edit') {
+      clear(host).append(textarea);
+      if (textarea.value !== text) textarea.value = text;
+      textarea.focus({ preventScroll: true });
+    } else {
+      if (stale) build();
+      clear(host).append(mode === 'raw' ? raw : formatted);
+    }
+    ctx.findBar?.refresh?.();
+  }
+
+  const options = [
     { value: 'formatted', label: 'Formatado', icon: 'eye' },
     { value: 'raw', label: 'Bruto', icon: 'file-code' },
-  ], mode, (v) => set(v));
+  ];
+  if (editable) options.push({ value: 'edit', label: 'Editar', icon: 'edit' });
+  const control = segmented(options, mode, (v) => set(v));
   function set(v) {
     mode = v;
     try { localStorage.setItem('lumen.nbMode', v); } catch {}
-    formatted.hidden = v !== 'formatted';
-    raw.hidden = v !== 'raw';
     control.setValue?.(v);
-    ctx.findBar?.refresh?.();
+    paint();
   }
-  ctx.actions.prepend(control);
-  ctx.toggleEdit = () => set(mode === 'raw' ? 'formatted' : 'raw');
-  set(mode);
+
+  // ----- Edição do JSON -----
+  const paintStatus = (t, bad) => { status.textContent = t; status.classList.toggle('bad', Boolean(bad)); };
+  function validate() {
+    try { JSON.parse(text); return null; } catch (err) { return err.message; }
+  }
+  const save = debounce(async () => {
+    if (text === savedText || !approved()) return;
+    const err = validate();
+    if (err) { paintStatus('JSON inválido: não salvo', true); status.title = err; return; }
+    if (saving) { await saving; if (text === savedText) return; }
+    const sending = text;
+    paintStatus('Salvando…');
+    saving = api.ipynb.write(path, sending).then(() => {
+      savedText = sending;
+      stale = true;
+      paintStatus(text === savedText ? 'Salvo' : '');
+      status.title = '';
+    }).catch((e) => { paintStatus('Erro ao salvar', true); toast(e.message, { kind: 'error' }); })
+      .finally(() => { saving = null; });
+    await saving;
+  }, 800);
+
+  async function editCopy() {
+    try {
+      const rel = await api.ipynb.copyName(path);
+      await api.ipynb.write(rel, text);
+      setFileMeta(rel, { ipynbEdit: true });
+      toast(`Cópia criada: ${baseName(rel)}`, { kind: 'success' });
+      openFile(rel);
+    } catch (err) { toast(err.message, { kind: 'error' }); }
+  }
+
+  function ensureApproval() {
+    if (approved()) return Promise.resolve(true);
+    if (approval) return approval;
+    approval = new Promise((resolve) => {
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; approval = null; resolve(v); } };
+      const m = modal({
+        title: 'Editar este notebook?',
+        width: 460,
+        body: [
+          h('p', null, 'O Lumen salva o JSON do .ipynb automaticamente enquanto você edita, e só grava se o JSON for válido.'),
+          h('p', { class: 'muted', style: { marginTop: '10px' } }, 'Antes da primeira gravação, uma cópia do original é guardada nas cópias de segurança do Lumen.'),
+        ],
+        footer: [
+          h('button', { class: 'btn', onClick: () => { finish(false); m.close(); } }, 'Cancelar'),
+          h('button', { class: 'btn', onClick: async () => { m.close(); finish(false); await editCopy(); } }, 'Editar uma cópia'),
+          h('button', { class: 'btn primary', onClick: () => { setFileMeta(path, { ipynbEdit: true }); finish(true); m.close(); } }, 'Editar o original'),
+        ],
+        onClose: () => finish(false),
+      });
+    });
+    return approval;
+  }
+
+  // Antes de a edição ser aprovada, a digitação é cancelada e o diálogo pergunta original ou cópia.
+  textarea.addEventListener('beforeinput', (e) => { if (!approved()) { e.preventDefault(); ensureApproval(); } });
+  textarea.addEventListener('paste', (e) => { if (!approved()) { e.preventDefault(); ensureApproval(); } });
+  textarea.addEventListener('keydown', (e) => {
+    if (e.metaKey && e.key === 's') { e.preventDefault(); save.flush(); }
+  });
+  textarea.addEventListener('input', () => {
+    text = textarea.value;
+    stale = true;
+    const err = validate();
+    paintStatus(err ? 'JSON inválido' : 'Editando…', Boolean(err));
+    status.title = err || '';
+    save();
+  });
+  ctx.cleanup.push(() => { save.flush(); });
+
+  let areaFind = null;
+  let domFind = null;
+  ctx.findProvider = (report) => (mode === 'edit'
+    ? (areaFind ||= textareaProvider(textarea, report))
+    : (domFind ||= domProvider(() => host, report)));
+
+  ctx.actions.prepend(status, control);
+  if (editable) {
+    paintStatus(approved() ? '' : 'Original');
+    status.title = approved() ? '' : 'Ao começar a editar, o Lumen pergunta se você quer editar o original ou uma cópia.';
+  }
+  ctx.toggleEdit = () => { if (editable) set(mode === 'edit' ? 'formatted' : 'edit'); };
+  paint();
 }
 
 function externalView(body, path, kind) {

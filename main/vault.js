@@ -6,6 +6,7 @@ const path = require('node:path');
 
 const TEXT_SEARCH_EXT = new Set(['md', 'markdown', 'txt', 'rst']);
 const MAX_INDEX_FILES = 30000;
+const backedUpIpynb = new Set();
 const MAX_TEXT_BYTES = 2 * 1024 * 1024;
 
 class Vault {
@@ -73,14 +74,16 @@ class Vault {
     return { size: s.size, mtime: s.mtimeMs, dir: s.isDirectory() };
   }
 
-  async readText(rel) {
+  // `limit` (bytes) só pode subir o teto padrão; usado por notebooks, cujas saídas com imagens passam de 2 MB.
+  async readText(rel, limit) {
     const abs = this.resolve(rel);
     const s = await fsp.stat(abs);
-    if (s.size > MAX_TEXT_BYTES) {
+    const max = Number.isFinite(limit) ? Math.min(Math.max(limit, MAX_TEXT_BYTES), 64 * 1024 * 1024) : MAX_TEXT_BYTES;
+    if (s.size > max) {
       const fh = await fsp.open(abs, 'r');
       try {
-        const buf = Buffer.alloc(MAX_TEXT_BYTES);
-        await fh.read(buf, 0, MAX_TEXT_BYTES, 0);
+        const buf = Buffer.alloc(max);
+        await fh.read(buf, 0, max, 0);
         return { text: buf.toString('utf8'), truncated: true, mtime: s.mtimeMs, size: s.size };
       } finally { await fh.close(); }
     }
@@ -91,6 +94,29 @@ class Vault {
   async writeNote(rel, text) {
     if (!/\.(md|markdown)$/i.test(rel)) throw new Error('Só é possível salvar notas Markdown.');
     const abs = this.resolve(rel);
+    await fsp.mkdir(path.dirname(abs), { recursive: true });
+    const tmp = `${abs}.lumen-tmp`;
+    await fsp.writeFile(tmp, text, 'utf8');
+    await fsp.rename(tmp, abs);
+    const s = await fsp.stat(abs);
+    return { mtime: s.mtimeMs };
+  }
+
+  // Grava o JSON de um notebook. Só aceita .ipynb e só JSON válido (nunca grava um notebook quebrado).
+  // Antes da primeira gravação sobre um arquivo existente nesta execução, o original vai para `backupDir`.
+  async writeIpynb(rel, text, { backupDir } = {}) {
+    if (!/\.ipynb$/i.test(rel)) throw new Error('Só é possível salvar notebooks .ipynb.');
+    try { JSON.parse(text); } catch (err) { throw new Error(`JSON inválido: ${err.message}`); }
+    const abs = this.resolve(rel);
+    if (backupDir && !backedUpIpynb.has(abs)) {
+      try {
+        await fsp.access(abs);
+        await fsp.mkdir(backupDir, { recursive: true });
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        await fsp.copyFile(abs, path.join(backupDir, `${stamp} ${path.basename(abs)}`));
+      } catch (err) { if (err.code !== 'ENOENT') throw err; }
+      backedUpIpynb.add(abs);
+    }
     await fsp.mkdir(path.dirname(abs), { recursive: true });
     const tmp = `${abs}.lumen-tmp`;
     await fsp.writeFile(tmp, text, 'utf8');

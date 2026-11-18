@@ -848,3 +848,20 @@ button.zip-row:hover { background: var(--hover); }
 .rename-input.invalid { box-shadow: inset 0 0 0 1.5px var(--bad); }
 .crumb.renaming, .tab-title.renaming { overflow: visible; text-overflow: clip; }
 .crumb.current.renaming { max-width: none; flex: 1 1 auto; min-width: 120px; }
+/* Assistente: ir para o fim, chips de contexto e botão Citar */
+.chat-list-wrap { position: relative; flex: 1; min-height: 120px; display: flex; flex-direction: column; }
+.chat-list-wrap > .chat-list { flex: 1; min-height: 0; }
+.chat-jump { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 3px 9px 3px 7px; border-radius: 12px; border: 0.5px solid var(--border-strong); background: var(--surface); color: var(--text-2); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15); }
+.chat-jump:hover { color: var(--text); background: var(--hover); }
+.chat-jump[hidden] { display: none; }
+.chat-chips { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.chat-chips[hidden] { display: none; }
+.ctx-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; font-size: 11px; padding: 2px 4px 2px 7px; border-radius: 10px; background: var(--hover); color: var(--text-2); border: 0.5px solid var(--border); }
+.ctx-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx-chip.quote { font-style: italic; }
+.ctx-chip button { flex: none; display: inline-flex; border: 0; background: transparent; color: inherit; padding: 2px; border-radius: 50%; cursor: pointer; }
+.ctx-chip button:hover { background: var(--border-strong); color: var(--text); }
+.chat-compose.drop { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.msg-quote { margin: 0 0 6px; padding: 2px 0 2px 8px; border-left: 2px solid var(--accent); color: var(--text-2); font-size: 12px; font-style: italic; }
+.quote-fab { position: fixed; z-index: 1000; display: inline-flex; align-items: center; gap: 4px; font-size: 12px; padding: 4px 10px; border-radius: 14px; border: 0; background: var(--accent); color: var(--on-accent); box-shadow: 0 3px 10px rgba(0, 0, 0, 0.25); cursor: pointer; }
+.quote-fab[hidden] { display: none; }

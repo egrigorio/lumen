@@ -5,6 +5,7 @@ import { ui, openView, openFile } from './router.js';
 import { kindOf } from './lib/filetypes.js';
 import { openGenerate } from './generate.js';
 import { createDocxIn } from './docx-editor.js';
+import { attachFolderToChat } from './assistant.js';
 
 const api = window.lumen;
 const NAV = [
@@ -58,6 +59,9 @@ function rowMenu(event, entry) {
     !entry.dir && { label: 'Abrir ao lado', icon: 'columns', run: () => openFile(entry.path, { side: true }) },
     !entry.dir && { label: 'Abrir no app padrão', icon: 'external', run: () => api.shell.open(entry.path) },
     { label: 'Mostrar no Finder', icon: 'folder-open', run: () => api.shell.reveal(entry.path) },
+    entry.dir && { label: 'Perguntar ao assistente sobre esta pasta', icon: 'brain', run: () => {
+      if (!attachFolderToChat(entry.path)) toast('Abra um arquivo para conversar: o assistente fica no painel ao lado dele.');
+    } },
     '-',
     { label: 'Nova nota aqui', icon: 'edit', run: () => createNoteIn(dir) },
     { label: 'Novo documento do Word aqui', icon: 'file-doc', run: () => createDocxIn(dir) },
@@ -104,8 +108,12 @@ function row(entry, depth) {
     onKeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); } },
     onContextmenu: (e) => rowMenu(e, entry),
     // Arrastar um arquivo para a área de leitura: metade direita abre ao lado.
-    draggable: entry.dir ? null : 'true',
-    onDragstart: entry.dir ? null : (e) => { e.dataTransfer.setData('text/lumen-path', entry.path); e.dataTransfer.effectAllowed = 'copyMove'; },
+    // Pastas arrastadas só servem para anexar ao chat do assistente (tipo próprio, não abre ao lado).
+    draggable: 'true',
+    onDragstart: (e) => {
+      e.dataTransfer.setData(entry.dir ? 'text/lumen-folder' : 'text/lumen-path', entry.path);
+      e.dataTransfer.effectAllowed = 'copyMove';
+    },
   },
   entry.dir ? ico(open ? 'chevron-down' : 'chevron-right', 12, 'twisty') : h('span', { class: 'twisty' }),
   leading,

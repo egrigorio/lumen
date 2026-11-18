@@ -14,6 +14,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { findAgy } = require('./ai');
+const { listFolderFiles, formatFolderContext } = require('./folder-context');
 
 // Ferramentas do documento aberto. A execução fica no renderer (renderer/js/assistant.js).
 const DOC_TOOLS = [
@@ -64,6 +65,7 @@ Operações para notas Markdown (.md): {"op":"replace_text","find","replace","al
 const SYSTEM_PROMPT = `Você é o assistente embutido no Lumen, o app de estudo do usuário (estudante universitário). A conversa acontece num painel ao lado de um arquivo aberto no Lumen.
 - Para ver o arquivo, use as ferramentas do servidor "lumen_doc": doc_info (inclui o texto selecionado), doc_read e, para alterar, doc_edit. Leia antes de editar e releia depois de editar para conferir.
 - Documentos do Word (.docx) e notas são editados SÓ pelo doc_edit, que altera o editor do Lumen ao vivo (o usuário pode desfazer). Nunca crie, converta ou escreva arquivos .docx/.pdf você mesmo, nem com scripts. Para gerar PDF use doc_export_pdf.
+- Quando o usuário anexa uma pasta, a lista de arquivos dela vem na conversa: leia só o que for preciso com lumen_read_file/lumen_search e nunca altere os materiais.
 - Para materiais da pasta de estudo, flashcards e quizzes use o servidor "lumen" (lumen_overview, lumen_read_file, lumen_search, lumen_create_flashcards, lumen_create_quiz).
 - Não use o terminal, não rode comandos nem scripts e não leia arquivos fora da pasta de trabalho: tudo o que você precisa está nas ferramentas do Lumen. Nunca tente investigar o código ou a instalação do Lumen.
 - Se uma ferramenta do Lumen devolver erro, releia o documento e tente uma operação diferente (por exemplo replace_text com um trecho menor). Se ainda assim não der, pare e explique ao usuário o que não foi possível fazer.
@@ -72,7 +74,8 @@ const SYSTEM_PROMPT = `Você é o assistente embutido no Lumen, o app de estudo 
 - Responda em português do Brasil (ou no idioma do usuário), de forma direta e curta. Use Markdown simples. Depois de editar, diga em uma ou duas frases o que mudou.`;
 
 class AgentHost {
-  constructor({ appRoot, isPackaged, resourcesPath, dataFile, send, askRenderer }) {
+  constructor({ appRoot, isPackaged, resourcesPath, dataFile, send, askRenderer, vault }) {
+    this.vault = vault || null;
     this.appRoot = appRoot;
     this.isPackaged = isPackaged;
     this.resourcesPath = resourcesPath;
@@ -235,7 +238,13 @@ class AgentHost {
   }
 
   // ---------- Conversas ----------
-  async newChat({ chatId, absPath, model }) {
+  // Texto de contexto de uma pasta do vault (lista de arquivos + instruções de leitura).
+  async folderContext(rel) {
+    if (!this.vault) throw new Error('Pasta de estudo indisponível.');
+    return formatFolderContext(rel, await listFolderFiles(this.vault, rel));
+  }
+
+  async newChat({ chatId, absPath, model, folders = [] }) {
     await this.start();
     const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'lumen-chat-'));
     // Materiais que o agente lê com as próprias ferramentas (PDF, imagens…) vão como cópia; .docx e notas
@@ -247,6 +256,9 @@ class AgentHost {
         if (s.size < 200 * 1024 * 1024) { copied = path.basename(absPath); await fsp.copyFile(absPath, path.join(workDir, copied)); }
       } catch {}
     }
+    // Pastas anexadas antes de a sessão existir entram no prompt de sistema.
+    const folderTexts = [];
+    for (const f of (Array.isArray(folders) ? folders : []).slice(0, 5)) { try { folderTexts.push(await this.folderContext(f)); } catch {} }
     const node = process.execPath;
     const env = (vars) => Object.entries({ ELECTRON_RUN_AS_NODE: '1', ...vars }).map(([name, value]) => ({ name, value: String(value) }));
     const result = await this.#request('session/new', {
@@ -255,7 +267,7 @@ class AgentHost {
         { name: 'lumen_doc', command: node, args: [this.mcpPath('live.js')], env: env({ LUMEN_SOCK: this.sock, LUMEN_TOKEN: this.token, LUMEN_CHAT: chatId }) },
         { name: 'lumen', command: node, args: [this.mcpPath('server.js')], env: env({ LUMEN_DATA: this.dataFile }) },
       ],
-      _meta: { antigravity: { systemPrompt: { append: SYSTEM_PROMPT + (copied ? `\nUma cópia do arquivo aberto está na pasta de trabalho como "${copied}": leia-a com as suas ferramentas de arquivo.` : '') } } },
+      _meta: { antigravity: { systemPrompt: { append: SYSTEM_PROMPT + (folderTexts.length ? `\n\n${folderTexts.join('\n\n')}` : '') + (copied ? `\nUma cópia do arquivo aberto está na pasta de trabalho como "${copied}": leia-a com as suas ferramentas de arquivo.` : '') } } },
     });
     this.chats.set(chatId, { sessionId: result.sessionId, workDir });
     this.bySession.set(result.sessionId, chatId);

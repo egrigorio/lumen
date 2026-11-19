@@ -2,11 +2,12 @@
 // O agente lê e edita o documento pelas ferramentas doc_* (executadas aqui, via ctx.docApi) e usa o
 // servidor MCP do Lumen para a pasta de estudo. As edições aparecem no editor na hora e podem ser desfeitas.
 import { h, clear, ico, toast, uid, debounce, modal, contextMenu, baseName, dirName } from './dom.js';
-import { state, updateSettings } from './state.js';
+import { state, updateSettings, recentFiles, getSubjectIds, subject } from './state.js';
 import { openFile, openView } from './router.js';
 import { renderMarkdown } from './md.js';
 import { openGenerate } from './generate.js';
-import { isNearBottom, makeQuote, addQuote, buildPrefix } from './lib/chat-context.js';
+import { isNearBottom, makeQuote, addQuote, buildPrefix, formatReplay } from './lib/chat-context.js';
+import { kindOf } from './lib/filetypes.js';
 
 const api = window.lumen;
 const chats = new Map(); // chatId → instância
@@ -130,9 +131,13 @@ async function copyText(text) {
 }
 
 // ---------- Painel ----------
-export function createAssistant({ path, kind, ctx, collapsed, onToggle }) {
+// scope 'file': painel do inspetor, ao lado de um arquivo (path/kind/ctx).
+// scope 'vault': chat do Início, sem arquivo; o contexto é a pasta de estudo inteira. Aceita `history`
+// (mensagens salvas, mostradas e retomadas com session/load), `sessionId`, `onRecord(msg)` e `onSession(id)`.
+export function createAssistant({ path = null, kind = null, ctx = {}, collapsed = false, onToggle, scope = 'file', history = null, sessionId: savedSession = null, context = null, onRecord, onSession, emptyView = null }) {
   wire();
   wireQuote();
+  const vault = scope === 'vault';
   let chatId = null;
   let started = null; // promessa da sessão
   let running = false;
@@ -143,9 +148,13 @@ export function createAssistant({ path, kind, ctx, collapsed, onToggle }) {
   let quotes = []; // citações anexadas à próxima mensagem
   let folders = []; // pastas do vault anexadas à conversa
   let announced = new Set(); // pastas cuja lista de arquivos o agente já recebeu
+  let files = []; // arquivos do vault anexados como contexto (Início)
+  if (context) { folders = (context.folders || []).slice(0, 5); files = (context.files || []).slice(0, 12); }
+  let replay = ''; // histórico a mandar uma vez, se a sessão antiga não puder ser retomada
+  const turnBots = []; // respostas do assistente na mensagem em andamento (para o histórico)
 
   const list = h('div', { class: 'chat-list', role: 'log', 'aria-live': 'polite' });
-  const input = h('textarea', { class: 'chat-input', rows: 1, placeholder: 'Pergunte ou peça uma alteração…', 'aria-label': 'Mensagem para o assistente' });
+  const input = h('textarea', { class: 'chat-input', rows: 1, placeholder: vault ? 'Pergunte sobre qualquer cadeira…' : 'Pergunte ou peça uma alteração…', 'aria-label': 'Mensagem para o assistente' });
   const sendBtn = h('button', { class: 'chat-send', title: 'Enviar (↩)', 'aria-label': 'Enviar' }, ico('arrow-up', 15));
   const ctxChip = h('span', { class: 'chat-ctx muted' });
   const modelSel = h('select', { class: 'chat-model', 'aria-label': 'Modelo', title: 'Modelo' });
@@ -154,7 +163,7 @@ export function createAssistant({ path, kind, ctx, collapsed, onToggle }) {
   const chevron = h('button', { class: 'icon-btn tiny insp-chevron', title: 'Recolher', 'aria-label': 'Recolher o assistente', 'aria-expanded': String(!collapsed) }, ico('chevron-down', 13));
 
   const jumpBtn = h('button', { class: 'chat-jump', type: 'button', hidden: true, title: 'Ir para o fim', 'aria-label': 'Ir para o fim da conversa' }, ico('chevron-down', 13), h('span', null, 'Novo conteúdo'));
-  const attachBtn = h('button', { class: 'icon-btn tiny', title: 'Anexar pasta como contexto', 'aria-label': 'Anexar pasta como contexto' }, ico('plus', 14));
+  const attachBtn = h('button', { class: 'icon-btn tiny', title: vault ? 'Adicionar contexto' : 'Anexar pasta como contexto', 'aria-label': vault ? 'Adicionar contexto' : 'Anexar pasta como contexto' }, ico('plus', 14));
   const chips = h('div', { class: 'chat-chips', hidden: true });
   const compose = h('div', { class: 'chat-compose' },
     chips,
@@ -162,11 +171,13 @@ export function createAssistant({ path, kind, ctx, collapsed, onToggle }) {
     h('div', { class: 'chat-compose-foot' }, attachBtn, ctxChip, h('span', { class: 'spacer' }), modelSel, sendBtn));
   const body = h('div', { class: 'chat-body' },
     h('div', { class: 'chat-list-wrap' }, list, jumpBtn), thinking, compose);
-  const el = h('section', { class: `insp-section assistant ${collapsed ? 'collapsed' : ''}` },
-    h('div', { class: 'insp-head' },
-      h('button', { class: 'insp-title-btn', onClick: () => toggle() }, h('span', { class: 'insp-title' }, 'Assistente')),
-      h('span', { class: 'spacer' }), menuBtn, chevron),
-    body);
+  const el = vault
+    ? h('section', { class: 'assistant home-chat' }, body)
+    : h('section', { class: `insp-section assistant ${collapsed ? 'collapsed' : ''}` },
+      h('div', { class: 'insp-head' },
+        h('button', { class: 'insp-title-btn', onClick: () => toggle() }, h('span', { class: 'insp-title' }, 'Assistente')),
+        h('span', { class: 'spacer' }), menuBtn, chevron),
+      body);
   chevron.addEventListener('click', () => toggle());
   function toggle(force) {
     const c = force ?? !el.classList.contains('collapsed');
@@ -190,13 +201,18 @@ export function createAssistant({ path, kind, ctx, collapsed, onToggle }) {
 
   // ----- Contexto (seleção) -----
   const paintCtx = () => {
+    if (vault) {
+      clear(ctxChip).append(ico('folder', 11), h('span', null, 'Pasta de estudo inteira'));
+      ctxChip.title = 'O assistente pode ler os materiais de todas as cadeiras';
+      return;
+    }
     const sel = ctx.docApi?.info?.().selecao;
     clear(ctxChip).append(ico(sel ? 'edit' : 'file', 11), h('span', null, sel ? `Seleção (${sel.length} car.)` : baseName(path)));
     ctxChip.title = sel ? `O assistente recebe o texto selecionado:\n${sel.slice(0, 300)}` : 'O assistente vê o arquivo aberto';
   };
   paintCtx();
   const onSel = debounce(paintCtx, 250);
-  document.addEventListener('selectionchange', onSel);
+  if (!vault) document.addEventListener('selectionchange', onSel);
 
   // ----- Mensagens -----
   // Auto-scroll inteligente: só acompanha o fim se o usuário já estava perto dele.
@@ -216,8 +232,10 @@ export function createAssistant({ path, kind, ctx, collapsed, onToggle }) {
 
   // ----- Chips de contexto: pastas e citações -----
   function paintChips() {
-    chips.hidden = !quotes.length && !folders.length;
+    chips.hidden = !quotes.length && !folders.length && !files.length;
     clear(chips).append(
+      ...files.map((f) => h('span', { class: 'ctx-chip file', title: `Arquivo anexado: ${f}` }, ico(kindOf(f).icon, 11), h('span', null, baseName(f)),
+        h('button', { type: 'button', 'aria-label': `Remover ${baseName(f)}`, onClick: () => removeFile(f) }, ico('x', 10)))),
       ...folders.map((f) => h('span', { class: 'ctx-chip folder', title: `Pasta anexada: ${f}` }, ico('folder', 11), h('span', null, baseName(f) || f),
         h('button', { type: 'button', 'aria-label': `Remover a pasta ${f}`, onClick: () => { folders = folders.filter((x) => x !== f); announced.delete(f); paintChips(); } }, ico('x', 10)))),
       ...quotes.map((q, i) => h('span', { class: 'ctx-chip quote', title: `${q.source}
@@ -229,32 +247,50 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     if (folders.includes(rel)) return;
     folders = [...folders, rel].slice(-5);
     paintChips();
+    changed();
   }
+  function attachFile(rel) {
+    if (files.includes(rel)) return;
+    files = [...files, rel].slice(-12);
+    paintChips();
+    changed();
+  }
+  function removeFile(rel) { files = files.filter((x) => x !== rel); paintChips(); changed(); }
+  const changed = () => { self?.onContextChange?.(); if (list.querySelector('.chat-empty')) emptyState(); };
   function addQuoteItem(q) { quotes = addQuote(quotes, q); paintChips(); }
   attachBtn.addEventListener('click', async (e) => {
     const r = attachBtn.getBoundingClientRect();
-    const here = dirName(path);
+    const here = path ? dirName(path) : '';
     let top = [];
     try { top = (await api.vault.list('')).filter((x) => x.dir); } catch {}
+    const recent = vault ? recentFiles(6).filter((f) => !files.includes(f)) : [];
     contextMenu({ preventDefault() {}, clientX: r.left, clientY: r.top - 4 }, [
       here && { label: `Pasta deste arquivo (${baseName(here)})`, icon: 'folder', run: () => attachFolder(here) },
-      ...top.map((d) => ({ label: `Cadeira: ${baseName(d.path)}`, icon: 'folder', run: () => attachFolder(d.path) })),
-      !here && !top.length && { label: 'Nenhuma pasta disponível', icon: 'folder', run: () => {} },
+      ...recent.map((f) => ({ label: baseName(f), icon: kindOf(f).icon, run: () => attachFile(f) })),
+      recent.length && top.length && '-',
+      ...top.map((d) => ({ label: `Cadeira: ${subject(d.path).name || baseName(d.path)}`, icon: 'folder', run: () => attachFolder(d.path) })),
+      !here && !top.length && !recent.length && { label: 'Nenhuma pasta disponível', icon: 'folder', run: () => {} },
     ]);
     e.stopPropagation();
   });
   // Arrastar uma pasta da árvore para o chat.
-  compose.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('text/lumen-folder')) { e.preventDefault(); compose.classList.add('drop'); } });
+  compose.addEventListener('dragover', (e) => {
+    const t = e.dataTransfer.types;
+    if (t.includes('text/lumen-folder') || (vault && t.includes('text/lumen-path'))) { e.preventDefault(); e.stopPropagation(); compose.classList.add('drop'); }
+  });
   compose.addEventListener('dragleave', () => compose.classList.remove('drop'));
   compose.addEventListener('drop', (e) => {
     compose.classList.remove('drop');
     const f = e.dataTransfer.getData('text/lumen-folder');
-    if (f) { e.preventDefault(); attachFolder(f); }
+    if (f) { e.preventDefault(); attachFolder(f); return; }
+    const p = vault && e.dataTransfer.getData('text/lumen-path');
+    if (p) { e.preventDefault(); attachFile(p); }
   });
   function assistantMsg() {
     if (!current) {
       current = { text: '', el: h('div', { class: 'msg bot md' }) };
       list.append(current.el);
+      turnBots.push(current);
     }
     return current;
   }
@@ -267,6 +303,10 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     return n;
   }
   function emptyState() {
+    if (vault) {
+      clear(list).append(h('div', { class: 'chat-empty' }, emptyView?.({ files, attachFile, removeFile, send, setDraft }) || ''));
+      return;
+    }
     const suggestions = ctx.docApi?.kind === 'docx'
       ? ['Revise a ortografia e a gramática', 'Resuma este documento em 5 tópicos', 'Deixe os títulos com o mesmo estilo', 'Exporte para PDF']
       : ctx.docApi?.kind === 'markdown'
@@ -276,7 +316,22 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       h('p', { class: 'muted' }, ctx.docApi?.kind ? 'Peça para explicar, revisar ou alterar o documento. O assistente edita direto no editor e você pode desfazer.' : 'Pergunte sobre este material.'),
       h('div', { class: 'chat-suggestions' }, suggestions.map((s) => h('button', { class: 'chip', onClick: () => send(s) }, s)))));
   }
-  emptyState();
+  function setDraft(text) { input.value = text; autosize(); input.focus(); input.setSelectionRange(text.length, text.length); }
+
+  // Histórico salvo (conversa anterior do Início).
+  function addBot(text) {
+    const m = h('div', { class: 'msg bot md' });
+    m.innerHTML = renderMarkdown(text, { path });
+    list.append(m);
+  }
+  if (history?.length) {
+    for (const m of history) {
+      if (m.role === 'user') list.append(h('div', { class: 'msg user' },
+        (m.quotes || []).map((q) => h('blockquote', { class: 'msg-quote', title: q.source }, q.text.length > 160 ? `${q.text.slice(0, 160)}…` : q.text)), m.text));
+      else if (m.role === 'bot') addBot(m.text);
+    }
+    requestAnimationFrame(toEnd);
+  } else emptyState();
 
   function setRunning(on) {
     running = on;
@@ -386,7 +441,18 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     chatId = uid();
     chats.set(chatId, instance);
     const initial = folders.slice();
-    started = api.agent.newChat({ chatId, path, model: modelSel.value, folders: initial }).then((r) => {
+    const fresh = () => api.agent.newChat({ chatId, path, model: modelSel.value, folders: initial, scope });
+    // Conversa antiga: tenta retomar a sessão do agy; se não der, começa outra e manda o histórico uma vez.
+    const resume = savedSession
+      ? api.agent.resume({ chatId, sessionId: savedSession, model: modelSel.value, scope }).catch(() => {
+        replay = formatReplay(history);
+        return fresh();
+      })
+      : null;
+    if (savedSession) for (const f of initial) announced.add(f); // a sessão antiga já recebeu estas pastas
+    started = (resume || fresh()).then((r) => {
+      if (r.sessionId && r.sessionId !== savedSession) onSession?.(r.sessionId);
+      savedSession = null;
       configOptions = r.configOptions?.length ? r.configOptions : configOptions;
       try { localStorage.setItem('lumen.agentModels', JSON.stringify(configOptions.filter((o) => o.id === 'model'))); } catch {}
       for (const f of initial) announced.add(f); // já foram no prompt de sistema
@@ -407,18 +473,21 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     quotes = [];
     paintChips();
     addUser(msg, usedQuotes);
+    onRecord?.({ role: 'user', text: msg, quotes: usedQuotes, t: Date.now() });
     current = null;
+    turnBots.length = 0;
     setRunning(true);
     try {
       await ensureSession();
-      const info = ctx.docApi?.info?.() || { arquivo: path, tipo: kind };
+      const info = vault ? null : (ctx.docApi?.info?.() || { arquivo: path, tipo: kind });
       // Pastas anexadas depois de a sessão existir: a lista de arquivos vai uma vez, junto da mensagem.
       const folderTexts = [];
       for (const f of folders) {
         if (announced.has(f)) continue;
         try { folderTexts.push(await api.agent.folder(f)); announced.add(f); } catch (err) { note(`Pasta "${f}": ${err.message}`, 'warn'); }
       }
-      const prefix = buildPrefix({ info, hasDocTools: Boolean(ctx.docApi), quotes: usedQuotes, folderTexts });
+      const prefix = buildPrefix({ info, hasDocTools: Boolean(ctx.docApi), quotes: usedQuotes, folderTexts, files, replay });
+      replay = '';
       const res = await api.agent.prompt({ chatId, text: `${prefix}\n\n${msg}` });
       if (res?.stopReason === 'cancelled') note('Interrompido.', 'muted');
       else if (res?.stopReason === 'max_tokens') note('A resposta foi cortada (limite do modelo).', 'warn');
@@ -428,6 +497,8 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       paintCurrent.flush?.();
       current = null;
       setRunning(false);
+      for (const b of turnBots) if (b.text.trim()) onRecord?.({ role: 'bot', text: b.text, t: Date.now() });
+      turnBots.length = 0;
     }
   }
 
@@ -486,10 +557,17 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     e.stopPropagation();
   });
 
+  paintChips();
   const self = {
     el,
     path,
+    scope,
     attachFolder,
+    attachFile,
+    setDraft,
+    get context() { return { files: files.slice(), folders: folders.slice() }; },
+    get running() { return running; },
+    onContextChange: null,
     addQuote: addQuoteItem,
     focus: () => { toggle(false); input.focus(); },
     // Chamado quando o arquivo terminou de carregar (ctx.docApi passa a existir).

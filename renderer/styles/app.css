@@ -875,3 +875,61 @@ button.zip-row:hover { background: var(--hover); }
 .typst-error details summary { cursor: pointer; font-size: 12px; color: var(--text-2); }
 .typst-src { max-width: 760px; margin: 0 auto 32px; padding: 0 24px; }
 .typst-src .code-view { border: 0.5px solid var(--border); border-radius: 8px; }
+
+/* ---------- Início: chat com a pasta de estudo inteira (views/home.js, home-chat.js) ---------- */
+.home-page { height: 100%; display: flex; min-height: 0; }
+.home-history { flex: none; width: 220px; display: flex; flex-direction: column; gap: 4px; padding: 16px 10px; border-right: 0.5px solid var(--border); overflow-y: auto; }
+.home-new { justify-content: flex-start; margin-bottom: 10px; }
+.home-history-label { font-size: 11px; font-weight: 600; color: var(--text-3, var(--text-2)); text-transform: uppercase; letter-spacing: 0.04em; padding: 4px 8px; }
+.home-history-list { display: flex; flex-direction: column; gap: 1px; }
+.home-history-empty { padding: 4px 8px; margin: 0; }
+.home-conv { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; border: 0; background: transparent; color: var(--text); text-align: left; padding: 6px 8px; border-radius: 7px; font-size: 13px; }
+.home-conv:hover { background: var(--hover); }
+.home-conv.active { background: var(--side-sel, var(--hover)); }
+.home-conv-title { width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.home-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 16px 24px 18px; }
+.home-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; width: 100%; max-width: 760px; margin: 0 auto; }
+.home-chat .chat-list { font-size: 14px; gap: 12px; padding-bottom: 12px; }
+.home-chat .chat-input { font-size: 14px; min-height: 22px; }
+.home-chat .chat-compose { padding: 10px 12px 8px; border-radius: 14px; }
+.home-chat .chat-ctx { max-width: none; }
+/* Sem mensagens: saudação e caixa de texto centralizadas, como num app de IA. */
+.home-chat:has(.chat-empty) .chat-body { justify-content: center; }
+.home-chat:has(.chat-empty) .chat-list-wrap { flex: none; min-height: 0; }
+.home-chat:has(.chat-empty) .chat-list { overflow: visible; }
+.home-chat .chat-empty { margin: 0 0 14px; }
+.home-empty { display: flex; flex-direction: column; gap: 10px; }
+.home-empty h1 { margin: 0; font-size: 28px; letter-spacing: -0.01em; }
+.home-empty > p { margin: 0; font-size: 13.5px; line-height: 1.5; }
+.home-hello { font-size: 13px !important; }
+.home-warn { display: flex; align-items: center; gap: 6px; color: var(--warn, var(--text)); font-size: 12.5px !important; }
+.home-ctx { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.home-ctx-label { font-size: 11.5px; font-weight: 600; color: var(--text-2); }
+.home-ctx-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; }
+.home-file { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 7px 8px; border-radius: 10px; border: 0.5px solid var(--border-strong); background: var(--surface); color: var(--text); text-align: left; }
+.home-file:hover { background: var(--hover); }
+.home-file.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.home-file-ico { flex: none; width: 26px; height: 26px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; color: var(--subject); background: color-mix(in srgb, var(--subject) 14%, transparent); }
+.home-file-text { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 12.5px; }
+.home-file-text > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.home-file-add { flex: none; color: var(--text-2); }
+.home-file.on .home-file-add { color: var(--accent); }
+.home-sugg { margin-top: 6px; }
+@media (max-width: 760px) { .home-history { display: none; } }
+
+/* ---------- Barra lateral: seção Revisão (sidebar.js) ---------- */
+.review-section { flex: none; max-height: 42%; overflow-y: auto; padding: 0 10px 6px; display: flex; flex-direction: column; gap: 1px; }
+.review-head { cursor: pointer; }
+.review-head .twisty { color: var(--text-2); margin-right: -4px; }
+.review-head .review-add { margin-left: auto; opacity: 0; }
+.review-head .badge + .review-add { margin-left: 4px; }
+.review-head:hover .review-add, .review-head:focus-within .review-add { opacity: 1; }
+.review-items { display: flex; flex-direction: column; gap: 1px; }
+.review-items[hidden] { display: none; }
+.review-item { width: 100%; border: 0; background: transparent; color: var(--text); text-align: left; padding-left: 30px; font: inherit; font-size: 13px; }
+.review-item .dot { flex: none; width: 7px; height: 7px; border-radius: 50%; }
+.review-item .tree-name { flex: 1; min-width: 0; }
+.review-count { font-size: 11px; }
+.review-create .tree-ico { color: var(--accent); }
+.review-all { height: 22px; }
+.review-all .tree-name { font-size: 12px; }

@@ -1,24 +1,26 @@
 // Barra lateral: navegação principal e árvore de arquivos (carregada pasta a pasta).
 import { h, clear, ico, contextMenu, promptDialog, toast, baseName, dirName } from './dom.js';
-import { state, on, subject, setSubjectIds, cardCounts, streak, levelInfo, today, refreshIndex, fileMeta } from './state.js';
+import { state, on, subject, subjectOf, setSubjectIds, cardCounts, streak, levelInfo, today, refreshIndex, fileMeta } from './state.js';
+import { isDue } from './lib/srs.js';
 import { ui, openView, openFile } from './router.js';
 import { kindOf } from './lib/filetypes.js';
 import { openGenerate } from './generate.js';
 import { createDocxIn } from './docx-editor.js';
 import { attachFolderToChat } from './assistant.js';
+import { askInHome } from './home-chat.js';
+import { openCardEditor } from './views/cards.js';
 
 const api = window.lumen;
+// Progresso e Agente de IA saíram da navegação: ficam no rodapé (sequência) e em Configurações.
 const NAV = [
   { name: 'home', label: 'Início', icon: 'home' },
-  { name: 'cards', label: 'Flashcards', icon: 'cards' },
-  { name: 'quiz', label: 'Quizzes', icon: 'quiz' },
-  { name: 'stats', label: 'Progresso', icon: 'chart' },
-  { name: 'agent', label: 'Agente de IA', icon: 'sparkles' },
 ];
+const REVIEW_MAX = 8; // itens por linha da seção Revisão antes de "Ver todos"
+const reviewOpen = new Set((() => { try { return JSON.parse(localStorage.getItem('lumen.reviewOpen') || '["cards","quiz"]'); } catch { return ['cards', 'quiz']; } })());
 
 const expanded = new Set((() => { try { return JSON.parse(localStorage.getItem('lumen.expanded') || '[]'); } catch { return []; } })());
 const children = new Map(); // dir -> entries
-let navEl; let treeEl; let footerEl;
+let navEl; let treeEl; let footerEl; let reviewEl;
 
 const saveExpanded = () => localStorage.setItem('lumen.expanded', JSON.stringify([...expanded]));
 
@@ -60,7 +62,7 @@ function rowMenu(event, entry) {
     !entry.dir && { label: 'Abrir no app padrão', icon: 'external', run: () => api.shell.open(entry.path) },
     { label: 'Mostrar no Finder', icon: 'folder-open', run: () => api.shell.reveal(entry.path) },
     entry.dir && { label: 'Perguntar ao assistente sobre esta pasta', icon: 'brain', run: () => {
-      if (!attachFolderToChat(entry.path)) toast('Abra um arquivo para conversar: o assistente fica no painel ao lado dele.');
+      if (!attachFolderToChat(entry.path)) askInHome('', { context: { folder: entry.path } });
     } },
     '-',
     { label: 'Nova nota aqui', icon: 'edit', run: () => createNoteIn(dir) },
@@ -166,6 +168,76 @@ function renderNav() {
   }
 }
 
+// ---------- Revisão: flashcards e quizzes que já existem ----------
+// Conjuntos de flashcards: um por arquivo .flashcards.json, por nota de origem, ou "avulsos" por cadeira.
+function flashcardSets() {
+  const now = Date.now();
+  const sets = new Map();
+  for (const c of state.data.cards) {
+    let key; let label; let params;
+    if (c.file) { key = `f:${c.file}`; label = baseName(c.file).replace(/\.flashcards\.json$/i, ''); params = { file: c.file }; }
+    else if (c.source) { key = `s:${c.source}`; label = baseName(c.source).replace(/\.[^.]+$/, ''); params = { source: c.source }; }
+    else { key = `m:${c.subject}`; label = `${subject(c.subject).name} · avulsos`; params = { subject: c.subject, loose: true }; }
+    let set = sets.get(key);
+    if (!set) { set = { key, label, params, subject: c.subject, total: 0, due: 0, last: 0 }; sets.set(key, set); }
+    set.total += 1;
+    if (isDue(c.srs, now)) set.due += 1;
+    set.last = Math.max(set.last, c.srs?.lastReview || c.created || 0);
+  }
+  return [...sets.values()].sort((a, b) => b.due - a.due || b.last - a.last || a.label.localeCompare(b.label));
+}
+
+function createMenu(event, kind) {
+  const sid = subjectOf(currentDir()) || currentDir() || null;
+  contextMenu(event, kind === 'cards' ? [
+    { label: 'Gerar com o assistente…', icon: 'sparkles', run: () => askInHome('Crie flashcards sobre ') },
+    { label: 'Escrever um cartão', icon: 'edit', run: () => openCardEditor({ subjectId: sid }) },
+  ] : [
+    { label: 'Gerar com o assistente…', icon: 'sparkles', run: () => askInHome('Crie um quiz de 10 perguntas sobre ') },
+    { label: 'Prática rápida dos flashcards', icon: 'play', run: () => openView('quiz') },
+  ]);
+}
+
+function reviewRow({ key, label, icon, badge, items, empty, view }) {
+  const open = reviewOpen.has(key);
+  const active = ui.route.type === 'view' && (ui.route.name === view || (view === 'cards' && ui.route.name === 'review') || (view === 'quiz' && ui.route.name === 'quiz-run'));
+  const head = h('div', { class: `nav-item review-head ${active ? 'active' : ''}`, role: 'button', tabIndex: 0, 'aria-expanded': String(open),
+    onClick: () => { if (open) reviewOpen.delete(key); else reviewOpen.add(key); localStorage.setItem('lumen.reviewOpen', JSON.stringify([...reviewOpen])); renderReview(); },
+    onKeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
+  ico(open ? 'chevron-down' : 'chevron-right', 12, 'twisty'), ico(icon, 16), h('span', null, label),
+  badge ? h('span', { class: 'badge accent' }, badge) : '',
+  h('button', { class: 'icon-btn tiny review-add', title: `Criar ${key === 'cards' ? 'flashcards' : 'quiz'}`, 'aria-label': `Criar ${key === 'cards' ? 'flashcards' : 'quiz'}`,
+    onClick: (e) => { e.stopPropagation(); createMenu(e, key); } }, ico('plus', 13)));
+  const box = h('div', { class: 'review-items', hidden: !open });
+  if (!items.length) {
+    box.append(h('button', { class: 'tree-row review-item review-create', onClick: (e) => createMenu(e, key) }, ico('plus', 13, 'tree-ico'), h('span', { class: 'tree-name' }, empty)));
+  } else {
+    for (const it of items.slice(0, REVIEW_MAX)) box.append(it);
+    box.append(h('button', { class: 'tree-row review-item review-all', onClick: () => openView(view) }, h('span', { class: 'tree-name muted' }, items.length > REVIEW_MAX ? `Ver todos (${items.length})` : 'Ver todos')));
+  }
+  return [head, box];
+}
+
+function renderReview() {
+  if (!reviewEl) return;
+  clear(reviewEl);
+  const sets = flashcardSets();
+  const cardItems = sets.map((set) => h('button', {
+    class: 'tree-row review-item', title: set.due ? `${set.label}: ${set.due} para revisar` : `${set.label}: ${set.total} cartões em dia (praticar)`,
+    onClick: () => openView('review', set.due ? set.params : { ...set.params, cram: true }),
+  }, h('span', { class: 'dot', style: { background: subject(set.subject).color } }), h('span', { class: 'tree-name' }, set.label),
+  set.due ? h('span', { class: 'badge' }, set.due) : h('span', { class: 'review-count muted' }, set.total)));
+  const quizItems = state.data.quizzes.map((q) => h('button', {
+    class: 'tree-row review-item', title: `${q.title} · ${q.questions.length} perguntas`,
+    onClick: () => openView('quiz-run', { id: q.id }),
+  }, h('span', { class: 'dot', style: { background: subject(q.subject).color } }), h('span', { class: 'tree-name' }, q.title),
+  h('span', { class: 'review-count muted' }, q.questions.length)));
+  reviewEl.append(
+    ...reviewRow({ key: 'cards', label: 'Flashcards', icon: 'cards', badge: cardCounts().due, items: cardItems, empty: 'Criar flashcards…', view: 'cards' }),
+    ...reviewRow({ key: 'quiz', label: 'Quizzes', icon: 'quiz', badge: 0, items: quizItems, empty: 'Criar quiz…', view: 'quiz' }),
+  );
+}
+
 function renderFooter() {
   clear(footerEl);
   const s = streak();
@@ -214,7 +286,8 @@ export async function initSidebar(root) {
     h('span', { class: 'section-actions' },
       h('button', { class: 'icon-btn tiny', title: 'Nova nota (⌘N)', 'aria-label': 'Nova nota', onClick: () => createNoteIn(currentDir()) }, ico('edit', 13)),
       h('button', { class: 'icon-btn tiny', title: 'Adicionar conteúdo', 'aria-label': 'Adicionar conteúdo', onClick: () => importInto(currentDir()) }, ico('plus', 14))));
-  root.append(h('div', { class: 'side-drag' }), navEl, head, treeEl, footerEl);
+  reviewEl = h('div', { class: 'review-section' });
+  root.append(h('div', { class: 'side-drag' }), navEl, h('div', { class: 'section-label' }, h('span', null, 'Revisão')), reviewEl, head, treeEl, footerEl);
 
   // Soltar arquivos no espaço vazio da árvore importa para a pasta atual.
   treeEl.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); });
@@ -225,10 +298,10 @@ export async function initSidebar(root) {
     if (paths.length) importInto(currentDir(), paths);
   });
 
-  on('route', () => { renderNav(); renderTree(); if (ui.route.type === 'file') revealPath(ui.route.path); });
+  on('route', () => { renderNav(); renderReview(); renderTree(); if (ui.route.type === 'file') revealPath(ui.route.path); });
   on('change', (what) => {
     renderFooter();
-    if (what !== 'time') { renderNav(); renderTree(); }
+    if (what !== 'time') { renderNav(); renderReview(); renderTree(); }
   });
 
   api.vault.onChanged(async (paths) => {
@@ -241,6 +314,7 @@ export async function initSidebar(root) {
   });
 
   await reloadTree();
+  renderReview();
   renderFooter();
 }
 

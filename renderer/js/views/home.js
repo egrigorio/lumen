@@ -1,108 +1,98 @@
-// Início: meta diária, sequência, o que revisar hoje, cadeiras, arquivos recentes e pontos fracos.
-import { h, clear, ico, baseName, relativeTime, formatDuration, stripExt } from '../dom.js';
-import { state, on, subject, subjectOf, getSubjectIds, streak, levelInfo, today, cardCounts, mastery, recentFiles, fileMeta, secondsInLastDays } from '../state.js';
-import { openView, openFile } from '../router.js';
+// Início: um chat com o assistente sobre a pasta de estudo inteira, no estilo de um app de IA.
+// À esquerda, as conversas (nova e anteriores); no centro, a conversa ativa. Sem mensagens, mostra
+// "Por onde começamos?" com os últimos arquivos vistos para usar como contexto e sugestões.
+import { h, clear, ico, relativeTime, baseName, stripExt, contextMenu, confirmDialog } from '../dom.js';
+import { state, on, subject, subjectOf, getSubjectIds, recentFiles, cardCounts } from '../state.js';
 import { kindOf } from '../lib/filetypes.js';
-import { weakList } from './stats.js';
-import { revealPath, createNoteIn, currentDir } from '../sidebar.js';
+import {
+  onHomeChat, setEmptyView, conversations, activeConversation, loadConversations,
+  newConversation, openConversation, deleteConversation, ensureActive,
+} from '../home-chat.js';
 
-function ring(pct, label, sub) {
-  const r = 34;
-  const c = 2 * Math.PI * r;
-  return h('div', { class: 'ring', html: `
-    <svg width="84" height="84" viewBox="0 0 84 84" role="img" aria-label="${label}">
-      <circle cx="42" cy="42" r="${r}" class="ring-track"/>
-      <circle cx="42" cy="42" r="${r}" class="ring-fill" stroke-dasharray="${c}" stroke-dashoffset="${c * (1 - Math.min(1, pct))}" transform="rotate(-90 42 42)"/>
-    </svg>` }, h('div', { class: 'ring-text' }, h('strong', null, label), h('span', null, sub)));
+function greeting() {
+  const hour = new Date().getHours();
+  return hour < 5 ? 'Boa madrugada' : hour < 12 ? 'Bom dia' : hour < 19 ? 'Boa tarde' : 'Boa noite';
 }
 
-function fileChip(path) {
-  const name = baseName(path);
-  const sid = subjectOf(path);
-  const meta = fileMeta(path);
-  return h('button', { class: 'card file-chip', title: path, onClick: () => openFile(path) },
-    h('span', { class: 'file-chip-ico', style: { '--subject': sid ? subject(sid).color : 'var(--accent)' } }, ico(kindOf(name).icon, 18)),
-    h('span', { class: 'file-chip-text' }, h('strong', null, stripExt(name)),
-      h('span', { class: 'muted small' }, [sid && subject(sid).name, meta.lastOpened && relativeTime(meta.lastOpened)].filter(Boolean).join(' · '))));
+// Estado vazio da conversa (chamado pelo assistente sempre que o contexto muda).
+function emptyView({ files, attachFile, removeFile, send }) {
+  const recent = recentFiles(6);
+  const ids = getSubjectIds();
+  const first = ids[0] ? subject(ids[0]).name : null;
+  const due = cardCounts().due;
+  const suggestions = [
+    'O que eu estudei nesta semana? Faça um resumo curto.',
+    'Em que pontos estou mais fraco e o que devo rever?',
+    first ? `Explique os conceitos principais de ${first}.` : 'Explique os conceitos principais das minhas cadeiras.',
+    'Monte um plano de estudo para a próxima prova.',
+    due ? `Tenho ${due} cartões para revisar: por onde começo?` : 'Crie flashcards do último material que abri.',
+  ];
+  return h('div', { class: 'home-empty' },
+    h('p', { class: 'home-hello muted' }, greeting()),
+    h('h1', null, 'Por onde começamos?'),
+    h('p', { class: 'muted' }, 'Pergunte sobre qualquer cadeira: o assistente consulta a pasta de estudo inteira. Para focar, adicione arquivos como contexto.'),
+    !state.ai.available ? h('p', { class: 'home-warn' }, ico('alert', 13), h('span', null, 'O Antigravity CLI (agy) não foi encontrado. Instale-o e entre na sua conta para usar o assistente.')) : '',
+    recent.length ? h('div', { class: 'home-ctx' },
+      h('span', { class: 'home-ctx-label' }, 'Últimos arquivos vistos'),
+      h('div', { class: 'home-ctx-list' }, recent.map((p) => {
+        const picked = files.includes(p);
+        const sid = subjectOf(p);
+        return h('button', {
+          class: `home-file ${picked ? 'on' : ''}`,
+          title: picked ? `Remover ${p} do contexto` : `Adicionar ${p} ao contexto`,
+          'aria-pressed': String(picked),
+          style: { '--subject': sid ? subject(sid).color : 'var(--accent)' },
+          onClick: () => (picked ? removeFile(p) : attachFile(p)),
+        }, h('span', { class: 'home-file-ico' }, ico(kindOf(p).icon, 14)),
+        h('span', { class: 'home-file-text' }, h('strong', null, stripExt(baseName(p))), h('span', { class: 'muted small' }, sid ? subject(sid).name : '')),
+        ico(picked ? 'check' : 'plus', 13, 'home-file-add'));
+      }))) : '',
+    h('div', { class: 'chat-suggestions home-sugg' }, suggestions.map((s) => h('button', { class: 'chip', onClick: () => send(s) }, s))));
 }
+setEmptyView(emptyView);
 
 export function renderHome(container) {
-  const page = h('div', { class: 'page' });
-  container.append(page);
-  const paint = () => {
-    clear(page);
-    const hour = new Date().getHours();
-    const greeting = hour < 5 ? 'Boa madrugada' : hour < 12 ? 'Bom dia' : hour < 19 ? 'Boa tarde' : 'Boa noite';
-    const s = streak();
-    const lvl = levelInfo();
-    const t = today();
-    const goal = state.data.settings.dailyGoalXp;
-    const counts = cardCounts();
+  const historyList = h('div', { class: 'home-history-list' });
+  const side = h('aside', { class: 'home-history', 'aria-label': 'Conversas' },
+    h('button', { class: 'btn home-new', onClick: () => newConversation() }, ico('edit', 14), 'Nova conversa'),
+    h('div', { class: 'home-history-label' }, 'Conversas anteriores'),
+    historyList);
+  const main = h('div', { class: 'home-main' });
+  container.append(h('div', { class: 'home-page' }, side, main));
 
-    page.append(h('header', { class: 'page-header' },
-      h('div', null, h('h1', null, greeting),
-        h('p', { class: 'muted' }, new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }))),
-      h('div', { class: 'row' },
-        h('button', { class: 'btn', onClick: () => createNoteIn(currentDir()) }, ico('edit', 14), 'Nova nota'),
-        h('button', { class: 'btn primary', disabled: counts.due === 0, onClick: () => openView('review', {}) }, ico('play', 13), counts.due ? `Revisar ${counts.due} cartões` : 'Revisões em dia'))));
-
-    page.append(h('div', { class: 'hero' },
-      h('div', { class: 'card hero-goal' }, ring(t.xp / goal, `${t.xp}`, `de ${goal} XP`),
-        h('div', null, h('h3', null, t.xp >= goal ? 'Meta de hoje cumprida' : 'Meta de hoje'),
-          h('p', { class: 'muted' }, t.xp >= goal ? 'Tudo o que fizer agora é bônus.' : `Faltam ${goal - t.xp} XP — cerca de ${Math.max(1, Math.ceil((goal - t.xp) / 10))} cartões.`),
-          h('p', { class: 'muted small' }, `${formatDuration(t.seconds)} de estudo · ${t.reviews} revisões hoje`))),
-      h('div', { class: `card hero-stat ${s.todayActive ? 'on' : ''}` }, h('span', { class: 'hero-ico flame' }, ico('flame', 22)),
-        h('span', { class: 'tile-value' }, s.count), h('span', { class: 'tile-label' }, s.count === 1 ? 'dia seguido' : 'dias seguidos'),
-        h('span', { class: 'tile-sub' }, s.todayActive ? 'Sequência garantida hoje' : s.count ? 'Estude hoje para não perder' : 'Comece a sua sequência')),
-      h('div', { class: 'card hero-stat' }, h('span', { class: 'hero-ico bolt' }, ico('bolt', 22)),
-        h('span', { class: 'tile-value' }, `Nível ${lvl.level}`),
-        h('span', { class: 'progress thin' }, h('span', { style: { width: `${lvl.progress * 100}%` } })),
-        h('span', { class: 'tile-sub' }, `${lvl.span - lvl.into} XP para o nível ${lvl.level + 1}`))));
-
-    const ids = getSubjectIds();
-    if (ids.length) {
-      page.append(h('div', { class: 'section-head' }, h('h2', null, 'Cadeiras')),
-        h('div', { class: 'grid' }, ids.map((id) => {
-          const sub = subject(id);
-          const c = cardCounts(id);
-          const m = mastery(id);
-          return h('div', { class: 'card deck', style: { '--subject': sub.color } },
-            h('button', { class: 'deck-head as-button', title: 'Mostrar na barra lateral', onClick: () => revealPath(`${id}/.`) },
-              h('span', { class: 'deck-emoji' }, sub.emoji),
-              h('div', null, h('h3', null, sub.name), h('span', { class: 'muted small' }, `${formatDuration(secondsInLastDays(7, id))} esta semana`))),
-            h('div', { class: 'progress subject', title: m == null ? 'Sem dados ainda' : `Domínio ${Math.round(m * 100)}%` }, h('span', { style: { width: `${Math.round((m || 0) * 100)}%` } })),
-            h('div', { class: 'deck-foot' },
-              h('span', { class: 'muted small' }, m == null ? 'Domínio: sem dados' : `Domínio ${Math.round(m * 100)}%`),
-              c.due > 0
-                ? h('button', { class: 'btn small primary', onClick: () => openView('review', { subject: id }) }, `Revisar ${c.due}`)
-                : h('span', { class: 'muted small' }, c.total ? `${c.total} cartões em dia` : 'Sem cartões')));
-        })));
-    }
-
-    const recent = recentFiles(6);
-    if (recent.length) page.append(h('div', { class: 'section-head' }, h('h2', null, 'Continuar de onde parou')), h('div', { class: 'grid small' }, recent.map(fileChip)));
-
-    const weak = weakList({ limit: 4 });
-    if (weak) {
-      page.append(h('div', { class: 'section-head' }, h('h2', null, 'Onde focar'),
-        h('button', { class: 'btn small ghost', onClick: () => openView('stats') }, 'Ver tudo')), h('section', { class: 'card' }, weak));
-    }
-
-    const starred = Object.entries(state.data.fileMeta).filter(([p, m]) => m.starred && (!state.index.length || state.index.includes(p))).map(([p]) => p);
-    if (starred.length) page.append(h('div', { class: 'section-head' }, h('h2', null, 'Favoritos')), h('div', { class: 'grid small' }, starred.slice(0, 9).map(fileChip)));
-
-    if (!recent.length && !counts.total) {
-      page.append(h('section', { class: 'card tips' }, h('h2', { class: 'card-title' }, 'Por onde começar'),
-        h('ul', null,
-          h('li', null, ico('folder', 15), h('span', null, 'Abra slides, exames e notas pela barra lateral, ou use ', h('kbd', null, '⌘P'), ' para saltar para qualquer arquivo.')),
-          h('li', null, ico('sparkles', 15), h('span', null, 'Com um PDF ou nota aberta, use "Gerar flashcards" ou "Gerar quiz" no inspetor à direita.')),
-          h('li', null, ico('edit', 15), h('span', null, 'Crie notas com ', h('kbd', null, '⌘N'), '. Linhas "Pergunta :: Resposta" viram flashcards; [[nome]] liga notas entre si.')),
-          h('li', null, ico('chart', 15), h('span', null, 'O tempo de estudo, a sequência e os pontos fracos são acompanhados automaticamente.')))));
+  const paintHistory = () => {
+    const act = activeConversation();
+    const items = conversations();
+    clear(historyList);
+    if (!items.length) { historyList.append(h('p', { class: 'muted small home-history-empty' }, 'As conversas aparecem aqui.')); return; }
+    for (const c of items) {
+      historyList.append(h('button', {
+        class: `home-conv ${act?.data.id === c.id ? 'active' : ''}`,
+        title: c.title,
+        onClick: () => openConversation(c.id),
+        onContextmenu: (e) => contextMenu(e, [
+          { label: 'Excluir conversa', icon: 'trash', danger: true, run: async () => {
+            if (await confirmDialog({ title: 'Excluir esta conversa?', message: `"${c.title}" sai do histórico. Não dá para desfazer.`, confirmLabel: 'Excluir', danger: true })) deleteConversation(c.id);
+          } },
+        ]),
+      }, h('span', { class: 'home-conv-title' }, c.title), h('span', { class: 'muted small' }, relativeTime(c.updatedAt))));
     }
   };
+
+  // Só move o elemento do assistente: a conversa continua viva quando a vista é destruída.
+  const paintMain = () => {
+    const entry = ensureActive();
+    if (main.firstChild !== entry.assistant.el) clear(main).append(entry.assistant.el);
+  };
+
+  const paint = () => { paintMain(); paintHistory(); };
   paint();
-  let timer = null;
-  const repaint = () => { clearTimeout(timer); timer = setTimeout(paint, 300); };
-  const offs = [on('change', repaint), on('index', repaint)];
-  return () => { offs.forEach((f) => f()); clearTimeout(timer); };
+  loadConversations();
+  const offs = [onHomeChat(paint), on('index', () => { const e = activeConversation(); if (e && !e.data.messages.length) e.assistant.ready(); })];
+  requestAnimationFrame(() => activeConversation()?.assistant.el.querySelector('.chat-input')?.focus());
+  return () => {
+    offs.forEach((f) => f());
+    activeConversation()?.assistant.el.remove();
+  };
 }
+

@@ -37,6 +37,7 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 | `main/store.js` | Persistência: um JSON (`lumen-data.json`) em `userData`, escrita atômica com debounce |
 | `main/ai.js` | Geração de resumos, flashcards e quizzes chamando o Antigravity CLI (`agy -p --json-schema`) |
 | `main/agent.js` | Assistente: host do `agy acp` (Agent Client Protocol), sessões por arquivo, ponte por socket para as ferramentas do documento |
+| `main/chats.js` | Histórico das conversas do Início: um JSON por conversa em `userData/chats` |
 | `main/updater.js` | Atualização automática: compara o commit do build com o GitHub, gera a versão nova e troca o app |
 | `main/docx.js` | Documentos do Word: modelo de blocos → .docx (biblioteca `docx`), fontes embutidas, cópia de segurança; texto puro (mammoth) para o agy |
 | `main/zip.js` | Leitura de arquivos .zip (yauzl): listar entradas, abrir uma entrada, ler texto |
@@ -54,11 +55,12 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 | `renderer/js/viewer.js` | Leitor/editor por tipo de arquivo + inspetor lateral |
 | `renderer/js/md.js` | Markdown → HTML sanitizado (marked, DOMPurify, highlight.js, KaTeX, wikilinks) |
 | `renderer/js/docx-editor.js` | Editor de .docx estilo Google Docs (contenteditable + execCommand), serialização DOM → modelo, salvamento automático |
+| `renderer/js/home-chat.js` | Conversas do Início vivas entre visitas (registro fora da vista), persistência e `askInHome` |
 | `renderer/js/assistant.js` | Chat do assistente no inspetor (mensagens em streaming, ferramentas, permissões, menu ⋯) |
 | `renderer/js/viewer-extra.js` | Visualizador de .zip e pré-visualização de conjuntos JSON |
 | `renderer/js/studyfiles.js` | Importa e sincroniza `*.flashcards.json` / `*.quiz.json` do vault |
 | `renderer/js/agent-prompts.js` | Prompts prontos para colar em agentes (onboarding e geração) |
-| `renderer/js/views/*` | Início, Flashcards/Revisão, Quizzes, Progresso, Agente de IA, Configurações |
+| `renderer/js/views/*` | Início (chat), Flashcards/Revisão, Quizzes, Progresso, Agente de IA, Configurações |
 | `renderer/js/lib/*` | Módulos puros e testados: `srs.js`, `cards-parser.js`, `filetypes.js`, `icons.js`, `ipynb.js`, `docx-read.js` (.docx → HTML) |
 | `renderer/styles/app.css` | Todo o CSS; tokens em `:root`, tema escuro via `prefers-color-scheme` |
 
@@ -108,6 +110,15 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 - **Notebooks (.ipynb)** têm três vistas (`notebookView` em viewer.js): Formatado, Bruto (JSON realçado com números de linha, só os primeiros 2 MB; minificado vira indentado só na exibição) e Editar (textarea com o JSON inteiro). `vault:readText` aceita um segundo argumento `limit` (teto de 64 MB) porque saídas com imagens passam dos 2 MB padrão; cortado, o JSON não parseia e a vista formatada dizia "vazio ou inválido". Editar segue o padrão do .docx: pergunta "Editar o original" (`fileMeta(path).ipynbEdit`) ou "Editar uma cópia" (`<nome> (editado).ipynb`), grava sozinho 800 ms depois de parar de digitar, **só se o JSON for válido** (`Vault.writeIpynb` revalida), e guarda o original em `userData/ipynb-backups/` antes da primeira gravação por execução. Sem edição acima de 64 MB (gravaria só o começo).
 - **Typst (.typ)** (`kind: 'typst'`, `typstView` em viewer.js): duas vistas, Pré-visualização e Fonte (⌘E alterna; preferência em `localStorage['lumen.typMode']`). A pré-visualização compila com o CLI `typst` no main (`main/typst.js`, IPC `typst:compile`): `typst compile --root <vault>` para uma pasta temporária (apagada no fim; nada vai para o vault), timeout de 60 s, e o PDF volta como bytes para `pdfView(body, path, ctx, { data })` (marcadores e posição ficam no caminho do `.typ`). O `typst` é procurado em `/opt/homebrew/bin`, `/usr/local/bin`, `~/.cargo/bin`, `~/.local/bin` e `PATH`; sem ele, a vista explica como instalar. Erro de compilação mostra a mensagem do Typst; se já havia um PDF aberto, mantém o último bom e só marca "Erro ao compilar" na barra. Recompila quando o próprio arquivo muda no disco (mudanças em arquivos importados não disparam). Erros são classificados em `classifyError` (`main/typst.js`: `outdated`, `network`, `package`, `file`, `font`, `syntax`; testado em `test/typst.test.mjs`) e a tela explica o problema, oferece "Tentar de novo", mostra a mensagem do Typst e o código-fonte abaixo (nunca fica sem o conteúdo). Para `outdated` com o typst do Homebrew (`brewFor` resolve o link para `Cellar/typst`), o botão **Atualizar o Typst** roda `brew upgrade typst` (IPC `typst:upgrade`, só por clique, timeout de 10 min) e recompila. Caminhos absolutos são tirados da mensagem, incluindo o caminho real da raiz (`/private/tmp/…`). O `cleanup` do `pdfView` agora remove a barra e o layout dele, porque a vista do Typst troca de PDF sem destruir a aba. `.typ` entra na busca de texto do vault e no `lumen_read_file` do MCP.
 - Armadilha: `Element.append()` transforma `false` em texto. Em `clear(x).append(...)` use ternário (`cond ? h(…) : ''`), não `cond && h(…)`; dentro de `h()` o `false` já é ignorado.
+
+## Início (chat) e barra lateral
+
+- **O Início é um chat com o agy sobre a pasta de estudo inteira** (`views/home.js` + `home-chat.js`), no estilo de um app de IA: sem mensagens mostra "Por onde começamos?", os últimos arquivos vistos (`recentFiles(6)`) como botões que entram/saem do contexto e sugestões; à esquerda, "Nova conversa" e "Conversas anteriores" (menu de contexto exclui).
+- É o mesmo `createAssistant` do inspetor com `scope: 'vault'`: sem `path`/`docApi`, sem cabeçalho recolhível, chip "Pasta de estudo inteira", `+` oferece arquivos recentes e cadeiras, aceita arrastar arquivo (`text/lumen-path`) ou pasta. Arquivos anexados vão como caminhos no prefixo (`formatFiles`); o agente lê com `lumen_read_file`. No main, `newChat({ scope: 'vault' })` usa `VAULT_PROMPT` e **não** recebe o servidor `lumen_doc`.
+- As vistas fixas são recriadas a cada visita, então as conversas vivem em `home-chat.js` (até 5 com sessão aberta; as mais antigas paradas são descartadas). A vista só move o elemento; sair do Início não interrompe a resposta.
+- Histórico: `userData/chats/<id>.json` (`{ id, title, createdAt, updatedAt, sessionId, context: { files, folders }, messages: [{ role: 'user'|'bot', text, quotes? }] }`), fora do `lumen-data.json`. Conversa vazia não é salva. Ao reabrir, as mensagens são redesenhadas e a próxima mensagem retoma a sessão com `session/load` do ACP (`agent:resume`; as atualizações reenviadas durante o load são descartadas porque o `bySession` só é registrado depois). Se o load falhar, abre sessão nova e manda uma vez as últimas mensagens (`formatReplay`, ≤ 12 mil caracteres). Testado com agy 1.5.11.
+- `askInHome(rascunho, { context })` abre o Início numa conversa vazia com o texto no campo (usado por "Criar flashcards/quiz" e por "Perguntar ao assistente sobre esta pasta" quando não há assistente à vista).
+- **Barra lateral:** navegação só com Início; seção **Revisão** com duas linhas recolhíveis (`localStorage['lumen.reviewOpen']`): Flashcards (conjuntos por `.flashcards.json`, por nota de origem ou "avulsos" por cadeira; clique revisa os pendentes ou pratica tudo; `buildQueue` aceita `loose`) e Quizzes (abre `quiz-run`). Vazias, mostram "Criar…"; o `+` oferece gerar com o assistente ou escrever um cartão / prática rápida. Progresso e Agente de IA saíram da navegação, mas continuam no menu Visualizar, na paleta, no rodapé (sequência → Progresso) e em Configurações → "Outros agentes (MCP)".
 
 ## Atualização automática
 
@@ -165,6 +176,6 @@ O tema do cartão é o título Markdown mais próximo acima dele.
 - Sem pré-visualização para `.doc`/`.pptx`/`.xlsx` (abre na app padrão). Editor de `.docx`: sem redimensionar imagens, sem cabeçalhos/rodapés e sem paginação real (a página cresce). Só `.zip` é visualizado; `.7z`/`.rar`/`.tar` não.
 - O servidor MCP foi testado por stdio (testes automatizados), mas ainda não dentro de um cliente real (Claude Code, Claude Desktop, Cursor).
 - Mudar a lista de pastas ocultas exige reabrir o app.
-- Assistente: a conversa acaba quando a aba fecha (ou a vista sai do cache) e não é guardada; o ACP permite `session/load`, ainda não usado. PDFs são lidos pelo agente a partir de uma cópia (sem ferramenta própria do Lumen). Testes: `test/agent.test.mjs` cobre a ponte MCP; o fluxo com o agy foi testado à mão (agy 1.5.11).
+- Assistente do inspetor: a conversa acaba quando a aba fecha (ou a vista sai do cache) e não é guardada (as do Início são). PDFs são lidos pelo agente a partir de uma cópia (sem ferramenta própria do Lumen). Testes: `test/agent.test.mjs` cobre a ponte MCP; o fluxo com o agy foi testado à mão (agy 1.5.11).
 - PDF: marcadores são só por página (sem cor/nota) e não há anotações/realces gravados no arquivo.
 - Ideias: grafo de notas, importação de baralhos `.apkg`, anotações em PDF, modo exame cronometrado, ícone próprio e build assinado.

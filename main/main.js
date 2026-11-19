@@ -10,6 +10,7 @@ const zip = require('./zip');
 const { compileTypst, upgradeTypst } = require('./typst');
 const docxFiles = require('./docx');
 const { AgentHost } = require('./agent');
+const { ChatStore } = require('./chats');
 const { Updater } = require('./updater');
 
 const APP_ROOT = path.join(__dirname, '..');
@@ -36,6 +37,7 @@ let store = null;
 const vault = new Vault();
 const ai = new AI();
 let agent = null;
+let chats = null;
 
 // Pedidos do main para o renderer que esperam resposta (ferramentas do assistente, permissões).
 const rendererWaits = new Map();
@@ -349,7 +351,13 @@ function registerIpc() {
   handle('agent:status', () => agent.status());
   handle('agent:new', (opts) => agent.newChat({ ...opts, absPath: opts.path ? vault.resolve(opts.path) : null }));
   handle('ui:zoom', (dir) => setZoom(dir === 'in' ? zoomFactor + ZOOM_STEP : dir === 'out' ? zoomFactor - ZOOM_STEP : 1));
+  handle('agent:resume', (opts) => agent.resumeChat(opts));
   handle('agent:folder', (rel) => agent.folderContext(rel));
+  // Conversas do Início (histórico), em userData/chats.
+  handle('chats:list', () => chats.list());
+  handle('chats:get', (id) => chats.get(id));
+  handle('chats:save', (chat) => chats.save(chat));
+  handle('chats:delete', (id) => chats.delete(id));
   handle('agent:prompt', (opts) => agent.prompt(opts));
   handle('agent:cancel', (chatId) => agent.cancel(chatId));
   handle('agent:config', (opts) => agent.setConfig(opts));
@@ -402,6 +410,7 @@ app.whenReady().then(() => {
   applyVaultConfig();
   registerProtocol();
   updater = new Updater({ onStatus: (status) => send('update:status', status) });
+  chats = new ChatStore(path.join(app.getPath('userData'), 'chats'));
   agent = new AgentHost({ appRoot: APP_ROOT, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, dataFile: store.file, send, askRenderer, vault });
   registerIpc();
   buildMenu();

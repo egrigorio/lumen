@@ -48,9 +48,16 @@ contextBridge.exposeInMainWorld('lumen', {
   doc: {
     exportPdf: (rel, html) => invoke('doc:exportPdf', rel, html),
   },
+  chats: {
+    list: () => invoke('chats:list'),
+    get: (id) => invoke('chats:get', id),
+    save: (chat) => invoke('chats:save', chat),
+    delete: (id) => invoke('chats:delete', id),
+  },
   agent: {
     status: () => invoke('agent:status'),
     newChat: (opts) => invoke('agent:new', opts),
+    resume: (opts) => invoke('agent:resume', opts),
     folder: (rel) => invoke('agent:folder', rel),
     prompt: (opts) => invoke('agent:prompt', opts),
     cancel: (chatId) => invoke('agent:cancel', chatId),

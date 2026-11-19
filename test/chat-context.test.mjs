@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { isNearBottom, makeQuote, addQuote, formatQuotes, buildPrefix, MAX_QUOTE_CHARS, MAX_QUOTES } from '../renderer/js/lib/chat-context.js';
+import { isNearBottom, makeQuote, addQuote, formatQuotes, buildPrefix, formatFiles, formatReplay, chatTitle, MAX_QUOTE_CHARS, MAX_QUOTES, MAX_REPLAY_CHARS } from '../renderer/js/lib/chat-context.js';
 
 const require = createRequire(import.meta.url);
 const { listFolderFiles, formatFolderContext } = require('../main/folder-context.js');
@@ -73,4 +73,28 @@ test('contexto de pasta: lista só o permitido, com limites', async () => {
   await assert.rejects(listFolderFiles(vault, 'cad/privado'), /oculta/);
   await assert.rejects(listFolderFiles(vault, '../fora'), /fora|oculta|ENOENT/);
   await assert.rejects(listFolderFiles(vault, 'cad/a.md'), /não é uma pasta/);
+});
+
+test('buildPrefix sem arquivo aberto: pasta de estudo inteira e arquivos anexados', () => {
+  const p = buildPrefix({ info: null, files: ['Cálculo/aula 1.pdf'] });
+  assert.match(p, /pasta de estudo inteira/);
+  assert.match(p, /- Cálculo\/aula 1\.pdf/);
+  assert.doesNotMatch(p, /arquivo aberto "/);
+  assert.equal(formatFiles([]), '');
+});
+
+test('formatReplay: últimas mensagens, dentro do limite', () => {
+  assert.equal(formatReplay([]), '');
+  const msgs = Array.from({ length: 40 }, (_, i) => ({ role: i % 2 ? 'bot' : 'user', text: `m${i} ${'x'.repeat(1500)}` }));
+  const r = formatReplay(msgs);
+  assert.match(r, /m39/);
+  assert.doesNotMatch(r, /m0 /);
+  assert.ok(r.length < MAX_REPLAY_CHARS + 200);
+  assert.match(formatReplay([{ role: 'user', text: 'oi' }, { role: 'note', text: 'x' }]), /Usuário: oi/);
+});
+
+test('chatTitle: uma linha, cortada', () => {
+  assert.equal(chatTitle('  Explique\n derivadas  '), 'Explique derivadas');
+  assert.equal(chatTitle(''), 'Nova conversa');
+  assert.equal(chatTitle('a'.repeat(100)).length, 60);
 });

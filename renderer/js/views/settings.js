@@ -1,6 +1,7 @@
 // Configurações: pasta de estudo, meta diária, aparência, cadeiras, geração com IA e atualizações.
 import { h, clear, ico, segmented, toast, debounce } from '../dom.js';
 import { state, on, subject, getSubjectIds, updateSettings, updateSubject, SUBJECT_COLORS } from '../state.js';
+import { openView } from '../router.js';
 
 const api = window.lumen;
 
@@ -71,7 +72,9 @@ export function renderSettings(container) {
       h('div', { class: 'form-row' }, h('div', null, h('strong', null, 'Modelo'), h('p', { class: 'muted small' }, 'Gemini Flash é mais rápido; Claude Sonnet escreve perguntas mais elaboradas.')),
         segmented([{ value: 'fast', label: 'Gemini Flash' }, { value: 'quality', label: 'Claude Sonnet' }], s.aiModel === 'sonnet' || s.aiModel === 'quality' ? 'quality' : 'fast', (v) => updateSettings({ aiModel: v }))),
       h('div', { class: 'form-row' }, h('div', null, h('strong', null, 'Aviso antes de enviar conteúdo')),
-        segmented([{ value: false, label: 'Mostrar' }, { value: true, label: 'Ocultar' }], Boolean(s.aiConsent), (v) => updateSettings({ aiConsent: v })))));
+        segmented([{ value: false, label: 'Mostrar' }, { value: true, label: 'Ocultar' }], Boolean(s.aiConsent), (v) => updateSettings({ aiConsent: v }))),
+      h('div', { class: 'form-row' }, h('div', null, h('strong', null, 'Outros agentes (MCP)'), h('p', { class: 'muted small' }, 'Ligue o Claude Code, o Cursor ou outro agente à sua pasta de estudo para criar flashcards e quizzes.')),
+        h('button', { class: 'btn small', onClick: () => openView('agent') }, 'Configurar'))));
 
     page.append(updateSection);
     page.append(h('p', { class: 'muted small center' }, ico('info', 12), ' Os dados de estudo ficam em ~/Library/Application Support/Lumen/lumen-data.json'));

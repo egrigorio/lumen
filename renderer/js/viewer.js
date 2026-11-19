@@ -452,10 +452,7 @@ async function typstView(body, path, ctx) {
     if (!res.ok) {
       // Com um PDF já aberto, mantém a última versão boa e só avisa na barra.
       if (ctx.pdf) { status.textContent = 'Erro ao compilar'; status.classList.add('bad'); status.title = res.error; return; }
-      clear(body).append(h('div', { class: 'typst-error' },
-        h('p', null, h('strong', null, 'O Typst não conseguiu compilar este arquivo.')),
-        h('pre', null, res.error),
-        h('button', { class: 'btn', onClick: () => set('source') }, 'Ver o código-fonte')));
+      await showError(res);
       return;
     }
     status.title = '';
@@ -464,6 +461,51 @@ async function typstView(body, path, ctx) {
     ctx.pdf = pdfView(body, path, ctx, { data: res.pdf });
     await ctx.pdf.ready;
     ctx.repaintInspector?.();
+  }
+
+  // Erro de compilação: explica o problema, oferece uma saída e mostra o código-fonte abaixo,
+  // para a tela nunca ficar sem o conteúdo do arquivo.
+  async function showError(res) {
+    dropPdf();
+    const p = res.problem || {};
+    const text = {
+      outdated: [`Este arquivo precisa do Typst ${p.need} ou mais novo`, `Você tem o Typst ${p.current}. Algum pacote importado pelo arquivo exige uma versão mais nova do compilador.`],
+      network: ['Não foi possível baixar um pacote do Typst', 'Os pacotes (#import "@preview/…") são baixados na primeira compilação. Verifique a conexão e tente de novo.'],
+      package: ['Pacote do Typst não encontrado', 'Confira o nome e a versão do pacote no #import.'],
+      file: ['Um arquivo usado pelo documento não foi encontrado', 'Confira os caminhos de #import, #include e imagens. Caminhos que começam com "/" partem da pasta de estudo.'],
+      font: ['Fonte não encontrada', 'Instale a fonte usada no documento ou troque-a no #set text(font: …).'],
+    }[p.kind] || ['O Typst não conseguiu compilar este arquivo', 'Corrija o erro abaixo no seu editor; o Lumen recompila sozinho quando o arquivo é salvo.'];
+    const actions = h('div', { class: 'row' });
+    const retry = h('button', { class: 'btn', onClick: () => set('preview') }, ico('refresh', 14), 'Tentar de novo');
+    if (p.kind === 'outdated' && res.canUpgrade) {
+      const up = h('button', { class: 'btn primary' }, 'Atualizar o Typst');
+      up.addEventListener('click', async () => {
+        up.disabled = true; retry.disabled = true;
+        up.textContent = 'Atualizando… (pode levar alguns minutos)';
+        try {
+          const r = await api.typst.upgrade();
+          toast(r.after && r.after !== r.before ? `Typst atualizado para ${r.after}` : 'O Typst já está na versão mais nova disponível', { kind: 'success' });
+          set('preview');
+        } catch (err) {
+          toast(err.message, { kind: 'error' });
+          up.disabled = false; retry.disabled = false; up.textContent = 'Atualizar o Typst';
+        }
+      });
+      actions.append(up);
+    } else if (p.kind === 'outdated') {
+      actions.append(h('span', { class: 'muted small' }, 'Atualize o Typst pelo mesmo meio em que ele foi instalado.'));
+    }
+    actions.append(retry);
+    let src = null;
+    try { src = await api.vault.readText(path); } catch {}
+    if (mode !== 'preview') return;
+    clear(body).append(h('div', { class: 'typst-error' },
+      h('p', null, h('strong', null, text[0])),
+      h('p', { class: 'muted' }, text[1]),
+      actions,
+      h('details', { open: p.kind === 'syntax' || p.kind === 'file' || p.kind === 'other' || !p.kind },
+        h('summary', null, 'Mensagem do Typst'), h('pre', null, res.error))),
+      src ? h('div', { class: 'typst-src' }, h('p', { class: 'muted small' }, 'Código-fonte'), codeBlock(src.text, { plain: true })) : '');
   }
 
   const control = segmented([

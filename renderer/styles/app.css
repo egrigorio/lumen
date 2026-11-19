@@ -871,3 +871,7 @@ button.zip-row:hover { background: var(--hover); }
 .nb-host > .nb-editor { flex: 1; }
 .typst-error { max-width: 760px; margin: 32px auto; padding: 0 24px; }
 .typst-error pre { margin: 10px 0 16px; padding: 12px 14px; border-radius: 8px; background: var(--surface); border: 0.5px solid var(--border); font: 12px/1.6 var(--mono); white-space: pre-wrap; user-select: text; color: var(--text); }
+.typst-error .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 10px; }
+.typst-error details summary { cursor: pointer; font-size: 12px; color: var(--text-2); }
+.typst-src { max-width: 760px; margin: 0 auto 32px; padding: 0 24px; }
+.typst-src .code-view { border: 0.5px solid var(--border); border-radius: 8px; }

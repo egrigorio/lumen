@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('lumen', {
   },
   typst: {
     compile: (rel) => invoke('typst:compile', rel),
+    upgrade: () => invoke('typst:upgrade'),
   },
   ipynb: {
     write: (rel, text) => invoke('ipynb:write', rel, text),

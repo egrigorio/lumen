@@ -40,13 +40,78 @@ async function compileTypst(abs, root) {
     });
     if (code !== 0) {
       // Caminhos absolutos da máquina não ajudam o usuário: mostra relativo à raiz.
-      const msg = stderr.split(`${root}/`).join('').trim().slice(0, MAX_ERROR);
-      return { ok: false, error: msg || `typst terminou com código ${code}.` };
+      let msg = stderr;
+      const roots = [root];
+      try { roots.unshift(fs.realpathSync(root)); } catch {} // o Typst usa o caminho real (ex.: /private/tmp)
+      for (const r of new Set(roots.filter(Boolean))) msg = msg.split(`${r}/`).join('');
+      msg = msg.trim().slice(0, MAX_ERROR) || `typst terminou com código ${code}.`;
+      return { ok: false, error: msg, problem: classifyError(msg), canUpgrade: Boolean(brewFor(bin)) };
     }
-    return { ok: true, pdf: await fsp.readFile(out) };
+    const pdf = await fsp.readFile(out).catch(() => null);
+    if (!pdf?.length) return { ok: false, error: 'O Typst terminou sem gerar o PDF.', problem: { kind: 'other' } };
+    return { ok: true, pdf };
   } finally {
     fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
-module.exports = { findTypst, compileTypst };
+// Reconhece os erros mais comuns para a tela poder explicar e oferecer uma saída.
+function classifyError(msg) {
+  const m = /requires Typst (\d+\.\d+(?:\.\d+)?) or newer \(current version is ([\d.]+)\)/i.exec(msg);
+  if (m) return { kind: 'outdated', need: m[1], current: m[2] };
+  if (/failed to download|failed to fetch|network|connection|dns|timed out|could not resolve/i.test(msg)) return { kind: 'network' };
+  if (/package not found|failed to load package|package .* not found/i.test(msg)) return { kind: 'package' };
+  if (/file not found|failed to load file/i.test(msg)) return { kind: 'file' };
+  if (/unknown font family/i.test(msg)) return { kind: 'font' };
+  return { kind: 'syntax' };
+}
+
+// O `brew` que instalou este typst (só quando o binário vem do Homebrew).
+function brewFor(bin) {
+  if (!bin) return null;
+  let real = bin;
+  try { real = fs.realpathSync(bin); } catch {}
+  for (const prefix of ['/opt/homebrew', '/usr/local']) {
+    if (real.startsWith(`${prefix}/Cellar/typst/`) || real.startsWith(`${prefix}/opt/typst/`)) {
+      const brew = `${prefix}/bin/brew`;
+      try { fs.accessSync(brew, fs.constants.X_OK); return brew; } catch { return null; }
+    }
+  }
+  return null;
+}
+
+async function typstVersion(bin) {
+  return new Promise((resolve) => {
+    const child = spawn(bin, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    let out = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.on('error', () => resolve(null));
+    child.on('close', () => resolve(/(\d+\.\d+\.\d+)/.exec(out)?.[1] || null));
+  });
+}
+
+// Atualiza o Typst com o Homebrew (`brew upgrade typst`). Só roda por clique do usuário.
+async function upgradeTypst() {
+  const bin = findTypst();
+  const brew = brewFor(bin);
+  if (!brew) throw new Error('Este Typst não foi instalado pelo Homebrew. Atualize-o pelo mesmo meio em que foi instalado.');
+  const before = await typstVersion(bin);
+  const { code, output } = await new Promise((resolve, reject) => {
+    const child = spawn(brew, ['upgrade', 'typst'], {
+      env: { ...process.env, PATH: `${path.dirname(brew)}:${process.env.PATH || ''}`, HOMEBREW_NO_AUTO_UPDATE: '', HOMEBREW_NO_ENV_HINTS: '1' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    const keep = (d) => { out = (out + d).slice(-MAX_ERROR); };
+    child.stdout.on('data', keep);
+    child.stderr.on('data', keep);
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('A atualização demorou demais (mais de 10 min).')); }, 10 * 60_000);
+    child.on('error', (e) => { clearTimeout(timer); reject(e); });
+    child.on('close', (c) => { clearTimeout(timer); resolve({ code: c, output: out }); });
+  });
+  const after = await typstVersion(findTypst());
+  if (code !== 0 && after === before) throw new Error(output.trim().split('\n').slice(-4).join('\n') || `brew terminou com código ${code}.`);
+  return { before, after };
+}
+
+module.exports = { findTypst, compileTypst, upgradeTypst, classifyError, brewFor };

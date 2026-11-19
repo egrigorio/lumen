@@ -30,7 +30,8 @@ const ZOOM_PRESETS = [
   ...[0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((v) => ({ label: `${Math.round(v * 100)}%`, value: String(v) })),
 ];
 
-export function pdfView(body, path, ctx) {
+// `opts.data` (Uint8Array): PDF já em memória (ex.: Typst compilado); sem ele, lê o arquivo do vault.
+export function pdfView(body, path, ctx, opts = {}) {
   body.classList.add('flush');
   let doc = null;
   let viewer = null;
@@ -246,9 +247,12 @@ export function pdfView(body, path, ctx) {
   // ---------- Carregamento ----------
   const ready = (async () => {
     const { lib, V, worker } = await loadLib();
-    const res = await fetch(vaultUrl(path));
-    if (!res.ok) throw new Error(`Não foi possível ler o PDF (${res.status}).`);
-    const data = new Uint8Array(await res.arrayBuffer());
+    let data = opts.data;
+    if (!data) {
+      const res = await fetch(vaultUrl(path));
+      if (!res.ok) throw new Error(`Não foi possível ler o PDF (${res.status}).`);
+      data = new Uint8Array(await res.arrayBuffer());
+    }
     if (destroyed) return;
     loadingTask = lib.getDocument({
       data, worker, isEvalSupported: false, enableXfa: false,
@@ -328,6 +332,10 @@ export function pdfView(body, path, ctx) {
       observer?.disconnect();
       try { viewer?.setDocument(null); } catch {}
       loadingTask?.destroy();
+      // A vista do Typst troca o PDF sem destruir a aba: tira a barra e o layout deste.
+      controls.remove();
+      layout.remove();
+      body.classList.remove('flush');
     },
   };
 }

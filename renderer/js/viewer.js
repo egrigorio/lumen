@@ -412,6 +412,80 @@ async function notebookView(body, path, ctx) {
   paint();
 }
 
+// Typst: pré-visualização compilada pelo CLI `typst` (no main) e mostrada no leitor de PDF, ou o código-fonte.
+// Recompila quando o arquivo muda no disco (editado em outro editor), mantendo a página (posição por caminho).
+async function typstView(body, path, ctx) {
+  let mode = 'preview';
+  try { if (localStorage.getItem('lumen.typMode') === 'source') mode = 'source'; } catch {}
+  const status = h('span', { class: 'save-state muted' });
+  let seq = 0; // descarta resultados de compilações antigas
+
+  function dropPdf() {
+    if (!ctx.pdf) return;
+    const pdf = ctx.pdf;
+    ctx.pdf = null;
+    try { pdf.cleanup(); } catch (err) { console.error(err); }
+  }
+
+  async function showSource() {
+    dropPdf();
+    const res = await api.vault.readText(path);
+    if (mode !== 'source') return;
+    clear(body).append(codeBlock(res.text, { plain: true }),
+      res.truncated ? h('p', { class: 'muted center' }, 'Arquivo grande: mostrando apenas o início.') : '');
+  }
+
+  async function showPreview() {
+    const my = ++seq;
+    status.textContent = 'Compilando…';
+    status.classList.remove('bad');
+    let res;
+    try { res = await api.typst.compile(path); } catch (err) { res = { ok: false, error: err.message }; }
+    if (my !== seq || mode !== 'preview') return;
+    status.textContent = '';
+    if (res.missing) {
+      dropPdf();
+      clear(body).append(emptyState('alert', 'Typst não encontrado', 'Para pré-visualizar arquivos .typ, instale o compilador do Typst (por exemplo, "brew install typst" no Terminal) e abra o arquivo de novo.',
+        h('button', { class: 'btn', onClick: () => set('source') }, 'Ver o código-fonte')));
+      return;
+    }
+    if (!res.ok) {
+      // Com um PDF já aberto, mantém a última versão boa e só avisa na barra.
+      if (ctx.pdf) { status.textContent = 'Erro ao compilar'; status.classList.add('bad'); status.title = res.error; return; }
+      clear(body).append(h('div', { class: 'typst-error' },
+        h('p', null, h('strong', null, 'O Typst não conseguiu compilar este arquivo.')),
+        h('pre', null, res.error),
+        h('button', { class: 'btn', onClick: () => set('source') }, 'Ver o código-fonte')));
+      return;
+    }
+    status.title = '';
+    dropPdf();
+    clear(body);
+    ctx.pdf = pdfView(body, path, ctx, { data: res.pdf });
+    await ctx.pdf.ready;
+    ctx.repaintInspector?.();
+  }
+
+  const control = segmented([
+    { value: 'preview', label: 'Pré-visualização', icon: 'eye' },
+    { value: 'source', label: 'Fonte', icon: 'file-code' },
+  ], mode, (v) => set(v));
+  function set(v) {
+    mode = v;
+    try { localStorage.setItem('lumen.typMode', v); } catch {}
+    control.setValue?.(v);
+    status.textContent = '';
+    const run = v === 'source' ? showSource() : showPreview();
+    run.then(() => ctx.findBar?.refresh?.()).catch((err) => toast(err.message, { kind: 'error' }));
+  }
+
+  ctx.actions.prepend(status, control);
+  ctx.toggleEdit = () => set(mode === 'source' ? 'preview' : 'source');
+  ctx.onExternalChange = () => set(mode);
+  ctx.cleanup.push(() => { seq++; dropPdf(); });
+  if (mode === 'source') await showSource(); else await showPreview();
+}
+
 function externalView(body, path, kind) {
   const label = { office: 'Documento do Office/iWork', archive: 'Arquivo comprimido' }[kind] || 'Este tipo de arquivo';
   body.append(emptyState(kindOf(baseName(path)).icon, baseName(path), `${label} não tem pré-visualização no Lumen.`,
@@ -629,6 +703,7 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
       else if (kind === 'image') body.append(h('div', { class: 'media-view' }, h('img', { src: vaultUrl(path), alt: name })));
       else if (kind === 'video') body.append(h('div', { class: 'media-view' }, h('video', { src: vaultUrl(path), controls: true })));
       else if (kind === 'audio') body.append(h('div', { class: 'media-view' }, h('audio', { src: vaultUrl(path), controls: true })));
+      else if (kind === 'typst') await typstView(body, path, ctx);
       else if (kind === 'notebook') await notebookView(body, path, ctx);
       else if (kind === 'code' || kind === 'text') await textView(body, path, kind);
       else externalView(body, path, kind);

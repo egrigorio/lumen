@@ -869,3 +869,5 @@ button.zip-row:hover { background: var(--hover); }
 .nb-editor { min-height: 100%; white-space: pre; overflow: auto; tab-size: 2; padding: 20px 28px; }
 .nb-host { display: flex; flex-direction: column; min-height: 100%; }
 .nb-host > .nb-editor { flex: 1; }
+.typst-error { max-width: 760px; margin: 32px auto; padding: 0 24px; }
+.typst-error pre { margin: 10px 0 16px; padding: 12px 14px; border-radius: 8px; background: var(--surface); border: 0.5px solid var(--border); font: 12px/1.6 var(--mono); white-space: pre-wrap; user-select: text; color: var(--text); }

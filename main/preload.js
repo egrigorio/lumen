@@ -32,6 +32,9 @@ contextBridge.exposeInMainWorld('lumen', {
     reveal: (rel) => invoke('shell:reveal', rel),
     external: (url) => invoke('shell:external', url),
   },
+  typst: {
+    compile: (rel) => invoke('typst:compile', rel),
+  },
   ipynb: {
     write: (rel, text) => invoke('ipynb:write', rel, text),
     copyName: (rel) => invoke('ipynb:copyName', rel),

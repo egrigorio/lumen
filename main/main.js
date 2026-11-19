@@ -7,6 +7,7 @@ const { Store } = require('./store');
 const { Vault } = require('./vault');
 const { AI } = require('./ai');
 const zip = require('./zip');
+const { compileTypst } = require('./typst');
 const docxFiles = require('./docx');
 const { AgentHost } = require('./agent');
 const { Updater } = require('./updater');
@@ -331,6 +332,7 @@ function registerIpc() {
   // Grava o .docx editado; o original é copiado para userData/docx-backups antes da primeira gravação.
   handle('docx:write', (rel, model) => docxFiles.writeDocx(vault.resolve(rel), model, { backupDir: path.join(app.getPath('userData'), 'docx-backups') }));
   handle('docx:create', (dir, name) => vault.createDocx(dir, name, (abs) => docxFiles.writeDocx(abs, { blocks: [] })));
+  handle('typst:compile', (rel) => compileTypst(vault.resolve(rel), vault.root));
   handle('ipynb:write', (rel, text) => vault.writeIpynb(rel, text, { backupDir: path.join(app.getPath('userData'), 'ipynb-backups') }));
   handle('ipynb:copyName', (rel) => vault.freeName(rel, ' (editado)'));
   handle('docx:copyName', (rel) => vault.freeName(rel, ' (editado)'));

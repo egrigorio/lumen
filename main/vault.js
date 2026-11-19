@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
 
-const TEXT_SEARCH_EXT = new Set(['md', 'markdown', 'txt', 'rst']);
+const TEXT_SEARCH_EXT = new Set(['md', 'markdown', 'txt', 'rst', 'typ']);
 const MAX_INDEX_FILES = 30000;
 const backedUpIpynb = new Set();
 const MAX_TEXT_BYTES = 2 * 1024 * 1024;

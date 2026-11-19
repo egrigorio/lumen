@@ -19,7 +19,7 @@ const PROTOCOLS = ['2025-06-18', '2025-03-26', '2024-11-05'];
 const DATA_FILE = process.env.LUMEN_DATA || path.join(os.homedir(), 'Library', 'Application Support', 'Lumen', 'lumen-data.json');
 const TEXT_EXT = new Set(['md', 'markdown', 'txt', 'rst', 'tex', 'csv', 'tsv', 'json', 'yml', 'yaml', 'toml', 'xml', 'html', 'css',
   'c', 'h', 'cpp', 'hpp', 'cc', 'py', 'js', 'mjs', 'ts', 'tsx', 'jsx', 'java', 'kt', 'rs', 'go', 'rb', 'php', 'sh', 'sql', 'l', 'y',
-  'cmake', 'ini', 'cfg', 'r', 'm', 'swift', 'lua', 'asm', 's', 'log']);
+  'typ', 'cmake', 'ini', 'cfg', 'r', 'm', 'swift', 'lua', 'asm', 's', 'log']);
 const DEFAULT_IGNORE = ['node_modules', '.git', 'build', '__pycache__', '__MACOSX', 'token'];
 const MAX_READ_CHARS = 60000;
 

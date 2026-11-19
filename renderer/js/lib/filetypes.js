@@ -6,6 +6,7 @@ const IMAGE = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'heic', 'avif'
 const VIDEO = ['mp4', 'mov', 'webm', 'm4v', 'mkv'];
 const AUDIO = ['mp3', 'wav', 'm4a', 'ogg', 'flac'];
 const NOTEBOOK = ['ipynb'];
+const TYPST = ['typ'];
 const OFFICE = ['doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'odt', 'odp', 'key', 'pages', 'numbers'];
 const OFFICE_SLIDES = ['ppt', 'pptx', 'odp', 'key'];
 const ARCHIVE = ['zip', '7z', 'rar', 'tar', 'gz', 'tgz'];
@@ -53,6 +54,7 @@ export function kindOf(name) {
   if (IMAGE.includes(ext)) return { kind: 'image', icon: 'file-image', lang: '' };
   if (VIDEO.includes(ext)) return { kind: 'video', icon: 'file-video', lang: '' };
   if (AUDIO.includes(ext)) return { kind: 'audio', icon: 'file-audio', lang: '' };
+  if (TYPST.includes(ext)) return { kind: 'typst', icon: 'file-text', lang: '' };
   if (NOTEBOOK.includes(ext)) return { kind: 'notebook', icon: 'notebook', lang: '' };
   if (ext === 'docx') return { kind: 'docx', icon: 'file-doc', lang: '' };
   if (OFFICE.includes(ext)) {

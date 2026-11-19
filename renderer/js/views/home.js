@@ -1,36 +1,18 @@
 // Início: um chat com o assistente sobre a pasta de estudo inteira, no estilo de um app de IA.
 // À esquerda, as conversas (nova e anteriores); no centro, a conversa ativa. Sem mensagens, mostra
-// "Por onde começamos?" com os últimos arquivos vistos para usar como contexto e sugestões.
+// só os 3 últimos arquivos vistos para usar como contexto, logo acima da caixa de texto.
 import { h, clear, ico, relativeTime, baseName, stripExt, contextMenu, confirmDialog } from '../dom.js';
-import { state, on, subject, subjectOf, getSubjectIds, recentFiles, cardCounts } from '../state.js';
+import { state, on, subject, subjectOf, recentFiles } from '../state.js';
 import { kindOf } from '../lib/filetypes.js';
 import {
   onHomeChat, setEmptyView, conversations, activeConversation, loadConversations,
   newConversation, openConversation, deleteConversation, ensureActive,
 } from '../home-chat.js';
 
-function greeting() {
-  const hour = new Date().getHours();
-  return hour < 5 ? 'Boa madrugada' : hour < 12 ? 'Bom dia' : hour < 19 ? 'Boa tarde' : 'Boa noite';
-}
-
 // Estado vazio da conversa (chamado pelo assistente sempre que o contexto muda).
-function emptyView({ files, attachFile, removeFile, send }) {
-  const recent = recentFiles(6);
-  const ids = getSubjectIds();
-  const first = ids[0] ? subject(ids[0]).name : null;
-  const due = cardCounts().due;
-  const suggestions = [
-    'O que eu estudei nesta semana? Faça um resumo curto.',
-    'Em que pontos estou mais fraco e o que devo rever?',
-    first ? `Explique os conceitos principais de ${first}.` : 'Explique os conceitos principais das minhas cadeiras.',
-    'Monte um plano de estudo para a próxima prova.',
-    due ? `Tenho ${due} cartões para revisar: por onde começo?` : 'Crie flashcards do último material que abri.',
-  ];
+function emptyView({ files, attachFile, removeFile }) {
+  const recent = recentFiles(3);
   return h('div', { class: 'home-empty' },
-    h('p', { class: 'home-hello muted' }, greeting()),
-    h('h1', null, 'Por onde começamos?'),
-    h('p', { class: 'muted' }, 'Pergunte sobre qualquer cadeira: o assistente consulta a pasta de estudo inteira. Para focar, adicione arquivos como contexto.'),
     !state.ai.available ? h('p', { class: 'home-warn' }, ico('alert', 13), h('span', null, 'O Antigravity CLI (agy) não foi encontrado. Instale-o e entre na sua conta para usar o assistente.')) : '',
     recent.length ? h('div', { class: 'home-ctx' },
       h('span', { class: 'home-ctx-label' }, 'Últimos arquivos vistos'),
@@ -46,8 +28,7 @@ function emptyView({ files, attachFile, removeFile, send }) {
         }, h('span', { class: 'home-file-ico' }, ico(kindOf(p).icon, 14)),
         h('span', { class: 'home-file-text' }, h('strong', null, stripExt(baseName(p))), h('span', { class: 'muted small' }, sid ? subject(sid).name : '')),
         ico(picked ? 'check' : 'plus', 13, 'home-file-add'));
-      }))) : '',
-    h('div', { class: 'chat-suggestions home-sugg' }, suggestions.map((s) => h('button', { class: 'chip', onClick: () => send(s) }, s))));
+      }))) : '');
 }
 setEmptyView(emptyView);
 

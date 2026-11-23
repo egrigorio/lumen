@@ -34,3 +34,17 @@ test('renderNotebook preserva estilos KaTeX nas células Markdown e sanitiza sa�
   assert.doesNotMatch(html, /onclick="alert\(1\)"/);
   assert.match(html, /<div class="nb-html"><div>ok<\/div><\/div>/);
 });
+
+test('renderNotebook escapa execution_count e não insere text/html sem sanitizador', () => {
+  const html = renderNotebook({
+    cells: [{
+      cell_type: 'code',
+      execution_count: '<img src=x onerror=alert(1)>',
+      source: 'x',
+      outputs: [{ output_type: 'display_data', data: { 'text/html': '<script>alert(2)</script>' } }],
+    }],
+  });
+  assert.doesNotMatch(html, /<img src=x/);
+  assert.doesNotMatch(html, /<script>/);
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+});

@@ -75,7 +75,8 @@ function renderCell(cell, ctx) {
       return `<pre class="nb-raw">${esc(src)}</pre>`;
     case 'code': {
       const count = cell.execution_count ?? cell.prompt_number;
-      const prompt = `[${count == null ? ' ' : count}]`;
+      // execution_count vem do arquivo: escapado, porque o HTML do notebook não passa mais por um sanitizador no fim.
+      const prompt = `[${count == null ? ' ' : esc(String(count))}]`;
       const code = ctx.hl ? ctx.hl(src, ctx.lang) : esc(src);
       const outs = (Array.isArray(cell.outputs) ? cell.outputs : [])
         .map((out) => renderOutput(out, esc, ctx.sanitize))
@@ -124,7 +125,8 @@ function renderOutput(out, esc, sanitize) {
     }
     if (data['text/html'] != null) {
       const rawHtml = joinText(data['text/html']);
-      return `<div class="nb-html">${sanitize ? sanitize(rawHtml) : rawHtml}</div>`;
+      // Sem sanitizador, mostra o HTML como texto (nunca insere HTML de arquivo sem sanitizar).
+      return `<div class="nb-html">${sanitize ? sanitize(rawHtml) : `<pre>${esc(clip(rawHtml))}</pre>`}</div>`;
     }
     if (data['text/plain'] != null) {
       return `<pre>${esc(clip(joinText(data['text/plain'])))}</pre>`;

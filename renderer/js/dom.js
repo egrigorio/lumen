@@ -83,7 +83,13 @@ export function relativeTime(t) {
 export const baseName = (p) => p.slice(p.lastIndexOf('/') + 1);
 export const dirName = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
 export const stripExt = (n) => n.replace(/\.[^./]+$/, '');
-export const vaultUrl = (rel) => `lumen://vault/${rel.split('/').map(encodeURIComponent).join('/')}`;
+export const isExternalPath = (p) => typeof p === 'string' && p.startsWith('/');
+export const vaultUrl = (p) => (isExternalPath(p)
+  ? `lumen://ext${p.split('/').map(encodeURIComponent).join('/')}`
+  : `lumen://vault/${p.split('/').map(encodeURIComponent).join('/')}`);
+export const zipUrl = (p, entry) => (isExternalPath(p)
+  ? `lumen://zip${p.split('/').map(encodeURIComponent).join('/')}?ext=1&entry=${encodeURIComponent(entry)}`
+  : `lumen://zip/${p.split('/').map(encodeURIComponent).join('/')}?entry=${encodeURIComponent(entry)}`);
 
 // ---------- Toasts ----------
 export function toast(message, { kind = 'info', action, timeout = 3200 } = {}) {

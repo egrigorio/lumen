@@ -2,7 +2,7 @@
 // salvamento automático. O main converte .docx → HTML (main/docx.js) e grava a partir do modelo de
 // blocos que `serialize` monta aqui. A edição usa contenteditable + execCommand (o Chromium ainda o
 // implementa e ele mantém desfazer/refazer nativos).
-import { h, ico, toast, debounce, modal, promptDialog, baseName } from './dom.js';
+import { h, ico, toast, debounce, modal, promptDialog, baseName, zipUrl, isExternalPath } from './dom.js';
 import { fileMeta, setFileMeta } from './state.js';
 import { openFile } from './router.js';
 import { domProvider } from './find.js';
@@ -11,7 +11,6 @@ import { docxToHtml, deobfuscateFont, fontStack } from './lib/docx-read.js';
 import { renderMarkdown } from './md.js';
 
 const api = window.lumen;
-const zipUrl = (path, entry) => `lumen://zip/${path.split('/').map(encodeURIComponent).join('/')}?entry=${encodeURIComponent(entry)}`;
 
 // Acesso às partes do .docx pelo protocolo lumen://zip (ver main/main.js).
 function zipIo(path) {
@@ -322,7 +321,8 @@ export function docxView(body, path, ctx) {
   let savedRange = null;
   let approval = null; // promessa do diálogo "editar original/cópia" em andamento
   const status = h('span', { class: 'save-state muted' });
-  const page = h('div', { class: 'docx-page', contenteditable: 'true', spellcheck: 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-label': `Documento ${baseName(path)}` });
+  const readOnly = isExternalPath(path);
+  const page = h('div', { class: 'docx-page', contenteditable: readOnly ? 'false' : 'true', spellcheck: readOnly ? 'false' : 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-label': `Documento ${baseName(path)}` });
   const canvas = h('div', { class: 'docx-canvas', 'data-scroll': 'docx' }, page);
   const words = h('span', { class: 'docx-words muted' });
   const toolbar = h('div', { class: 'docx-toolbar', role: 'toolbar', 'aria-label': 'Formatação' });

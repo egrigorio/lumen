@@ -16,6 +16,81 @@
       "category": "public.app-category.education",
       "target": "dir"
     },
+    "fileAssociations": [
+      {
+        "ext": ["pdf"],
+        "name": "Documento PDF",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["md", "markdown", "mdx"],
+        "name": "Nota Markdown",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["docx"],
+        "name": "Documento do Word",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["typ"],
+        "name": "Documento Typst",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["ipynb"],
+        "name": "Notebook Jupyter",
+        "role": "Editor",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "heic", "avif"],
+        "name": "Imagem",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["mp4", "mov", "webm", "m4v", "mkv"],
+        "name": "Vídeo",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["mp3", "wav", "m4a", "ogg", "flac"],
+        "name": "Áudio",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["zip"],
+        "name": "Arquivo ZIP",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": ["txt", "log", "csv", "tsv", "rst"],
+        "name": "Arquivo de texto",
+        "role": "Viewer",
+        "rank": "Alternate"
+      },
+      {
+        "ext": [
+          "c", "h", "l", "y", "lex", "yacc", "cpp", "hpp", "cc",
+          "py", "js", "mjs", "jsx", "ts", "tsx", "java", "kt", "rs",
+          "go", "rb", "php", "sh", "zsh", "bash", "sql", "html", "xml",
+          "css", "scss", "json", "yml", "yaml", "toml", "ini", "cfg",
+          "cmake", "tex", "r", "m", "swift", "lua", "pl", "asm", "s",
+          "vhd", "v"
+        ],
+        "name": "Código-fonte",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ],
     "files": [
       "main/**",
       "renderer/**",

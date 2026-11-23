@@ -74,12 +74,14 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 
 - `lumen://app/…` serve `renderer/` e algumas pastas de `node_modules` (lista `APP_ALLOWED` em `main.js`). Ao adicionar uma biblioteca ao renderer, inclua a pasta ali.
 - `lumen://vault/<caminho relativo>` serve arquivos do vault com suporte a `Range` (necessário para vídeo e PDF).
-- `lumen://zip/<caminho do .zip>?entry=<nome>` serve uma entrada de um zip (sem `Range`).
+- `lumen://ext/<caminho absoluto>` serve arquivos fora do vault explicitamente autorizados (`externalFiles` em `main.js`, via `open-file`, linha de comando ou diálogo `Abrir arquivo…`).
+- `lumen://zip/<caminho do .zip>?entry=<nome>` serve uma entrada de um zip (sem `Range`; aceita `&ext=1` para zips externos autorizados).
 
 ## Regras e decisões
 
 - **O app nunca altera materiais originais sem pedir.** As escritas no vault são notas `.md` (`vault.writeNote`), a cópia de arquivos importados e documentos `.docx` editados (ver abaixo), estes só depois de o usuário escolher "Editar o original" ou "Editar uma cópia". Dados de estudo ficam em `userData`, não no vault.
-- Todo caminho vindo do renderer é relativo ao vault e validado em `Vault.resolve` (bloqueia `..`). Itens ocultos (`ignoreNames`, `ignorePaths`, dotfiles) também são bloqueados no protocolo.
+- Todo caminho vindo do renderer é relativo ao vault e validado em `Vault.resolve` (bloqueia `..`). Itens ocultos (`ignoreNames`, `ignorePaths`, dotfiles) também são bloqueados no protocolo. Arquivos fora do vault só são acessíveis se estiverem em `externalFiles` (autorizados apenas no main pelo usuário via `open-file`, CLI ou `app:openDialog`) e abrem em modo somente leitura.
+- **Associações de arquivos no macOS**: `build.fileAssociations` em `package.json` registra os tipos suportados pelo Lumen com `rank: "Alternate"`, para aparecer em "Abrir com" e poder ser escolhido como padrão no Finder sem roubar associações existentes. `main.js` trata `open-file` (inclusive antes de `app.whenReady()`), `second-instance` e `process.argv`, entregando ao renderer após `app:ready`.
 - Arquivos chamados `token` são ocultados por padrão (podem conter credenciais).
 - **Vistas de arquivo ficam vivas.** Cada aba aberta tem a sua vista num `.view-host` guardado em `cache` (`app.js`); trocar de aba só esconde (`visibility: hidden`, mantém tamanho e rolagem) e mostra. Até `MAX_CACHED_VIEWS` (10) vistas; abas fechadas são destruídas. Vistas fixas (Início, Flashcards…) são recriadas a cada visita. `renderFile` devolve `{ cleanup, onShow, onHide, onExternalChange, toggleEdit, toggleThumbs, find }`.
 - **Painéis lado a lado:** `ui.split` é o arquivo do painel da direita; o principal segue `ui.route`. `openFile` abre no painel ativo (`ui.focus`); `openFile(p, { side: true })` / `openSide(p)` forçam a direita. ⌥-clique, menu de contexto e arrastar aba/arquivo para a metade direita abrem ao lado. Inspetor, ⌘F, ⌘E e ⌘W agem no painel ativo. A mesma aba pode estar nos dois painéis (vistas separadas).

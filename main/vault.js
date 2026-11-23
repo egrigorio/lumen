@@ -76,7 +76,10 @@ class Vault {
 
   // `limit` (bytes) só pode subir o teto padrão; usado por notebooks, cujas saídas com imagens passam de 2 MB.
   async readText(rel, limit) {
-    const abs = this.resolve(rel);
+    return this.readTextAbs(this.resolve(rel), limit);
+  }
+
+  async readTextAbs(abs, limit) {
     const s = await fsp.stat(abs);
     const max = Number.isFinite(limit) ? Math.min(Math.max(limit, MAX_TEXT_BYTES), 64 * 1024 * 1024) : MAX_TEXT_BYTES;
     if (s.size > max) {

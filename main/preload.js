@@ -45,6 +45,11 @@ contextBridge.exposeInMainWorld('lumen', {
     create: (dir, name) => invoke('docx:create', dir, name),
     copyName: (rel) => invoke('docx:copyName', rel),
   },
+  pptx: {
+    write: (rel, model) => invoke('pptx:write', rel, model),
+    create: (dir, name) => invoke('pptx:create', dir, name),
+    copyName: (rel) => invoke('pptx:copyName', rel),
+  },
   doc: {
     exportPdf: (rel, html) => invoke('doc:exportPdf', rel, html),
   },

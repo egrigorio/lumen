@@ -10,6 +10,7 @@ import { zipView, studySetView } from './viewer-extra.js';
 import { studyKind } from './studyfiles.js';
 import { pdfView } from './pdf.js';
 import { docxView } from './docx-editor.js';
+import { pptxView } from './pptx-editor.js';
 import { createFindBar, domProvider, textareaProvider } from './find.js';
 import { getPosition, setPosition } from './positions.js';
 import { createAssistant } from './assistant.js';
@@ -623,6 +624,11 @@ function renderInspector(root, path, kind, info, ctx) {
       h('button', { class: 'outline-item', style: { paddingLeft: `${(o.level - 1) * 12 + 6}px` }, onClick: () => ctx.scrollToHeading?.(o.el) }, o.text)))));
   }
 
+  if (kind === 'pptx' && ctx.pptxOutline?.length) {
+    root.append(section('Slides', h('div', { class: 'outline' }, ctx.pptxOutline.map((o) =>
+      h('button', { class: 'outline-item', onClick: () => ctx.scrollToSlide?.(o.index) }, o.text)))));
+  }
+
   if (kind === 'markdown' && ctx.text != null) {
     const outline = outlineOf(ctx.text);
     if (outline.length) {
@@ -744,6 +750,7 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
       else if (/\.zip$/i.test(name)) await zipView(body, path);
       else if (kind === 'markdown') await noteView(body, path, ctx);
       else if (kind === 'docx') await docxView(body, path, ctx);
+      else if (kind === 'pptx') await pptxView(body, path, ctx);
       else if (kind === 'pdf') { ctx.pdf = pdfView(body, path, ctx); ctx.cleanup.push(() => ctx.pdf.cleanup()); await ctx.pdf.ready; }
       else if (kind === 'image') body.append(h('div', { class: 'media-view' }, h('img', { src: vaultUrl(path), alt: name })));
       else if (kind === 'video') body.append(h('div', { class: 'media-view' }, h('video', { src: vaultUrl(path), controls: true })));
@@ -766,7 +773,7 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
     cleanup: () => ctx.cleanup.forEach((fn) => { try { fn(); } catch (err) { console.error(err); } }),
     onExternalChange: () => ctx.onExternalChange?.(),
     toggleEdit: () => ctx.toggleEdit?.(),
-    toggleThumbs: () => ctx.pdf?.toggleThumbs(),
+    toggleThumbs: () => (ctx.pdf?.toggleThumbs?.() ?? ctx.toggleThumbs?.()),
     zoom: (dir) => ctx.pdf?.zoom?.(dir),
     find: (kind) => ctx.findBar.command(kind),
     onHide: () => { position.save(); position.pauseMedia(); ctx.findBar.suspend(); },

@@ -57,6 +57,7 @@ export function kindOf(name) {
   if (TYPST.includes(ext)) return { kind: 'typst', icon: 'file-text', lang: '' };
   if (NOTEBOOK.includes(ext)) return { kind: 'notebook', icon: 'notebook', lang: '' };
   if (ext === 'docx') return { kind: 'docx', icon: 'file-doc', lang: '' };
+  if (ext === 'pptx') return { kind: 'pptx', icon: 'file-slides', lang: '' };
   if (OFFICE.includes(ext)) {
     return { kind: 'office', icon: OFFICE_SLIDES.includes(ext) ? 'file-slides' : 'file-doc', lang: '' };
   }

@@ -147,8 +147,10 @@ class AI {
     try {
       const ext = path.extname(absPath).slice(1).toLowerCase();
       let source;
-      if (INLINE_EXT.has(ext) || ext === 'docx') {
-        let text = ext === 'docx' ? await require('./docx').extractText(absPath) : await fsp.readFile(absPath, 'utf8');
+      if (INLINE_EXT.has(ext) || ext === 'docx' || ext === 'pptx') {
+        let text = ext === 'docx' ? await require('./docx').extractText(absPath)
+          : ext === 'pptx' ? await require('./pptx').extractText(absPath)
+          : await fsp.readFile(absPath, 'utf8');
         if (text.length > MAX_INLINE_CHARS) text = text.slice(0, MAX_INLINE_CHARS);
         source = `Material (arquivo "${path.basename(absPath)}"):\n<material>\n${text}\n</material>`;
       } else {

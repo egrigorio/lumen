@@ -309,9 +309,11 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     }
     const suggestions = ctx.docApi?.kind === 'docx'
       ? ['Revise a ortografia e a gramática', 'Resuma este documento em 5 tópicos', 'Deixe os títulos com o mesmo estilo', 'Exporte para PDF']
-      : ctx.docApi?.kind === 'markdown'
-        ? ['Organize esta nota com títulos', 'Explique a parte selecionada', 'Crie flashcards desta nota']
-        : ['Explique este material', 'Quais são os conceitos principais?', 'Crie flashcards sobre isto'];
+      : ctx.docApi?.kind === 'pptx'
+        ? ['Resuma os slides em tópicos', 'Revise a ortografia dos slides', 'Adicione um slide de conclusão', 'Exporte para PDF']
+        : ctx.docApi?.kind === 'markdown'
+          ? ['Organize esta nota com títulos', 'Explique a parte selecionada', 'Crie flashcards desta nota']
+          : ['Explique este material', 'Quais são os conceitos principais?', 'Crie flashcards sobre isto'];
     clear(list).append(h('div', { class: 'chat-empty' },
       h('p', { class: 'muted' }, ctx.docApi?.kind ? 'Peça para explicar, revisar ou alterar o documento. O assistente edita direto no editor e você pode desfazer.' : 'Pergunte sobre este material.'),
       h('div', { class: 'chat-suggestions' }, suggestions.map((s) => h('button', { class: 'chip', onClick: () => send(s) }, s)))));
@@ -540,7 +542,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
 
   menuBtn.addEventListener('click', (e) => {
     const r = menuBtn.getBoundingClientRect();
-    const canGenerate = ['markdown', 'pdf', 'text', 'code', 'notebook', 'docx'].includes(kind);
+    const canGenerate = ['markdown', 'pdf', 'text', 'code', 'notebook', 'docx', 'pptx'].includes(kind);
     contextMenu({ preventDefault() {}, clientX: r.left, clientY: r.bottom + 4 }, [
       { label: 'Nova conversa', icon: 'plus', run: reset },
       '-',

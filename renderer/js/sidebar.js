@@ -6,6 +6,7 @@ import { ui, openView, openFile } from './router.js';
 import { kindOf } from './lib/filetypes.js';
 import { openGenerate } from './generate.js';
 import { createDocxIn } from './docx-editor.js';
+import { createPptxIn } from './pptx-editor.js';
 import { attachFolderToChat } from './assistant.js';
 import { askInHome } from './home-chat.js';
 import { openCardEditor } from './views/cards.js';
@@ -24,7 +25,7 @@ let navEl; let treeEl; let footerEl; let reviewEl;
 
 const saveExpanded = () => localStorage.setItem('lumen.expanded', JSON.stringify([...expanded]));
 
-const GEN_KINDS = ['markdown', 'pdf', 'text', 'code', 'notebook', 'docx'];
+const GEN_KINDS = ['markdown', 'pdf', 'text', 'code', 'notebook', 'docx', 'pptx'];
 
 async function load(dir) {
   try { children.set(dir, await api.vault.list(dir)); } catch { children.delete(dir); expanded.delete(dir); }
@@ -67,6 +68,7 @@ function rowMenu(event, entry) {
     '-',
     { label: 'Nova nota aqui', icon: 'edit', run: () => createNoteIn(dir) },
     { label: 'Novo documento do Word aqui', icon: 'file-doc', run: () => createDocxIn(dir) },
+    { label: 'Nova apresentação aqui', icon: 'file-slides', run: () => createPptxIn(dir) },
     { label: 'Nova pasta…', icon: 'folder', run: async () => {
       const name = await promptDialog({ title: 'Nova pasta', label: `Em ${dir || 'pasta de estudo'}`, placeholder: 'Nome da pasta' });
       if (!name) return;

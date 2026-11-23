@@ -15,6 +15,7 @@ import { renderSettings, chooseVault } from './views/settings.js';
 import { renderAgent } from './views/agent.js';
 import { initStudyFiles, withStudySyncHeld } from './studyfiles.js';
 import { pendingDocxSaves } from './docx-editor.js';
+import { pendingPptxSaves } from './pptx-editor.js';
 import { kindOf } from './lib/filetypes.js';
 
 const api = window.lumen;
@@ -190,6 +191,7 @@ async function doRenameInner(path, base) {
     destroyEntry(entry);
   }
   while (pendingDocxSaves.size) await Promise.allSettled([...pendingDocxSaves]);
+  while (pendingPptxSaves.size) await Promise.allSettled([...pendingPptxSaves]);
   let to;
   try {
     to = await api.vault.rename(path, base);

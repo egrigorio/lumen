@@ -260,6 +260,19 @@ function noteDocApi({ path, getText, setText, getSelection, getPreview }) {
         zone: activeArea?.restricted ? activeArea.zone : null,
       });
     },
+    // Simula a edição sem gravar, com as mesmas regras de zona do edit(), para o diff de aprovação.
+    preview({ operations, summary }) {
+      const before = getText();
+      const { text: after, applied, errors } = applyMarkdownEdit(before, operations, activeArea?.restricted ? activeArea.zone : null);
+      return {
+        before,
+        after,
+        applied,
+        errors,
+        summary: summary || '',
+        result: `${applied} de ${(operations || []).length} operações aplicadas.${errors.length ? `\nErros:\n- ${errors.join('\n- ')}` : ''}`,
+      };
+    },
     async edit({ operations, summary }) {
       const before = getText();
       const beforeZone = activeArea?.zone ? { ...activeArea.zone } : null;

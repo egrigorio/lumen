@@ -1058,7 +1058,7 @@ function replaceRange(range, text) {
   const start = range.startContainer;
   const offset = range.startOffset;
   range.deleteContents();
-  if (start.nodeType === Node.TEXT_NODE && start.isConnected) start.insertData(Math.min(offset, start.length), text);
+  if (start.nodeType === Node.TEXT_NODE && start.parentNode) start.insertData(Math.min(offset, start.length), text);
   else range.insertNode(document.createTextNode(text));
 }
 
@@ -1094,23 +1094,23 @@ function createDocApi({ page, path, ensureApproval, changed, getSelection, getPa
     return [...tpl.content.childNodes].filter((n) => n.nodeType === Node.ELEMENT_NODE);
   }
 
-  const topOf = (el) => {
+  const topOf = (el, root = page) => {
     // Inserir depois de um item de lista que não é lista vai para depois da lista inteira.
     let top = el;
-    while (top.parentElement && top.parentElement !== page && !top.parentElement.matches('td, th')) top = top.parentElement;
+    while (top.parentElement && top.parentElement !== root && !top.parentElement.matches('td, th')) top = top.parentElement;
     return top;
   };
 
-  function applyOp(op, blocks, touched) {
+  function applyOp(op, blocks, touched, root = page) {
     const get = (n) => {
       const el = blocks[Number(n) - 1];
-      if (!el || !el.isConnected) throw new Error(`Bloco ${n} não existe (o documento tem ${blocks.length} blocos; releia com doc_read).`);
+      if (!el || !root.contains(el)) throw new Error(`Bloco ${n} não existe (o documento tem ${blocks.length} blocos; releia com doc_read).`);
       return el;
     };
     switch (op.op) {
       case 'replace_text': {
         const el = get(op.block);
-        if (!op.find && !blockText(el).trim()) return applyOp({ op: 'set_text', block: op.block, text: op.replace }, blocks, touched);
+        if (!op.find && !blockText(el).trim()) return applyOp({ op: 'set_text', block: op.block, text: op.replace }, blocks, touched, root);
         let count = 0;
         let from = 0;
         for (;;) {
@@ -1142,7 +1142,7 @@ function createDocApi({ page, path, ensureApproval, changed, getSelection, getPa
         if (!nodes.length) throw new Error('Markdown vazio.');
         const ref = op.after != null ? Number(op.after) : op.before != null ? Number(op.before) : null;
         if (ref == null) throw new Error('Informe "after" ou "before".');
-        if (ref === 0) page.prepend(...nodes);
+        if (ref === 0) root.prepend(...nodes);
         else {
           const el = get(ref);
           const isList = (n) => n.matches('ul, ol');
@@ -1152,7 +1152,7 @@ function createDocApi({ page, path, ensureApproval, changed, getSelection, getPa
             items.forEach((i) => touched.add(i));
             return;
           }
-          const anchor = topOf(el);
+          const anchor = topOf(el, root);
           if (op.after != null) anchor.after(...nodes); else anchor.before(...nodes);
         }
         nodes.forEach((n) => touched.add(n));
@@ -1239,6 +1239,62 @@ table, tr, img { break-inside: avoid; }
 </style></head><body>${body.outerHTML}</body></html>`;
   }
 
+  // Aplica as operações do doc_edit em `root` (a página real ou uma cópia, para a prévia do diff).
+  // `zEls`: null sem restrição; com restrição, o conjunto de blocos permitidos de `root`, atualizado
+  // conforme as operações (insert acrescenta, delete remove), igual na prévia e na edição real.
+  function runOps(root, operations, zEls = null) {
+    const blocks = leafBlocks(root);
+    const allowedNums = zEls ? new Set(blocks.map((el, idx) => (zEls.has(el) ? idx + 1 : 0)).filter(Boolean)) : null;
+    const touched = new Set();
+    const errors = [];
+    let applied = 0;
+    for (const op of operations) {
+      if (allowedNums) {
+        const check = validateDocxOpInZone(op, allowedNums);
+        if (!check.ok) { errors.push(`${op.op || '?'}: ${check.error}`); continue; }
+      }
+      // Cada operação é atômica: se falhar, os blocos que ela tocaria voltam como estavam.
+      const targets = [op.block, ...(op.blocks || [])].map((n) => blocks[Number(n) - 1]).filter((el) => el && root.contains(el));
+      const saved = targets.map((el) => [el, el.innerHTML]);
+      const opTouched = new Set();
+      try {
+        applyOp(op, blocks, opTouched, root);
+        for (const n of opTouched) touched.add(n);
+        if (zEls) {
+          if (op.op === 'set_style') {
+            const oldEl = blocks[Number(op.block) - 1];
+            if (zEls.has(oldEl)) {
+              zEls.delete(oldEl);
+              for (const n of opTouched) zEls.add(n);
+            }
+          } else if (op.op === 'insert') {
+            for (const n of opTouched) {
+              if (n.matches(LEAF) && !n.querySelector('p, h1, h2, h3, h4, h5, h6, li, pre, blockquote, div')) zEls.add(n);
+              else n.querySelectorAll(LEAF).forEach((k) => {
+                if (!k.querySelector('p, h1, h2, h3, h4, h5, h6, li, pre, blockquote, div')) zEls.add(k);
+              });
+            }
+          } else if (op.op === 'delete') {
+            for (const n of op.blocks || []) zEls.delete(blocks[Number(n) - 1]);
+          }
+        }
+        applied++;
+      } catch (err) {
+        for (const [el, html] of saved) if (root.contains(el)) el.innerHTML = html;
+        const internal = err instanceof DOMException || !/bloco|trecho|operação|markdown|informe|lista/i.test(err.message);
+        errors.push(`${op.op || '?'} no bloco ${op.block ?? (op.blocks || []).join(', ')}: ${internal ? 'o Lumen não conseguiu aplicar esta operação (nada foi alterado neste bloco). Tente outra forma: replace_text com um trecho menor, ou insert + delete.' : err.message}`);
+        if (internal) console.error('[assistente] doc_edit', op, err);
+      }
+    }
+    if (!root.firstElementChild) root.innerHTML = '<p><br></p>';
+    return { applied, errors, touched };
+  }
+
+  // Zona restrita viva: null sem restrição; restrita sem blocos = conjunto vazio (bloqueia tudo).
+  const liveZoneEls = () => (activeArea?.restricted ? (activeArea.zone?.elements || new Set()) : null);
+
+  const blocksPlainText = (root) => leafBlocks(root).map((el) => blockText(el).replace(/\s+/g, ' ').trim()).join('\n');
+
   return {
     kind: 'docx',
     setZone(sel) { activeArea = sel || null; },
@@ -1286,56 +1342,36 @@ table, tr, img { break-inside: avoid; }
       const sel = getSelection();
       return `Documento: ${path} — ${blocks.length} blocos${a > 1 || b < blocks.length ? ` (mostrando ${a}–${b})` : ''}.${sel ? `\nSeleção do usuário: "${sel.slice(0, 2000)}"` : ''}\n\n${lines.join('\n')}`;
     },
+    preview({ operations, summary }) {
+      if (!Array.isArray(operations) || !operations.length) throw new Error('Nenhuma operação.');
+      const before = blocksPlainText(page);
+      const simPage = page.cloneNode(true);
+      // A zona é copiada para os blocos equivalentes da cópia (mesma ordem de leafBlocks).
+      const zEls = liveZoneEls();
+      let simZone = null;
+      if (zEls) {
+        const real = leafBlocks(page);
+        const sim = leafBlocks(simPage);
+        simZone = new Set(real.map((el, idx) => (zEls.has(el) ? sim[idx] : null)).filter(Boolean));
+      }
+      const { applied, errors } = runOps(simPage, operations, simZone);
+      const after = blocksPlainText(simPage);
+      return {
+        before,
+        after,
+        applied,
+        errors,
+        summary: summary || '',
+        result: `${applied} de ${operations.length} operações aplicadas.${errors.length ? `\nErros:\n- ${errors.join('\n- ')}` : ''}\n\nDocumento agora:\n${this.read()}`,
+      };
+    },
     async edit({ operations, summary }) {
       if (!Array.isArray(operations) || !operations.length) throw new Error('Nenhuma operação.');
       if (!(await ensureApproval())) throw new Error('O usuário não autorizou editar este documento.');
       const before = page.innerHTML;
-      const blocks = leafBlocks(page);
-      const zEls = activeArea?.restricted && activeArea.zone?.elements ? activeArea.zone.elements : null;
-      const prevZoneIndices = zEls ? blocks.map((el, idx) => (zEls.has(el) ? idx : -1)).filter((i) => i >= 0) : null;
-      const allowedNums = liveAllowedSet(blocks);
-      const touched = new Set();
-      const errors = [];
-      let applied = 0;
-      for (const op of operations) {
-        if (allowedNums) {
-          const check = validateDocxOpInZone(op, allowedNums);
-          if (!check.ok) { errors.push(`${op.op || '?'}: ${check.error}`); continue; }
-        }
-        // Cada operação é atômica: se falhar, os blocos que ela tocaria voltam como estavam.
-        const targets = [op.block, ...(op.blocks || [])].map((n) => blocks[Number(n) - 1]).filter((el) => el?.isConnected);
-        const saved = targets.map((el) => [el, el.innerHTML]);
-        const opTouched = new Set();
-        try {
-          applyOp(op, blocks, opTouched);
-          for (const n of opTouched) touched.add(n);
-          if (zEls) {
-            if (op.op === 'set_style') {
-              const oldEl = blocks[Number(op.block) - 1];
-              if (zEls.has(oldEl)) {
-                zEls.delete(oldEl);
-                for (const n of opTouched) zEls.add(n);
-              }
-            } else if (op.op === 'insert') {
-              for (const n of opTouched) {
-                if (n.matches(LEAF) && !n.querySelector('p, h1, h2, h3, h4, h5, h6, li, pre, blockquote, div')) zEls.add(n);
-                else n.querySelectorAll(LEAF).forEach((k) => {
-                  if (!k.querySelector('p, h1, h2, h3, h4, h5, h6, li, pre, blockquote, div')) zEls.add(k);
-                });
-              }
-            } else if (op.op === 'delete') {
-              for (const n of op.blocks || []) zEls.delete(blocks[Number(n) - 1]);
-            }
-          }
-          applied++;
-        } catch (err) {
-          for (const [el, html] of saved) if (el.isConnected) el.innerHTML = html;
-          const internal = err instanceof DOMException || !/bloco|trecho|operação|markdown|informe|lista/i.test(err.message);
-          errors.push(`${op.op || '?'} no bloco ${op.block ?? (op.blocks || []).join(', ')}: ${internal ? 'o Lumen não conseguiu aplicar esta operação (nada foi alterado neste bloco). Tente outra forma: replace_text com um trecho menor, ou insert + delete.' : err.message}`);
-          if (internal) console.error('[assistente] doc_edit', op, err);
-        }
-      }
-      if (!page.firstElementChild) page.innerHTML = '<p><br></p>';
+      const zEls = liveZoneEls();
+      const prevZoneIndices = zEls ? leafBlocks(page).map((el, idx) => (zEls.has(el) ? idx : -1)).filter((i) => i >= 0) : null;
+      const { applied, errors, touched } = runOps(page, operations, zEls);
       if (applied) {
         for (const el of touched) if (el.isConnected) { el.classList.add('ai-flash'); setTimeout(() => { el.classList.remove('ai-flash'); if (!el.classList.length) el.removeAttribute('class'); }, 2400); }
         [...touched].find((el) => el.isConnected)?.scrollIntoView({ behavior: 'smooth', block: 'center' });

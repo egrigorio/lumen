@@ -624,6 +624,20 @@ function renderInspector(root, path, kind, info, ctx) {
       h('button', { class: 'outline-item', style: { paddingLeft: `${(o.level - 1) * 12 + 6}px` }, onClick: () => ctx.scrollToHeading?.(o.el) }, o.text)))));
   }
 
+  if (kind === 'docx' && ctx.docComments?.length) {
+    const fmtDate = (d) => {
+      if (!d) return '';
+      const dt = new Date(d);
+      return Number.isNaN(dt.getTime()) ? '' : dt.toLocaleDateString('pt-BR');
+    };
+    root.append(section('Comentários', h('div', { class: 'docx-comments' }, ctx.docComments.map((c) =>
+      h('button', { type: 'button', class: 'docx-comment-item', onClick: () => c.scrollTo?.() },
+        h('div', { class: 'docx-comment-meta' },
+          h('strong', null, c.author || 'Comentário'),
+          c.date ? h('span', { class: 'muted' }, fmtDate(c.date)) : ''),
+        h('div', { class: 'docx-comment-text' }, c.text))))));
+  }
+
   if (kind === 'pptx' && ctx.pptxOutline?.length) {
     root.append(section('Slides', h('div', { class: 'outline' }, ctx.pptxOutline.map((o) =>
       h('button', { class: 'outline-item', onClick: () => ctx.scrollToSlide?.(o.index) }, o.text)))));

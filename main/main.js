@@ -408,7 +408,10 @@ function registerIpc() {
   handle('docx:write', (rel, model) => docxFiles.writeDocx(vault.resolve(rel), model, { backupDir: path.join(app.getPath('userData'), 'docx-backups') }));
   handle('docx:create', (dir, name) => vault.createDocx(dir, name, (abs) => docxFiles.writeDocx(abs, { blocks: [] })));
   // Grava o .pptx editado; o original é copiado para userData/pptx-backups antes da primeira gravação.
-  handle('pptx:write', (rel, model) => pptxFiles.writePptx(vault.resolve(rel), model, { backupDir: path.join(app.getPath('userData'), 'pptx-backups') }));
+  handle('pptx:write', (rel, model, opts) => pptxFiles.writePptx(vault.resolve(rel), model, {
+    backupDir: path.join(app.getPath('userData'), 'pptx-backups'),
+    sourcePath: opts?.sourcePath ? resolveFile(opts.sourcePath) : undefined,
+  }));
   handle('pptx:create', (dir, name) => vault.createPptx(dir, name, (abs) => pptxFiles.writePptx(abs, pptxFiles.emptyModel())));
   handle('pptx:copyName', (rel) => vault.freeName(rel, ' (editado)'));
   handle('typst:compile', (rel) => {

@@ -800,16 +800,60 @@ button.zip-row:hover { background: var(--hover); }
 .docx-a { display: inline-flex; flex-direction: column; align-items: center; line-height: 1; gap: 2px; font-weight: 600; font-size: 14px; }
 .docx-colorbar { display: block; width: 16px; height: 3px; border-radius: 1px; box-shadow: 0 0 0 0.5px var(--border-strong); }
 .docx-canvas { flex: 1; min-height: 0; overflow: auto; padding: 18px 16px 40px; }
-.docx-page {
+.docx-sheet {
   /* Tamanho e margens vêm do documento (--page-*); em painéis estreitos as margens encolhem. */
   --page-width: 816px; --page-height: 1056px; --page-top: 96px; --page-right: 96px; --page-bottom: 96px; --page-left: 96px;
-  box-sizing: border-box; width: min(var(--page-width), 100%); min-height: var(--page-height); margin: 0 auto;
-  padding: var(--page-top) min(var(--page-right), 8%) var(--page-bottom) min(var(--page-left), 8%);
+  position: relative; display: flex; flex-direction: column; box-sizing: border-box;
+  width: min(var(--page-width), 100%); min-height: var(--page-height); margin: 0 auto;
   background: var(--paper); color: var(--paper-text); box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12), 0 1px 3px rgba(0, 0, 0, 0.12);
-  font-family: Arial, Helvetica, sans-serif; font-size: 11pt; line-height: 1.15; white-space: pre-wrap; overflow-wrap: break-word;
+  font-family: Arial, Helvetica, sans-serif; font-size: 11pt; line-height: 1.15;
+}
+.docx-header, .docx-footer {
+  box-sizing: border-box; min-height: 24px; outline: none; caret-color: #1a73e8;
+  font-size: 9.5pt; color: #5f6368; white-space: pre-wrap; overflow-wrap: break-word;
+}
+.docx-header { padding: max(18px, calc(var(--page-top) * 0.45)) min(var(--page-right), 8%) 10px min(var(--page-left), 8%); border-bottom: 1px dashed transparent; }
+.docx-footer { padding: 10px min(var(--page-right), 8%) max(18px, calc(var(--page-bottom) * 0.45)) min(var(--page-left), 8%); border-top: 1px dashed transparent; }
+.docx-header:not(:empty) { border-bottom-color: rgba(0, 0, 0, 0.08); }
+.docx-footer:not(:empty) { border-top-color: rgba(0, 0, 0, 0.08); }
+.docx-header:hover, .docx-header:focus { border-bottom-color: rgba(26, 115, 232, 0.35); }
+.docx-footer:hover, .docx-footer:focus { border-top-color: rgba(26, 115, 232, 0.35); }
+.docx-header:empty::before, .docx-footer:empty::before { content: attr(data-placeholder); color: rgba(0, 0, 0, 0.3); font-size: 8.5pt; opacity: 0; pointer-events: none; }
+.docx-header:empty:hover::before, .docx-header:empty:focus::before,
+.docx-footer:empty:hover::before, .docx-footer:empty:focus::before { opacity: 1; }
+.docx-page {
+  flex: 1; box-sizing: border-box;
+  padding: 22px min(var(--page-right), 8%) 30px min(var(--page-left), 8%);
+  white-space: pre-wrap; overflow-wrap: break-word;
   outline: none; caret-color: #1a73e8; tab-size: 4;
 }
-.docx-page::selection, .docx-page *::selection { background: #c2dbff; }
+.docx-footnotes {
+  box-sizing: border-box; padding: 12px min(var(--page-right), 8%) 14px min(var(--page-left), 8%);
+  border-top: 1px solid #d1d5db; font-size: 9.5pt; color: #374151;
+}
+.docx-fn-title { font-size: 8.5pt; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #6b7280; margin-bottom: 6px; }
+.docx-fn-item { display: flex; align-items: baseline; gap: 6px; margin-bottom: 4px; border-radius: 4px; }
+.docx-fn-num { flex: none; font-weight: 600; color: #1a73e8; user-select: none; }
+.docx-fn-body { flex: 1; min-width: 0; outline: none; caret-color: #1a73e8; white-space: pre-wrap; overflow-wrap: break-word; }
+.docx-fn-ref { color: #1a73e8; font-weight: 600; cursor: pointer; padding: 0 1px; }
+.docx-comment-hl { background: rgba(251, 191, 36, 0.28); border-bottom: 2px solid #f59e0b; border-radius: 2px; }
+.docx-comment-ref { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #f59e0b; vertical-align: super; margin: 0 2px; cursor: pointer; }
+.docx-comments { display: flex; flex-direction: column; gap: 6px; }
+.docx-comment-item { text-align: left; padding: 8px 10px; border-radius: 8px; border: 0.5px solid var(--border); background: var(--surface-2); color: var(--text); font: inherit; font-size: 12px; cursor: pointer; display: flex; flex-direction: column; gap: 3px; }
+.docx-comment-item:hover { border-color: var(--accent); background: var(--accent-soft); }
+.docx-comment-meta { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; }
+.docx-comment-text { line-height: 1.35; color: var(--text-2); }
+.docx-textbox { margin: 10px 0; padding: 10px 14px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; }
+.docx-math, .pptx-math { display: inline-block; vertical-align: middle; padding: 0 2px; user-select: none; }
+.docx-math[data-display="1"], .pptx-math[data-display="1"] { display: block; text-align: center; margin: 6px 0; }
+.docx-img-resizer { position: absolute; border: 2px solid #1a73e8; pointer-events: none; z-index: 5; box-sizing: border-box; }
+.docx-img-resizer[hidden] { display: none; }
+.docx-img-handle { position: absolute; width: 10px; height: 10px; background: #fff; border: 1.5px solid #1a73e8; border-radius: 2px; pointer-events: auto; }
+.docx-img-handle.h-nw { top: -5px; left: -5px; cursor: nwse-resize; }
+.docx-img-handle.h-ne { top: -5px; right: -5px; cursor: nesw-resize; }
+.docx-img-handle.h-sw { bottom: -5px; left: -5px; cursor: nesw-resize; }
+.docx-img-handle.h-se { bottom: -5px; right: -5px; cursor: nwse-resize; }
+.docx-sheet::selection, .docx-sheet *::selection { background: #c2dbff; }
 /* Espaçamentos vêm do documento (padding inline); estes padrões valem para o que o usuário cria. */
 .docx-page p, .docx-page li { margin: 0; }
 .docx-page h1, .docx-page h2, .docx-page h3, .docx-page h4, .docx-page h5, .docx-page h6 { font-weight: 400; margin: 0; padding: 0.6em 0 0.2em; line-height: 1.2; }
@@ -960,12 +1004,14 @@ button.zip-row:hover { background: var(--hover); }
 .pptx-stage-wrap { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: auto; padding: 16px; }
 .pptx-slide-frame { position: relative; flex: none; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.15), 0 4px 18px rgba(0, 0, 0, 0.14); border-radius: 2px; background: var(--paper); }
 .pptx-slide { position: relative; transform-origin: top left; overflow: hidden; font-family: Arial, Helvetica, sans-serif; color: var(--paper-text); user-select: none; }
-.pptx-el { position: absolute; box-sizing: border-box; }
+.pptx-decor-layer { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+.pptx-el { position: absolute; box-sizing: border-box; z-index: 1; }
 .pptx-el.selected { outline: 2px solid #1a73e8; outline-offset: 0; }
 .pptx-el.editing { outline: 2px solid #1a73e8; user-select: text; }
 .pptx-shape { display: flex; flex-direction: column; cursor: move; }
 .pptx-shape.editing { cursor: text; }
-.pptx-text { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 5px 10px; line-height: 1.25; white-space: pre-wrap; overflow-wrap: break-word; outline: none; caret-color: #1a73e8; }
+.pptx-shape-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.pptx-text { position: relative; z-index: 1; flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 5px 10px; line-height: 1.25; white-space: pre-wrap; overflow-wrap: break-word; outline: none; caret-color: #1a73e8; }
 .pptx-text p, .pptx-text li { margin: 0 0 0.25em; }
 .pptx-text ul, .pptx-text ol { margin: 0; padding-left: 26px; }
 .pptx-text a { color: #1155cc; text-decoration: underline; }
@@ -996,6 +1042,28 @@ button.zip-row:hover { background: var(--hover); }
 .pptx-pres-bar:hover { opacity: 1; }
 .pptx-pres-bar .icon-btn { color: #fff; }
 .pptx-pres-count { font-size: 12px; font-variant-numeric: tabular-nums; min-width: 48px; text-align: center; }
+.pptx-smartart { cursor: move; overflow: hidden; }
+.pptx-chart { cursor: move; overflow: hidden; border-radius: 4px; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.12); }
+.pptx-chart-svg { width: 100%; height: 100%; display: block; }
+.pptx-media { cursor: move; display: flex; align-items: center; justify-content: center; background: #111827; border-radius: 4px; overflow: hidden; }
+.pptx-media video { width: 100%; height: 100%; object-fit: contain; display: block; }
+.pptx-audio-wrap { width: 100%; height: 100%; padding: 8px; display: flex; flex-direction: column; justify-content: center; gap: 6px; background: #f3f4f6; color: #111827; box-sizing: border-box; }
+.pptx-audio-wrap audio { width: 100%; }
+.pptx-audio-label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pptx-media-fallback { display: flex; flex-direction: column; align-items: center; gap: 6px; color: #e5e7eb; font-size: 12px; }
+@keyframes pptxFadeIn { from { opacity: 0; } to { opacity: 1; } }
+@keyframes pptxPushL { from { opacity: 0.4; translate: 6% 0; } to { opacity: 1; translate: 0 0; } }
+@keyframes pptxPushR { from { opacity: 0.4; translate: -6% 0; } to { opacity: 1; translate: 0 0; } }
+@keyframes pptxPushU { from { opacity: 0.4; translate: 0 6%; } to { opacity: 1; translate: 0 0; } }
+@keyframes pptxPushD { from { opacity: 0.4; translate: 0 -6%; } to { opacity: 1; translate: 0 0; } }
+.pptx-tr-fade { animation: pptxFadeIn var(--pptx-tr-dur, 400ms) ease-out; }
+.pptx-tr-push-l { animation: pptxPushL var(--pptx-tr-dur, 400ms) ease-out; }
+.pptx-tr-push-r { animation: pptxPushR var(--pptx-tr-dur, 400ms) ease-out; }
+.pptx-tr-push-u { animation: pptxPushU var(--pptx-tr-dur, 400ms) ease-out; }
+.pptx-tr-push-d { animation: pptxPushD var(--pptx-tr-dur, 400ms) ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .pptx-tr-fade, .pptx-tr-push-l, .pptx-tr-push-r, .pptx-tr-push-u, .pptx-tr-push-d { animation: none !important; }
+}
 
 /* ---------- Seleção de área com o cursor para IA ---------- */
 .file-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }

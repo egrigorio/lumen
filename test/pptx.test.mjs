@@ -161,22 +161,246 @@ test('cópia de segurança do original antes da primeira gravação e recusa ext
   await assert.rejects(writePptx(path.join(dir, 'x.docx'), emptyModel()), /pptx/);
 });
 
-test('lê grupos e reporta avisos para transições e animações', async () => {
+test('lê e preserva transições e animações em round-trip sem gerar avisos', async () => {
   const file = path.join(tmp(), 'avisos.pptx');
   await writePptx(file, emptyModel());
   const zip = await JSZip.loadAsync(fs.readFileSync(file));
   let s1 = await zip.file('ppt/slides/slide1.xml').async('string');
-  s1 = s1.replace('</p:cSld>', `</p:cSld><p:transition/><p:timing/>`);
+  s1 = s1.replace('</p:cSld>', `</p:cSld><p:transition spd="med"><p:fade/></p:transition><p:timing><p:tnLst/></p:timing>`);
   zip.file('ppt/slides/slide1.xml', s1);
   fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }));
 
   const out = await read(file);
-  assert.ok(out.warnings.includes('transições'));
-  assert.ok(out.warnings.includes('animações'));
+  assert.ok(!out.warnings.includes('transições'));
+  assert.ok(!out.warnings.includes('animações'));
+  assert.equal(out.slides[0].transition?.kind, 'fade');
+  assert.match(out.slides[0].transitionXml, /<p:transition/);
+  assert.match(out.slides[0].timingXml, /<p:timing/);
+
+  // Round-trip preservando <p:transition> e <p:timing>
+  await writePptx(file, out);
+  const out2 = await read(file);
+  assert.equal(out2.slides[0].transition?.kind, 'fade');
+  assert.match(out2.slides[0].timingXml, /<p:timing/);
 });
 
 test('filetypes classifica .pptx e fontStack devolve fallback', () => {
   assert.deepEqual(kindOf('Aula 01.pptx'), { kind: 'pptx', icon: 'file-slides', lang: '' });
   assert.match(fontStack('Georgia'), /serif/);
   assert.match(fontStack('Calibri'), /sans-serif/);
+});
+
+test('lê decorações de slideMaster/slideLayout e fontes embutidas no .pptx', async () => {
+  const file = path.join(tmp(), 'master.pptx');
+  await writePptx(file, emptyModel());
+  const zip = await JSZip.loadAsync(fs.readFileSync(file));
+
+  const master = (await zip.file('ppt/slideMasters/slideMaster1.xml').async('string')).replace(
+    '<p:grpSpPr/>',
+    `<p:grpSpPr/><p:sp>
+      <p:nvSpPr><p:cNvPr id="99" name="Faixa"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="9144000" cy="457200"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="1E3A8A"/></a:solidFill></p:spPr>
+    </p:sp>`,
+  );
+  zip.file('ppt/slideMasters/slideMaster1.xml', master);
+
+  const layout = (await zip.file('ppt/slideLayouts/slideLayout1.xml').async('string')).replace(
+    '<p:grpSpPr/>',
+    `<p:grpSpPr/><p:sp>
+      <p:nvSpPr><p:cNvPr id="88" name="Selo"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="95250" y="4572000"/><a:ext cx="1905000" cy="381000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+      <p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Lumen Edu</a:t></a:r></a:p></p:txBody>
+    </p:sp>`,
+  );
+  zip.file('ppt/slideLayouts/slideLayout1.xml', layout);
+
+  // Adiciona fonte embutida
+  zip.file('ppt/fonts/font1.ttf', Buffer.from([1, 2, 3, 4]));
+  const pres = (await zip.file('ppt/presentation.xml').async('string')).replace(
+    '</p:presentation>',
+    `<p:embeddedFontLst><p:embeddedFont><p:font typeface="Fira Sans"/><p:regular r:id="rId9"/></p:embeddedFont></p:embeddedFontLst></p:presentation>`,
+  );
+  zip.file('ppt/presentation.xml', pres);
+  const presRels = (await zip.file('ppt/_rels/presentation.xml.rels').async('string')).replace(
+    '</Relationships>',
+    `<Relationship Id="rId9" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/font" Target="fonts/font1.ttf"/></Relationships>`,
+  );
+  zip.file('ppt/_rels/presentation.xml.rels', presRels);
+  fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }));
+
+  const out = await read(file);
+  assert.equal(out.fonts.length, 1);
+  assert.equal(out.fonts[0].family, 'Fira Sans');
+  assert.equal(out.slides[0].decorations.length, 2);
+  assert.equal(out.slides[0].decorations[0].fill.color, '#1e3a8a');
+  assert.equal(out.slides[0].decorations[1].paragraphs[0].runs[0].text, 'Lumen Edu');
+
+  // Round-trip preserva master, layout e fonte
+  await writePptx(file, out);
+  const out2 = await read(file);
+  assert.equal(out2.fonts.length, 1);
+  assert.equal(out2.slides[0].decorations.length, 2);
+});
+
+test('lê SmartArt, formas SVG/custGeom, sombras, gráficos, mídia e equações OMML e preserva em round-trip', async () => {
+  const dir = tmp();
+  const file = path.join(dir, 'rico.pptx');
+  await writePptx(file, emptyModel());
+  const zip = await JSZip.loadAsync(fs.readFileSync(file));
+
+  zip.file('ppt/diagrams/data1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><dgm:dataModel xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram"/>`);
+  zip.file('ppt/diagrams/drawing1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<dsp:drawing xmlns:dsp="http://schemas.microsoft.com/office/drawing/2008/diagram" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <dsp:spTree>
+    <dsp:nvGrpSpPr><dsp:cNvPr id="1" name=""/><dsp:cNvGrpSpPr/></dsp:nvGrpSpPr>
+    <dsp:grpSpPr/>
+    <dsp:sp>
+      <dsp:nvSpPr><dsp:cNvPr id="2" name="Etapa 1"/><dsp:cNvSpPr/><dsp:nvPr/></dsp:nvSpPr>
+      <dsp:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1428750" cy="762000"/></a:xfrm><a:prstGeom prst="roundRect"><a:avLst/></a:prstGeom><a:solidFill><a:srgbClr val="DBEAFE"/></a:solidFill></dsp:spPr>
+      <dsp:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Passo A</a:t></a:r></a:p></dsp:txBody>
+    </dsp:sp>
+  </dsp:spTree>
+</dsp:drawing>`);
+
+  zip.file('ppt/charts/chart1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+  <c:chart>
+    <c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Notas da Turma</a:t></a:r></a:p></c:rich></c:tx></c:title>
+    <c:plotArea>
+      <c:barChart><c:barDir val="col"/>
+        <c:ser>
+          <c:tx><c:v>Média</c:v></c:tx>
+          <c:cat><c:strRef><c:strCache><c:pt idx="0"><c:v>P1</c:v></c:pt><c:pt idx="1"><c:v>P2</c:v></c:pt></c:strCache></c:strRef></c:cat>
+          <c:val><c:numRef><c:numCache><c:pt idx="0"><c:v>7.5</c:v></c:pt><c:pt idx="1"><c:v>8.5</c:v></c:pt></c:numCache></c:numRef></c:val>
+        </c:ser>
+      </c:barChart>
+    </c:plotArea>
+  </c:chart>
+</c:chartSpace>`);
+
+  zip.file('ppt/media/video1.mp4', Buffer.from([0, 0, 0, 24]));
+
+  const slideXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:dgm="http://schemas.openxmlformats.org/drawingml/2006/diagram" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">
+  <p:cSld>
+    <p:spTree>
+      <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr/>
+      <p:sp>
+        <p:nvSpPr><p:cNvPr id="2" name="Custom + OMML"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+        <p:spPr>
+          <a:xfrm><a:off x="476250" y="381000"/><a:ext cx="1905000" cy="952500"/></a:xfrm>
+          <a:custGeom><a:pathLst><a:path w="100" h="100"><a:moveTo><a:pt x="0" y="0"/></a:moveTo><a:lnTo><a:pt x="100" y="50"/></a:lnTo><a:lnTo><a:pt x="0" y="100"/></a:lnTo><a:close/></a:path></a:pathLst></a:custGeom>
+          <a:solidFill><a:srgbClr val="FEF3C7"/></a:solidFill>
+          <a:effectLst><a:outerShdw blurRad="38100" dist="28575" dir="2700000"><a:srgbClr val="000000"/></a:outerShdw></a:effectLst>
+        </p:spPr>
+        <p:txBody><a:bodyPr/><a:lstStyle/><a:p><mc:AlternateContent><mc:Choice Requires="a14"><a14:m><m:oMath><m:f><m:num><m:r><m:t>x</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath></a14:m></mc:Choice></mc:AlternateContent></a:p></p:txBody>
+      </p:sp>
+      <p:graphicFrame>
+        <p:nvGraphicFramePr><p:cNvPr id="3" name="SmartArt"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+        <p:xfrm><a:off x="476250" y="1524000"/><a:ext cx="2857500" cy="1428750"/></p:xfrm>
+        <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/diagram"><dgm:relIds r:dm="rId2"/></a:graphicData></a:graphic>
+      </p:graphicFrame>
+      <p:graphicFrame>
+        <p:nvGraphicFramePr><p:cNvPr id="4" name="Gráfico"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>
+        <p:xfrm><a:off x="3810000" y="381000"/><a:ext cx="3810000" cy="2857500"/></p:xfrm>
+        <a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rId3"/></a:graphicData></a:graphic>
+      </p:graphicFrame>
+      <p:pic>
+        <p:nvPicPr><p:cNvPr id="5" name="Aula.mp4"/><p:cNvPicPr/><p:nvPr><a:videoFile r:link="rId4"/></p:nvPr></p:nvPicPr>
+        <p:blipFill><a:stretch><a:fillRect/></a:stretch></p:blipFill>
+        <p:spPr><a:xfrm><a:off x="3810000" y="3429000"/><a:ext cx="1905000" cy="1143000"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>
+      </p:pic>
+    </p:spTree>
+  </p:cSld>
+</p:sld>`;
+
+  const relsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/diagramData" Target="../diagrams/data1.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart1.xml"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/video" Target="../media/video1.mp4"/>
+</Relationships>`;
+
+  zip.file('ppt/slides/slide1.xml', slideXml);
+  zip.file('ppt/slides/_rels/slide1.xml.rels', relsXml);
+  fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }));
+
+  const out = await read(file);
+  assert.equal(out.warnings.length, 0);
+  const els = out.slides[0].elements;
+  assert.equal(els.length, 4);
+
+  assert.equal(els[0].shape, 'custom');
+  assert.equal(els[0].customGeom.paths[0], 'M 0 0 L 100 50 L 0 100 Z');
+  assert.ok(els[0].shadow);
+  assert.equal(els[0].paragraphs[0].runs[0].type, 'math');
+  assert.equal(els[0].paragraphs[0].runs[0].latex, '\\frac{x}{2}');
+
+  assert.equal(els[1].type, 'smartart');
+  assert.equal(els[1].shapes[0].paragraphs[0].runs[0].text, 'Passo A');
+
+  assert.equal(els[2].type, 'chart');
+  assert.equal(els[2].chart.title, 'Notas da Turma');
+  assert.equal(els[2].chart.kind, 'column');
+  assert.deepEqual(els[2].chart.categories, ['P1', 'P2']);
+  assert.deepEqual(els[2].chart.series[0].values, [7.5, 8.5]);
+
+  assert.equal(els[3].type, 'media');
+  assert.equal(els[3].mediaKind, 'video');
+  assert.equal(els[3].mediaPart, 'ppt/media/video1.mp4');
+
+  // Testa salvamento em cópia via sourcePath, reposicionando e removendo elemento
+  const copyFile = path.join(dir, 'rico (editado).pptx');
+  out.slides[0].elements[2].x = 500; // move gráfico
+  out.slides[0].elements.pop(); // remove vídeo
+  await writePptx(copyFile, out, { sourcePath: file });
+
+  const outCopy = await read(copyFile);
+  assert.equal(outCopy.slides[0].elements.length, 3);
+  assert.equal(outCopy.slides[0].elements[0].customGeom.paths[0], 'M 0 0 L 100 50 L 0 100 Z');
+  assert.equal(outCopy.slides[0].elements[0].paragraphs[0].runs[0].latex, '\\frac{x}{2}');
+  assert.equal(outCopy.slides[0].elements[1].type, 'smartart');
+  assert.equal(outCopy.slides[0].elements[2].type, 'chart');
+  assert.equal(outCopy.slides[0].elements[2].x, 500);
+});
+
+test('lê gráficos de barras horizontais, linhas e pizza', async () => {
+  const file = path.join(tmp(), 'graficos.pptx');
+  await writePptx(file, {
+    slideSize: { width: 960, height: 540 },
+    slides: [
+      { elements: [], notes: '' },
+      { elements: [], notes: '' },
+      { elements: [], notes: '' },
+    ],
+  });
+  const zip = await JSZip.loadAsync(fs.readFileSync(file));
+  const mkChart = (body) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart><c:plotArea>${body}</c:plotArea></c:chart></c:chartSpace>`;
+  const mkSer = (name, cats, vals) => `<c:ser><c:tx><c:v>${name}</c:v></c:tx><c:cat><c:strRef><c:strCache>${cats.map((c, i) => `<c:pt idx="${i}"><c:v>${c}</c:v></c:pt>`).join('')}</c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache>${vals.map((v, i) => `<c:pt idx="${i}"><c:v>${v}</c:v></c:pt>`).join('')}</c:numCache></c:numRef></c:val></c:ser>`;
+
+  zip.file('ppt/charts/chart1.xml', mkChart(`<c:barChart><c:barDir val="bar"/>${mkSer('Horas', ['Seg', 'Ter'], [3, 5])}</c:barChart>`));
+  zip.file('ppt/charts/chart2.xml', mkChart(`<c:lineChart>${mkSer('Evolução', ['Jan', 'Fev'], [10, 15])}</c:lineChart>`));
+  zip.file('ppt/charts/chart3.xml', mkChart(`<c:pieChart>${mkSer('Divisão', ['A', 'B'], [40, 60])}</c:pieChart>`));
+
+  for (let i = 1; i <= 3; i++) {
+    zip.file(`ppt/slides/slide${i}.xml`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">
+  <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
+    <p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="2" name="G"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="1905000" cy="1428750"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart r:id="rId2"/></a:graphicData></a:graphic></p:graphicFrame>
+  </p:spTree></p:cSld>
+</p:sld>`);
+    zip.file(`ppt/slides/_rels/slide${i}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/chart${i}.xml"/>
+</Relationships>`);
+  }
+  fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }));
+  const out = await read(file);
+  assert.equal(out.slides[0].elements[0].chart.kind, 'bar');
+  assert.equal(out.slides[1].elements[0].chart.kind, 'line');
+  assert.equal(out.slides[2].elements[0].chart.kind, 'pie');
 });

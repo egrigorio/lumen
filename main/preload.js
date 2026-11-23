@@ -95,6 +95,7 @@ contextBridge.exposeInMainWorld('lumen', {
     onStatus: (fn) => ipcRenderer.on('update:status', (_e, status) => fn(status)),
   },
   zoomUI: (dir) => invoke('ui:zoom', dir),
+  captureRegion: (rect) => invoke('ui:captureRegion', rect),
   app: {
     ready: () => invoke('app:ready'),
     openDialog: () => invoke('app:openDialog'),

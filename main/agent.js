@@ -20,7 +20,7 @@ const { listFolderFiles, formatFolderContext } = require('./folder-context');
 const DOC_TOOLS = [
   {
     name: 'doc_info',
-    description: 'Informações sobre o arquivo aberto no Lumen ao lado desta conversa: nome, tipo, se pode ser editado e o texto que o usuário selecionou agora.',
+    description: 'Informações sobre o arquivo aberto no Lumen ao lado desta conversa: nome, tipo, se pode ser editado, texto selecionado e área selecionada com o cursor (incluindo se o modo restrito está ativo).',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -74,6 +74,7 @@ const SYSTEM_PROMPT = `Você é o assistente embutido no Lumen, o app de estudo 
 - Para ver o arquivo, use as ferramentas do servidor "lumen_doc": doc_info (inclui o texto selecionado), doc_read e, para alterar, doc_edit. Leia antes de editar e releia depois de editar para conferir.
 - Documentos do Word (.docx), apresentações (.pptx) e notas são editados SÓ pelo doc_edit, que altera o editor do Lumen ao vivo (o usuário pode desfazer). Nunca crie, converta ou escreva arquivos .docx/.pptx/.pdf você mesmo, nem com scripts. Para gerar PDF use doc_export_pdf.
 - Quando o usuário anexa uma pasta, a lista de arquivos dela vem na conversa: leia só o que for preciso com lumen_read_file/lumen_search e nunca altere os materiais.
+- Quando o usuário enviar uma <zona_selecionada>, ela é o foco principal; se houver [RESTRIÇÃO DE ZONA ATIVA], responda e/ou edite exclusivamente essa zona — não leia nem altere outras partes do documento ou outros arquivos.
 - Para materiais da pasta de estudo, flashcards e quizzes use o servidor "lumen" (lumen_overview, lumen_read_file, lumen_search, lumen_create_flashcards, lumen_create_quiz).
 - Não use o terminal, não rode comandos nem scripts e não leia arquivos fora da pasta de trabalho: tudo o que você precisa está nas ferramentas do Lumen. Nunca tente investigar o código ou a instalação do Lumen.
 - Se uma ferramenta do Lumen devolver erro, releia o documento e tente uma operação diferente (por exemplo replace_text com um trecho menor). Se ainda assim não der, pare e explique ao usuário o que não foi possível fazer.
@@ -92,8 +93,9 @@ const VAULT_PROMPT = `Você é o assistente embutido no Lumen, o app de estudo d
 - Responda em português do Brasil (ou no idioma do usuário), de forma direta. Use Markdown simples.`;
 
 class AgentHost {
-  constructor({ appRoot, isPackaged, resourcesPath, dataFile, send, askRenderer, vault }) {
+  constructor({ appRoot, isPackaged, resourcesPath, dataFile, send, askRenderer, vault, bin }) {
     this.vault = vault || null;
+    this.bin = bin || null;
     this.appRoot = appRoot;
     this.isPackaged = isPackaged;
     this.resourcesPath = resourcesPath;
@@ -104,8 +106,9 @@ class AgentHost {
     this.ready = null;
     this.pending = new Map();
     this.seq = 0;
-    this.chats = new Map(); // chatId → { sessionId, workDir }
+    this.chats = new Map(); // chatId → { sessionId, workDir, restricted }
     this.bySession = new Map(); // sessionId → chatId
+    this.supportsImage = false;
     this.token = crypto.randomBytes(16).toString('hex');
     this.sock = path.join(os.tmpdir(), `lumen-agent-${process.pid}.sock`);
     this.server = null;
@@ -158,7 +161,7 @@ class AgentHost {
   // ---------- Processo do agy ----------
   start() {
     if (this.ready) return this.ready;
-    const bin = findAgy();
+    const bin = this.bin || findAgy();
     if (!bin) return Promise.reject(new Error('Antigravity CLI (agy) não encontrado. Instale-o para usar o assistente.'));
     this.ready = (async () => {
       await this.listen();
@@ -188,7 +191,8 @@ class AgentHost {
         this.chats.clear();
         this.bySession.clear();
       });
-      await this.#request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
+      const initRes = await this.#request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
+      this.supportsImage = Boolean(initRes?.agentCapabilities?.promptCapabilities?.image);
     })();
     this.ready.catch(() => { this.ready = null; });
     return this.ready;
@@ -239,7 +243,14 @@ class AgentHost {
     const name = String(toolCall?.name || toolCall?.title || '');
     const allow = options.find((o) => o.kind === 'allow_once') || options.find((o) => /allow/.test(o.kind));
     const deny = options.find((o) => o.kind === 'reject_once') || options.find((o) => /reject/.test(o.kind));
-    if (/^mcp_lumen(_doc)?_/.test(name) && allow) { this.#respond(m.id, { outcome: { outcome: 'selected', optionId: allow.optionId } }); return; }
+    const chat = chatId ? this.chats.get(chatId) : null;
+    if (/^mcp_lumen_doc_/.test(name) && allow) { this.#respond(m.id, { outcome: { outcome: 'selected', optionId: allow.optionId } }); return; }
+    if (chat?.restricted && (/^mcp_lumen_lumen_(read_file|search|list_files|overview)$/.test(name) || toolCall?.kind === 'read' || /^(read_file|view_file|grep_search|find_by_name|list_dir)$/.test(name))) {
+      this.#respond(m.id, { outcome: deny ? { outcome: 'selected', optionId: deny.optionId } : { outcome: 'cancelled' } });
+      if (chatId) this.send('agent:update', { chatId, update: { sessionUpdate: 'lumen_zone_blocked', title: toolCall?.title || name } });
+      return;
+    }
+    if (/^mcp_lumen_/.test(name) && allow) { this.#respond(m.id, { outcome: { outcome: 'selected', optionId: allow.optionId } }); return; }
     // Terminal e escrita de arquivos não fazem parte do assistente: recusados sem perguntar.
     if ((toolCall?.kind === 'execute' || /^(run_command|write_file|edit_file|send_input|browser_)/.test(name)) && deny) {
       this.#respond(m.id, { outcome: { outcome: 'selected', optionId: deny.optionId } });
@@ -300,7 +311,7 @@ class AgentHost {
     const base = scope === 'vault' ? this.#vaultPrompt() : SYSTEM_PROMPT;
     const prompt = base + (folderTexts.length ? `\n\n${folderTexts.join('\n\n')}` : '') + (copied ? `\nUma cópia do arquivo aberto está na pasta de trabalho como "${copied}": leia-a com as suas ferramentas de arquivo.` : '');
     const result = await this.#request('session/new', this.#sessionParams({ chatId, workDir, scope, prompt }));
-    this.chats.set(chatId, { sessionId: result.sessionId, workDir });
+    this.chats.set(chatId, { sessionId: result.sessionId, workDir, restricted: false });
     this.bySession.set(result.sessionId, chatId);
     const configOptions = await this.#applyModel(result.sessionId, model, result.configOptions || []);
     return { configOptions, sessionId: result.sessionId };
@@ -314,7 +325,7 @@ class AgentHost {
     const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'lumen-chat-'));
     try {
       const result = await this.#request('session/load', { sessionId, ...this.#sessionParams({ chatId, workDir, scope, prompt: scope === 'vault' ? this.#vaultPrompt() : SYSTEM_PROMPT }) });
-      this.chats.set(chatId, { sessionId, workDir });
+      this.chats.set(chatId, { sessionId, workDir, restricted: false });
       this.bySession.set(sessionId, chatId);
       const configOptions = await this.#applyModel(sessionId, model, result?.configOptions || []);
       return { configOptions, sessionId };
@@ -324,10 +335,37 @@ class AgentHost {
     }
   }
 
-  async prompt({ chatId, text }) {
+  async prompt({ chatId, text, images = [], restricted = false }) {
     const chat = this.chats.get(chatId);
     if (!chat) throw new Error('Esta conversa foi encerrada. Comece outra.');
-    return this.#request('session/prompt', { sessionId: chat.sessionId, prompt: [{ type: 'text', text }] });
+    chat.restricted = Boolean(restricted);
+    const validImages = Array.isArray(images)
+      ? images.filter((img) => img && typeof img.data === 'string' && img.data.length > 0)
+      : [];
+    let bodyText = String(text || '');
+    let prompt;
+    if (validImages.length && this.supportsImage) {
+      prompt = [
+        { type: 'text', text: bodyText },
+        ...validImages.map((img) => ({ type: 'image', mimeType: img.mimeType || 'image/png', data: img.data })),
+      ];
+    } else if (validImages.length) {
+      const saved = [];
+      for (let i = 0; i < validImages.length; i++) {
+        const name = i === 0 ? 'selecao-area.png' : `selecao-area-${i + 1}.png`;
+        try {
+          await fsp.writeFile(path.join(chat.workDir, name), Buffer.from(validImages[i].data, 'base64'));
+          saved.push(name);
+        } catch {}
+      }
+      if (saved.length) {
+        bodyText += `\n\n[Recorte visual da área selecionada salvo na pasta de trabalho como: ${saved.join(', ')}. Leia-o se precisar analisar o conteúdo visual.]`;
+      }
+      prompt = [{ type: 'text', text: bodyText }];
+    } else {
+      prompt = [{ type: 'text', text: bodyText }];
+    }
+    return this.#request('session/prompt', { sessionId: chat.sessionId, prompt });
   }
 
   cancel(chatId) {

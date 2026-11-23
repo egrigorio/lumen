@@ -8,6 +8,7 @@ import { openFile } from './router.js';
 import { domProvider } from './find.js';
 import DOMPurify from '/node_modules/dompurify/dist/purify.es.mjs';
 import { docxToHtml, deobfuscateFont, fontStack } from './lib/docx-read.js';
+import { rectsIntersect, formatRangeLabel, validateDocxOpInZone } from './lib/area-zone.js';
 import { renderMarkdown } from './md.js';
 
 const api = window.lumen;
@@ -737,6 +738,38 @@ export function docxView(body, path, ctx) {
   };
   ctx.cleanup.push(() => { save.flush(); pop?.close?.(); });
   ctx.docApi = createDocApi({ page, path, ensureApproval, changed, getSelection: () => (savedRange && !savedRange.collapsed && page.contains(savedRange.commonAncestorContainer) ? savedRange.toString() : ''), getPage: () => docPage, getBase: () => docBase });
+  const formatZoneBlocks = (els) => {
+    const all = leafBlocks(page);
+    const nums = [];
+    const parts = [];
+    all.forEach((el, idx) => {
+      if (!els.has(el)) return;
+      nums.push(idx + 1);
+      const t = blockText(el).replace(/\s+/g, ' ').trim();
+      if (t) parts.push(`[${idx + 1}] (${describe(el)}) ${t}`);
+    });
+    const label = formatRangeLabel(nums, 'Bloco', 'Blocos') || 'Área no documento';
+    return { label, text: parts.join('\n') };
+  };
+  ctx.areaAdapter = {
+    extract(rect) {
+      const hit = new Set(leafBlocks(page).filter((el) => rectsIntersect(el.getBoundingClientRect(), rect)));
+      if (!hit.size) {
+        if (rectsIntersect(page.getBoundingClientRect(), rect)) {
+          return { label: 'Área no documento', scopeDetail: 'Área sem blocos editáveis', text: '', zone: { kind: 'docx', elements: new Set() } };
+        }
+        return null;
+      }
+      const { label, text } = formatZoneBlocks(hit);
+      return { label, scopeDetail: label, text, zone: { kind: 'docx', elements: hit } };
+    },
+    refresh(sel) {
+      const els = sel?.zone?.elements;
+      if (!els) return null;
+      const { label, text } = formatZoneBlocks(els);
+      return { label, scopeDetail: label, text };
+    },
+  };
   if (window.__lumen) (window.__lumen.docApis ||= {})[path] = ctx.docApi; // gancho do teste de fumaça
   return load();
 }
@@ -842,6 +875,16 @@ function replaceRange(range, text) {
 function createDocApi({ page, path, ensureApproval, changed, getSelection, getPage, getBase }) {
   const undoStack = new Map();
   let seq = 0;
+  let activeArea = null;
+
+  const liveAllowedSet = (blocks) => {
+    if (!activeArea?.restricted) return null;
+    const zEls = activeArea.zone?.elements;
+    const out = new Set();
+    if (!zEls) return out;
+    blocks.forEach((el, idx) => { if (zEls.has(el)) out.add(idx + 1); });
+    return out;
+  };
 
   // Estilo de um bloco do mesmo tipo já presente no documento, para o conteúdo novo combinar com ele.
   const exampleStyle = (tag, cls) => {
@@ -1008,11 +1051,43 @@ table, tr, img { break-inside: avoid; }
 
   return {
     kind: 'docx',
-    info: () => ({ arquivo: path, tipo: 'Documento do Word (.docx)', editavel: true, selecao: getSelection() || null }),
+    setZone(sel) { activeArea = sel || null; },
+    info: () => {
+      const blocks = leafBlocks(page);
+      const allowed = liveAllowedSet(blocks);
+      return {
+        arquivo: path,
+        tipo: 'Documento do Word (.docx)',
+        editavel: true,
+        selecao: getSelection() || null,
+        areaSelecionada: activeArea ? {
+          label: activeArea.label,
+          restrita: Boolean(activeArea.restricted),
+          blocos: allowed ? [...allowed] : null,
+        } : null,
+      };
+    },
     read({ from, to } = {}) {
       const blocks = leafBlocks(page);
       const a = Math.max(1, Number(from) || 1);
       const b = Math.min(blocks.length, Number(to) || blocks.length);
+      if (activeArea?.restricted) {
+        const zEls = activeArea.zone?.elements;
+        const lines = [];
+        const allowedNums = [];
+        if (zEls) {
+          for (let i = 1; i <= blocks.length; i++) {
+            const el = blocks[i - 1];
+            if (!zEls.has(el)) continue;
+            allowedNums.push(i);
+            if (i >= a && i <= b) {
+              lines.push(`[${i}] (${describe(el)}) ${blockText(el).replace(/\s+/g, ' ').trim()}`);
+            }
+          }
+        }
+        const scope = formatRangeLabel(allowedNums, 'bloco', 'blocos') || 'nenhum bloco editável';
+        return `[MODO RESTRITO ATIVO — atuação limitada exclusivamente a: ${scope} de ${blocks.length} blocos em ${path}. O restante do documento está oculto e bloqueado para edição.]\n\n${lines.join('\n') || '(Nenhum bloco na área selecionada.)'}`;
+      }
       const lines = [];
       for (let i = a; i <= b; i++) {
         const el = blocks[i - 1];
@@ -1026,14 +1101,44 @@ table, tr, img { break-inside: avoid; }
       if (!(await ensureApproval())) throw new Error('O usuário não autorizou editar este documento.');
       const before = page.innerHTML;
       const blocks = leafBlocks(page);
+      const zEls = activeArea?.restricted && activeArea.zone?.elements ? activeArea.zone.elements : null;
+      const prevZoneIndices = zEls ? blocks.map((el, idx) => (zEls.has(el) ? idx : -1)).filter((i) => i >= 0) : null;
+      const allowedNums = liveAllowedSet(blocks);
       const touched = new Set();
       const errors = [];
       let applied = 0;
       for (const op of operations) {
+        if (allowedNums) {
+          const check = validateDocxOpInZone(op, allowedNums);
+          if (!check.ok) { errors.push(`${op.op || '?'}: ${check.error}`); continue; }
+        }
         // Cada operação é atômica: se falhar, os blocos que ela tocaria voltam como estavam.
         const targets = [op.block, ...(op.blocks || [])].map((n) => blocks[Number(n) - 1]).filter((el) => el?.isConnected);
         const saved = targets.map((el) => [el, el.innerHTML]);
-        try { applyOp(op, blocks, touched); applied++; } catch (err) {
+        const opTouched = new Set();
+        try {
+          applyOp(op, blocks, opTouched);
+          for (const n of opTouched) touched.add(n);
+          if (zEls) {
+            if (op.op === 'set_style') {
+              const oldEl = blocks[Number(op.block) - 1];
+              if (zEls.has(oldEl)) {
+                zEls.delete(oldEl);
+                for (const n of opTouched) zEls.add(n);
+              }
+            } else if (op.op === 'insert') {
+              for (const n of opTouched) {
+                if (n.matches(LEAF) && !n.querySelector('p, h1, h2, h3, h4, h5, h6, li, pre, blockquote, div')) zEls.add(n);
+                else n.querySelectorAll(LEAF).forEach((k) => {
+                  if (!k.querySelector('p, h1, h2, h3, h4, h5, h6, li, pre, blockquote, div')) zEls.add(k);
+                });
+              }
+            } else if (op.op === 'delete') {
+              for (const n of op.blocks || []) zEls.delete(blocks[Number(n) - 1]);
+            }
+          }
+          applied++;
+        } catch (err) {
           for (const [el, html] of saved) if (el.isConnected) el.innerHTML = html;
           const internal = err instanceof DOMException || !/bloco|trecho|operação|markdown|informe|lista/i.test(err.message);
           errors.push(`${op.op || '?'} no bloco ${op.block ?? (op.blocks || []).join(', ')}: ${internal ? 'o Lumen não conseguiu aplicar esta operação (nada foi alterado neste bloco). Tente outra forma: replace_text com um trecho menor, ou insert + delete.' : err.message}`);
@@ -1047,13 +1152,17 @@ table, tr, img { break-inside: avoid; }
         changed();
       }
       const token = ++seq;
-      if (applied) undoStack.set(token, before);
+      if (applied) undoStack.set(token, { html: before, zoneIndices: prevZoneIndices });
       return { applied, errors, token: applied ? token : null, summary: summary || '', result: `${applied} de ${operations.length} operações aplicadas.${errors.length ? `\nErros:\n- ${errors.join('\n- ')}` : ''}\n\nDocumento agora:\n${this.read()}` };
     },
     undo(token) {
-      const before = undoStack.get(token);
-      if (before == null) return false;
-      page.innerHTML = before;
+      const entry = undoStack.get(token);
+      if (entry == null) return false;
+      page.innerHTML = entry.html;
+      if (entry.zoneIndices && activeArea?.zone) {
+        const restored = leafBlocks(page);
+        activeArea.zone.elements = new Set(entry.zoneIndices.map((idx) => restored[idx]).filter(Boolean));
+      }
       undoStack.delete(token);
       changed();
       return true;

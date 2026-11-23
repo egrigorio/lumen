@@ -466,6 +466,7 @@ function handleCommand(id) {
     case 'toggle-sidebar': return toggleSidebar();
     case 'toggle-inspector': return toggleInspector();
     case 'toggle-edit': return focusedEntry()?.handle.toggleEdit?.();
+    case 'toggle-area-select': return focusedEntry()?.handle.toggleAreaSelect?.();
     case 'find': return focusedEntry()?.handle.find?.('open');
     case 'zoom-in': case 'zoom-out': case 'zoom-reset': {
       // Com um PDF em foco, o zoom é do PDF; senão, da interface.

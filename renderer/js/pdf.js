@@ -3,6 +3,7 @@
 import { h, clear, ico, debounce, segmented, contextMenu, vaultUrl } from './dom.js';
 import { fileMeta, setFileMeta } from './state.js';
 import { getPosition, setPosition } from './positions.js';
+import { rectsIntersect, formatRangeLabel } from './lib/area-zone.js';
 
 const BASE = new URL('/node_modules/pdfjs-dist/', location.href).href;
 const THUMB_WIDTH = 112;
@@ -318,6 +319,53 @@ export function pdfView(body, path, ctx, opts = {}) {
     return out;
   }
 
+  const areaAdapter = {
+    extract(rect) {
+      const pages = [...viewerEl.querySelectorAll('.page[data-page-number]')].filter((p) => rectsIntersect(p.getBoundingClientRect(), rect));
+      if (!pages.length) return null;
+      const pageNums = pages.map((p) => Number(p.dataset.pageNumber)).filter((n) => n > 0);
+      const lines = [];
+      for (const p of pages) {
+        const pNum = Number(p.dataset.pageNumber);
+        const textLayer = p.querySelector('.textLayer');
+        if (!textLayer) continue;
+        const items = [];
+        for (const span of textLayer.querySelectorAll('span')) {
+          if (!span.textContent?.trim()) continue;
+          const sr = span.getBoundingClientRect();
+          if (sr.width <= 0 || sr.height <= 0 || !rectsIntersect(sr, rect)) continue;
+          items.push({ top: sr.top, left: sr.left, text: span.textContent });
+        }
+        if (!items.length) continue;
+        items.sort((a, b) => (Math.abs(a.top - b.top) > 4 ? a.top - b.top : a.left - b.left));
+        const pLines = [];
+        let curTop = null;
+        let curRow = [];
+        for (const it of items) {
+          if (curTop !== null && Math.abs(it.top - curTop) > 5) {
+            pLines.push(curRow.join(' ').replace(/\s+/g, ' ').trim());
+            curRow = [];
+            curTop = it.top;
+          } else if (curTop === null) {
+            curTop = it.top;
+          }
+          curRow.push(it.text);
+        }
+        if (curRow.length) pLines.push(curRow.join(' ').replace(/\s+/g, ' ').trim());
+        const joined = pLines.filter(Boolean).join('\n');
+        if (joined) lines.push(pages.length > 1 ? `[Página ${pNum}]\n${joined}` : joined);
+      }
+      const label = formatRangeLabel(pageNums, 'Página', 'Páginas') || 'Área no PDF';
+      return {
+        label,
+        scopeDetail: label,
+        text: lines.join('\n\n'),
+        zone: { kind: 'pdf', pages: pageNums },
+      };
+    },
+  };
+  ctx.areaAdapter = areaAdapter;
+
   return {
     ready,
     findProvider: (report) => { findReport = report; return findProvider; },
@@ -326,6 +374,7 @@ export function pdfView(body, path, ctx, opts = {}) {
     inspectorSections,
     focus: () => container.focus({ preventScroll: true }),
     cleanup() {
+      if (ctx.areaAdapter === areaAdapter) ctx.areaAdapter = null;
       if (viewer?._location) savePos.flush(viewer._location); else savePos.cancel();
       destroyed = true;
       ac.abort();

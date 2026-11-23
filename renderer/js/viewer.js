@@ -180,6 +180,31 @@ function noteView(body, path, ctx) {
   return loadText();
 }
 
+function applyMarkdownOps(before, operations) {
+  let t = before;
+  const errors = [];
+  let applied = 0;
+  for (const op of operations || []) {
+    try {
+      if (op.op === 'replace_text') {
+        if (!op.find || !t.includes(op.find)) throw new Error(`Trecho não encontrado: "${String(op.find).slice(0, 80)}"`);
+        t = op.all ? t.split(op.find).join(op.replace ?? '') : t.replace(op.find, () => op.replace ?? '');
+      } else if (op.op === 'insert') {
+        const lines = t.split('\n');
+        const at = Math.max(0, Math.min(lines.length, Number(op.after ?? (Number(op.before) - 1)) || 0));
+        lines.splice(at, 0, ...String(op.markdown ?? '').split('\n'));
+        t = lines.join('\n');
+      } else if (op.op === 'delete_lines') {
+        const lines = t.split('\n');
+        lines.splice(Number(op.from) - 1, Number(op.to) - Number(op.from) + 1);
+        t = lines.join('\n');
+      } else throw new Error(`Operação desconhecida: ${op.op}`);
+      applied++;
+    } catch (err) { errors.push(`${op.op || '?'}: ${err.message}`); }
+  }
+  return { after: t, applied, errors };
+}
+
 // API do assistente para notas Markdown (as notas são do usuário/Lumen: editáveis sem confirmação).
 function noteDocApi({ path, getText, setText, getSelection, getPreview }) {
   const undo = new Map();
@@ -194,31 +219,23 @@ function noteDocApi({ path, getText, setText, getSelection, getPreview }) {
       const sel = getSelection();
       return `Nota: ${path} — ${lines.length} linhas.${sel ? `\nSeleção do usuário: "${sel.slice(0, 2000)}"` : ''}\n\n${lines.slice(a - 1, b).map((l, i) => `${String(a + i).padStart(4)}| ${l}`).join('\n')}`;
     },
+    preview({ operations, summary }) {
+      const before = getText();
+      const { after, applied, errors } = applyMarkdownOps(before, operations);
+      return {
+        before,
+        after,
+        applied,
+        errors,
+        summary: summary || '',
+        result: `${applied} de ${(operations || []).length} operações aplicadas.${errors.length ? `\nErros:\n- ${errors.join('\n- ')}` : ''}`,
+      };
+    },
     async edit({ operations, summary }) {
       const before = getText();
-      let t = before;
-      const errors = [];
-      let applied = 0;
-      for (const op of operations || []) {
-        try {
-          if (op.op === 'replace_text') {
-            if (!op.find || !t.includes(op.find)) throw new Error(`Trecho não encontrado: "${String(op.find).slice(0, 80)}"`);
-            t = op.all ? t.split(op.find).join(op.replace ?? '') : t.replace(op.find, () => op.replace ?? '');
-          } else if (op.op === 'insert') {
-            const lines = t.split('\n');
-            const at = Math.max(0, Math.min(lines.length, Number(op.after ?? (Number(op.before) - 1)) || 0));
-            lines.splice(at, 0, ...String(op.markdown ?? '').split('\n'));
-            t = lines.join('\n');
-          } else if (op.op === 'delete_lines') {
-            const lines = t.split('\n');
-            lines.splice(Number(op.from) - 1, Number(op.to) - Number(op.from) + 1);
-            t = lines.join('\n');
-          } else throw new Error(`Operação desconhecida: ${op.op}`);
-          applied++;
-        } catch (err) { errors.push(`${op.op || '?'}: ${err.message}`); }
-      }
+      const { after, applied, errors } = applyMarkdownOps(before, operations);
       const token = ++seq;
-      if (applied) { undo.set(token, before); setText(t); }
+      if (applied) { undo.set(token, before); setText(after); }
       return { applied, errors, token: applied ? token : null, summary: summary || '', result: `${applied} de ${(operations || []).length} operações aplicadas.${errors.length ? `\nErros:\n- ${errors.join('\n- ')}` : ''}` };
     },
     undo(token) {

@@ -1491,6 +1491,149 @@ html, body { margin: 0; padding: 0; background: #fff; }
 </style></head><body>${slidesHtml}</body></html>`;
     }
 
+    function slidesPlainText(m) {
+      const out = [];
+      m.slides.forEach((slide, idx) => {
+        out.push(`Slide ${idx + 1}:`);
+        (slide.elements || []).forEach((el) => {
+          const txt = elementPlainText(el).replace(/\s+/g, ' ').trim();
+          if (txt) out.push(`  ${txt}`);
+        });
+        if (slide.notes?.trim()) out.push(`  Notas: ${slide.notes.trim()}`);
+      });
+      return out.join('\n');
+    }
+
+    function applyPptxOps(targetModel, operations) {
+      const errors = [];
+      let applied = 0;
+      let jumpSlide = activeIdx;
+      for (const op of operations) {
+        try {
+          const sIdx = (Number(op.slide) || 1) - 1;
+          switch (op.op) {
+            case 'replace_text': {
+              const slide = targetModel.slides[sIdx];
+              const el = slide?.elements?.[(Number(op.element) || 1) - 1];
+              if (!el || el.type !== 'shape') throw new Error(`Elemento ${op.slide}.${op.element} não encontrado.`);
+              const find = String(op.find ?? '');
+              const repl = String(op.replace ?? '');
+              let count = 0;
+              for (const p of el.paragraphs || []) {
+                for (const r of p.runs || []) {
+                  if (!r.text) continue;
+                  if (op.all) {
+                    if (r.text.includes(find)) { r.text = r.text.split(find).join(repl); count++; }
+                  } else if (!count && r.text.includes(find)) {
+                    r.text = r.text.replace(find, repl); count++;
+                  }
+                }
+              }
+              if (!count) throw new Error(`Trecho "${find.slice(0, 60)}" não encontrado no elemento ${op.slide}.${op.element}.`);
+              jumpSlide = sIdx;
+              applied++;
+              break;
+            }
+            case 'set_text': {
+              const slide = targetModel.slides[sIdx];
+              const el = slide?.elements?.[(Number(op.element) || 1) - 1];
+              if (!el || el.type !== 'shape') throw new Error(`Elemento ${op.slide}.${op.element} não encontrado.`);
+              const baseRun = el.paragraphs?.[0]?.runs?.find((r) => !r.type) || { size: 20, color: '#1f2328', font: 'Arial' };
+              const baseStyle = { ...baseRun }; delete baseStyle.text;
+              el.paragraphs = String(op.text ?? '').split('\n').map((line) => ({
+                align: el.paragraphs?.[0]?.align,
+                runs: line ? [{ ...baseStyle, text: line }] : [],
+              }));
+              jumpSlide = sIdx;
+              applied++;
+              break;
+            }
+            case 'set_notes': {
+              const slide = targetModel.slides[sIdx];
+              if (!slide) throw new Error(`Slide ${op.slide} não existe.`);
+              slide.notes = String(op.notes ?? '');
+              jumpSlide = sIdx;
+              applied++;
+              break;
+            }
+            case 'add_slide': {
+              const sw = targetModel.slideSize.width, sh = targetModel.slideSize.height;
+              const elements = [];
+              if (op.title) {
+                elements.push({
+                  type: 'shape', shape: 'rect', name: 'Título', placeholder: 'title',
+                  x: Math.round(sw * 0.06), y: Math.round(sh * 0.08), w: Math.round(sw * 0.88), h: Math.round(sh * 0.16),
+                  valign: 'middle',
+                  paragraphs: [{ runs: [{ text: String(op.title), size: 32, bold: true, color: '#1f2328', font: 'Arial' }] }],
+                });
+              }
+              if (op.body) {
+                const lines = String(op.body).split('\n').filter((l) => l.trim());
+                elements.push({
+                  type: 'shape', shape: 'rect', name: 'Conteúdo', placeholder: 'body',
+                  x: Math.round(sw * 0.06), y: Math.round(sh * 0.28), w: Math.round(sw * 0.88), h: Math.round(sh * 0.62),
+                  valign: 'top',
+                  paragraphs: lines.map((l) => {
+                    const isBullet = /^[-*•]\s+/.test(l);
+                    return {
+                      bullet: isBullet ? { kind: 'bullet', char: '•', level: 0 } : undefined,
+                      runs: [{ text: isBullet ? l.replace(/^[-*•]\s+/, '') : l, size: 20, color: '#333333', font: 'Arial' }],
+                    };
+                  }),
+                });
+              }
+              const after = op.after != null ? Math.max(0, Math.min(targetModel.slides.length, Number(op.after))) : targetModel.slides.length;
+              targetModel.slides.splice(after, 0, {
+                background: { type: 'solid', color: op.background || '#ffffff' },
+                elements,
+                notes: op.notes ? String(op.notes) : '',
+              });
+              jumpSlide = after;
+              applied++;
+              break;
+            }
+            case 'delete_slide': {
+              if (targetModel.slides.length <= 1) throw new Error('Não é possível apagar o único slide.');
+              if (!targetModel.slides[sIdx]) throw new Error(`Slide ${op.slide} não existe.`);
+              targetModel.slides.splice(sIdx, 1);
+              jumpSlide = Math.min(sIdx, targetModel.slides.length - 1);
+              applied++;
+              break;
+            }
+            case 'add_text_box': {
+              const slide = targetModel.slides[sIdx];
+              if (!slide) throw new Error(`Slide ${op.slide} não existe.`);
+              slide.elements.push({
+                type: 'shape', shape: 'rect', name: 'Caixa de texto',
+                x: Number(op.x) || 80, y: Number(op.y) || 120, w: Number(op.w) || 400, h: Number(op.h) || 100,
+                valign: 'top',
+                paragraphs: String(op.text ?? '').split('\n').map((line) => ({
+                  runs: [{ text: line, size: Number(op.size) || 20, bold: Boolean(op.bold), color: op.color || '#1f2328', font: 'Arial' }],
+                })),
+              });
+              jumpSlide = sIdx;
+              applied++;
+              break;
+            }
+            case 'delete_element': {
+              const slide = targetModel.slides[sIdx];
+              const eIdx = (Number(op.element) || 1) - 1;
+              if (!slide?.elements?.[eIdx]) throw new Error(`Elemento ${op.slide}.${op.element} não encontrado.`);
+              slide.elements.splice(eIdx, 1);
+              jumpSlide = sIdx;
+              applied++;
+              break;
+            }
+            default:
+              throw new Error(`Operação desconhecida: ${op.op}`);
+          }
+        } catch (err) {
+          errors.push(err.message);
+        }
+      }
+      return { applied, errors, jumpSlide };
+    }
+
     return {
       kind: 'pptx',
       info: () => ({
@@ -1520,137 +1663,26 @@ html, body { margin: 0; padding: 0; background: #fff; }
         }
         return out.join('\n');
       },
+      preview({ operations, summary }) {
+        if (!Array.isArray(operations) || !operations.length) throw new Error('Nenhuma operação.');
+        const before = slidesPlainText(model);
+        const simModel = clone(model);
+        const { applied, errors } = applyPptxOps(simModel, operations);
+        const after = slidesPlainText(simModel);
+        return {
+          before,
+          after,
+          applied,
+          errors,
+          summary: summary || '',
+          result: `${applied} de ${operations.length} operações aplicadas.${errors.length ? `\nErros:\n- ${errors.join('\n- ')}` : ''}\n\nApresentação agora:\n${this.read()}`,
+        };
+      },
       async edit({ operations, summary }) {
         if (!Array.isArray(operations) || !operations.length) throw new Error('Nenhuma operação.');
         if (!(await ensureApproval())) throw new Error('O usuário não autorizou editar esta apresentação.');
         const before = clone(model);
-        const errors = [];
-        let applied = 0;
-        let jumpSlide = activeIdx;
-
-        for (const op of operations) {
-          try {
-            const sIdx = (Number(op.slide) || 1) - 1;
-            switch (op.op) {
-              case 'replace_text': {
-                const slide = model.slides[sIdx];
-                const el = slide?.elements?.[(Number(op.element) || 1) - 1];
-                if (!el || el.type !== 'shape') throw new Error(`Elemento ${op.slide}.${op.element} não encontrado.`);
-                const find = String(op.find ?? '');
-                const repl = String(op.replace ?? '');
-                let count = 0;
-                for (const p of el.paragraphs || []) {
-                  for (const r of p.runs || []) {
-                    if (!r.text) continue;
-                    if (op.all) {
-                      if (r.text.includes(find)) { r.text = r.text.split(find).join(repl); count++; }
-                    } else if (!count && r.text.includes(find)) {
-                      r.text = r.text.replace(find, repl); count++;
-                    }
-                  }
-                }
-                if (!count) throw new Error(`Trecho "${find.slice(0, 60)}" não encontrado no elemento ${op.slide}.${op.element}.`);
-                jumpSlide = sIdx;
-                applied++;
-                break;
-              }
-              case 'set_text': {
-                const slide = model.slides[sIdx];
-                const el = slide?.elements?.[(Number(op.element) || 1) - 1];
-                if (!el || el.type !== 'shape') throw new Error(`Elemento ${op.slide}.${op.element} não encontrado.`);
-                const baseRun = el.paragraphs?.[0]?.runs?.find((r) => !r.type) || { size: 20, color: '#1f2328', font: 'Arial' };
-                const baseStyle = { ...baseRun }; delete baseStyle.text;
-                el.paragraphs = String(op.text ?? '').split('\n').map((line) => ({
-                  align: el.paragraphs?.[0]?.align,
-                  runs: line ? [{ ...baseStyle, text: line }] : [],
-                }));
-                jumpSlide = sIdx;
-                applied++;
-                break;
-              }
-              case 'set_notes': {
-                const slide = model.slides[sIdx];
-                if (!slide) throw new Error(`Slide ${op.slide} não existe.`);
-                slide.notes = String(op.notes ?? '');
-                jumpSlide = sIdx;
-                applied++;
-                break;
-              }
-              case 'add_slide': {
-                const sw = model.slideSize.width, sh = model.slideSize.height;
-                const elements = [];
-                if (op.title) {
-                  elements.push({
-                    type: 'shape', shape: 'rect', name: 'Título', placeholder: 'title',
-                    x: Math.round(sw * 0.06), y: Math.round(sh * 0.08), w: Math.round(sw * 0.88), h: Math.round(sh * 0.16),
-                    valign: 'middle',
-                    paragraphs: [{ runs: [{ text: String(op.title), size: 32, bold: true, color: '#1f2328', font: 'Arial' }] }],
-                  });
-                }
-                if (op.body) {
-                  const lines = String(op.body).split('\n').filter((l) => l.trim());
-                  elements.push({
-                    type: 'shape', shape: 'rect', name: 'Conteúdo', placeholder: 'body',
-                    x: Math.round(sw * 0.06), y: Math.round(sh * 0.28), w: Math.round(sw * 0.88), h: Math.round(sh * 0.62),
-                    valign: 'top',
-                    paragraphs: lines.map((l) => {
-                      const isBullet = /^[-*•]\s+/.test(l);
-                      return {
-                        bullet: isBullet ? { kind: 'bullet', char: '•', level: 0 } : undefined,
-                        runs: [{ text: isBullet ? l.replace(/^[-*•]\s+/, '') : l, size: 20, color: '#333333', font: 'Arial' }],
-                      };
-                    }),
-                  });
-                }
-                const after = op.after != null ? Math.max(0, Math.min(model.slides.length, Number(op.after))) : model.slides.length;
-                model.slides.splice(after, 0, {
-                  background: { type: 'solid', color: op.background || '#ffffff' },
-                  elements,
-                  notes: op.notes ? String(op.notes) : '',
-                });
-                jumpSlide = after;
-                applied++;
-                break;
-              }
-              case 'delete_slide': {
-                if (model.slides.length <= 1) throw new Error('Não é possível apagar o único slide.');
-                if (!model.slides[sIdx]) throw new Error(`Slide ${op.slide} não existe.`);
-                model.slides.splice(sIdx, 1);
-                jumpSlide = Math.min(sIdx, model.slides.length - 1);
-                applied++;
-                break;
-              }
-              case 'add_text_box': {
-                const slide = model.slides[sIdx];
-                if (!slide) throw new Error(`Slide ${op.slide} não existe.`);
-                slide.elements.push({
-                  type: 'shape', shape: 'rect', name: 'Caixa de texto',
-                  x: Number(op.x) || 80, y: Number(op.y) || 120, w: Number(op.w) || 400, h: Number(op.h) || 100,
-                  valign: 'top',
-                  paragraphs: String(op.text ?? '').split('\n').map((line) => ({
-                    runs: [{ text: line, size: Number(op.size) || 20, bold: Boolean(op.bold), color: op.color || '#1f2328', font: 'Arial' }],
-                  })),
-                });
-                jumpSlide = sIdx;
-                applied++;
-                break;
-              }
-              case 'delete_element': {
-                const slide = model.slides[sIdx];
-                const eIdx = (Number(op.element) || 1) - 1;
-                if (!slide?.elements?.[eIdx]) throw new Error(`Elemento ${op.slide}.${op.element} não encontrado.`);
-                slide.elements.splice(eIdx, 1);
-                jumpSlide = sIdx;
-                applied++;
-                break;
-              }
-              default:
-                throw new Error(`Operação desconhecida: ${op.op}`);
-            }
-          } catch (err) {
-            errors.push(err.message);
-          }
-        }
+        const { applied, errors, jumpSlide } = applyPptxOps(model, operations);
 
         if (applied) {
           activeIdx = Math.max(0, Math.min(model.slides.length - 1, jumpSlide));

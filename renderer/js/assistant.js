@@ -8,6 +8,7 @@ import { renderMarkdown } from './md.js';
 import { openGenerate } from './generate.js';
 import { isNearBottom, makeQuote, addQuote, buildPrefix, formatReplay } from './lib/chat-context.js';
 import { kindOf } from './lib/filetypes.js';
+import { sideBySideDiff } from './lib/diff.js';
 
 const api = window.lumen;
 const chats = new Map(); // chatId → instância
@@ -152,6 +153,7 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
   if (context) { folders = (context.folders || []).slice(0, 5); files = (context.files || []).slice(0, 12); }
   let replay = ''; // histórico a mandar uma vez, se a sessão antiga não puder ser retomada
   const turnBots = []; // respostas do assistente na mensagem em andamento (para o histórico)
+  const pendingDiffs = new Set(); // revisões de diff abertas (para cancelar no dispose)
 
   const list = h('div', { class: 'chat-list', role: 'log', 'aria-live': 'polite' });
   const input = h('textarea', { class: 'chat-input', rows: 1, placeholder: vault ? 'Pergunte sobre qualquer cadeira…' : 'Pergunte ou peça uma alteração…', 'aria-label': 'Mensagem para o assistente' });
@@ -398,18 +400,54 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       }
       if (name === 'doc_read') return api2.read(args);
       if (name === 'doc_edit') {
-        const r = await api2.edit(args);
-        if (r.applied) {
-          const card = note([
-            ico('edit', 12),
-            h('span', null, r.summary || `${r.applied} ${r.applied === 1 ? 'alteração' : 'alterações'} no documento`),
-            h('button', { class: 'link-btn', onClick: (e) => {
-              if (api2.undo(r.token)) { e.target.replaceWith(h('span', { class: 'muted' }, 'desfeito')); toast('Alteração desfeita'); }
-            } }, 'Desfazer'),
-          ], 'edit');
-          void card;
+        if (typeof api2.preview !== 'function') {
+          const r = await api2.edit(args);
+          if (r.applied) {
+            note([
+              ico('edit', 12),
+              h('span', null, r.summary || `${r.applied} ${r.applied === 1 ? 'alteração' : 'alterações'} no documento`),
+              h('button', { class: 'link-btn', onClick: (e) => {
+                if (api2.undo(r.token)) { e.target.replaceWith(h('span', { class: 'muted' }, 'desfeito')); toast('Alteração desfeita'); }
+              } }, 'Desfazer'),
+            ], 'edit');
+          }
+          return r.result;
         }
-        return r.result;
+
+        const prev = api2.preview(args);
+        if (!prev.applied) return prev.result;
+
+        const diff = sideBySideDiff(prev.before, prev.after, { context: 2 });
+        const summary = prev.summary || args.summary || '';
+        const { decision, finishCard } = await askDiffApproval({ path, summary, diff, operations: args.operations });
+
+        if (decision.action === 'approve') {
+          try {
+            const r = await api2.edit(args);
+            if (r.applied) {
+              finishCard('Autorizado', r.token ? h('button', {
+                class: 'link-btn',
+                onClick: (e) => {
+                  if (api2.undo(r.token)) { e.target.replaceWith(h('span', { class: 'muted' }, 'desfeito')); toast('Alteração desfeita'); }
+                },
+              }, 'Desfazer') : null);
+            } else {
+              finishCard('Não aplicado');
+            }
+            return r.result;
+          } catch (err) {
+            finishCard('Cancelado');
+            return `Não foi possível aplicar a edição: ${err.message}`;
+          }
+        }
+
+        if (decision.action === 'suggest') {
+          finishCard(`Sugestão: «${decision.suggestion}»`);
+          return `O usuário não autorizou esta edição ainda e enviou a seguinte sugestão para você refazer a alteração:\n<sugestao>\n${decision.suggestion}\n</sugestao>\nAplique uma nova chamada a doc_edit seguindo essa sugestão.`;
+        }
+
+        finishCard('Recusado');
+        return 'O usuário recusou esta edição no documento. Nenhuma alteração foi aplicada. Não tente aplicar a mesma edição novamente; pergunte se deseja outra abordagem ou aguarde novas instruções.';
       }
       if (name === 'doc_export_pdf') {
         const rel = await api2.exportPdf(args.name);
@@ -436,6 +474,170 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       });
     },
   };
+
+  function renderDiffSegments(segs, tag) {
+    if (!segs || !segs.length) return '';
+    return segs.map((s) => (s.type === 'eq' ? s.text : h(tag, { class: tag === 'del' ? 'diff-word-del' : 'diff-word-add' }, s.text)));
+  }
+
+  function buildDiffTable(diff, operations, { showAll = false, onExpand } = {}) {
+    if (!diff.hasChanges) {
+      const opsDesc = (operations || []).map((o) => o.op).filter(Boolean).join(', ');
+      return h('div', { class: 'diff-format-note' },
+        h('p', null, 'Alteração de formatação ou estilo (sem mudança no texto).'),
+        opsDesc && h('p', { class: 'muted small' }, `Operações: ${opsDesc}`));
+    }
+
+    const items = showAll ? diff.rows : diff.hunks;
+    const rowsEl = items.map((row) => {
+      if (row.type === 'gap') {
+        return h('button', { class: 'diff-gap', type: 'button', onClick: () => onExpand?.() },
+          `⋯ ${row.count} ${row.count === 1 ? 'linha sem alteração' : 'linhas sem alteração'} (mostrar tudo)`);
+      }
+      const leftEmpty = row.leftText == null;
+      const rightEmpty = row.rightText == null;
+      const leftCls = row.type === 'del' || row.type === 'change' ? 'diff-cell diff-del' : leftEmpty ? 'diff-cell diff-empty' : 'diff-cell';
+      const rightCls = row.type === 'add' || row.type === 'change' ? 'diff-cell diff-add' : rightEmpty ? 'diff-cell diff-empty' : 'diff-cell';
+      const leftContent = row.inline ? renderDiffSegments(row.inline.left, 'del') : (row.leftText ?? '');
+      const rightContent = row.inline ? renderDiffSegments(row.inline.right, 'ins') : (row.rightText ?? '');
+      return h('div', { class: `diff-row diff-row-${row.type}` },
+        h('span', { class: 'diff-num' }, row.leftNum ?? ''),
+        h('div', { class: leftCls }, leftContent),
+        h('span', { class: 'diff-num' }, row.rightNum ?? ''),
+        h('div', { class: rightCls }, rightContent));
+    });
+
+    return h('div', { class: 'diff-sbs' },
+      h('div', { class: 'diff-sbs-head' },
+        h('span', { class: 'diff-num' }),
+        h('span', { class: 'diff-col-title' }, 'Atual'),
+        h('span', { class: 'diff-num' }),
+        h('span', { class: 'diff-col-title' }, 'Proposto')),
+      h('div', { class: 'diff-sbs-body' }, rowsEl));
+  }
+
+  function askDiffApproval({ path: filePath, summary, diff, operations }) {
+    return new Promise((resolve) => {
+      current = null;
+      let settled = false;
+      let activeModal = null;
+      let showAll = false;
+
+      const statsBadge = h('span', { class: 'diff-stats' },
+        diff.stats.added > 0 && h('span', { class: 'diff-stat-add' }, `+${diff.stats.added}`),
+        diff.stats.removed > 0 && h('span', { class: 'diff-stat-del' }, `−${diff.stats.removed}`));
+
+      const actionsRow = h('div', { class: 'row diff-card-actions' });
+      const card = h('div', { class: 'msg perm diff-card' },
+        h('div', { class: 'diff-card-head' },
+          ico('edit', 12),
+          h('strong', null, 'Alteração proposta'),
+          statsBadge),
+        summary && h('div', { class: 'diff-card-summary' }, summary),
+        actionsRow);
+
+      const finishCard = (label, extra = null) => {
+        const status = h('span', { class: 'diff-card-status muted small' }, label);
+        actionsRow.replaceWith(extra ? h('div', { class: 'row', style: { gap: '8px', alignItems: 'center' } }, status, extra) : status);
+      };
+
+      const decide = (decision) => {
+        if (settled) return;
+        settled = true;
+        pendingDiffs.delete(cancelPending);
+        if (activeModal) { const m = activeModal; activeModal = null; m.close(); }
+        resolve({ decision, finishCard });
+      };
+
+      const cancelPending = () => decide({ action: 'reject' });
+      pendingDiffs.add(cancelPending);
+
+      const openModal = ({ focusSuggest = false } = {}) => {
+        if (settled) return;
+        if (activeModal) { activeModal.close(); activeModal = null; }
+
+        const tableWrap = h('div', { class: 'diff-table-wrap' });
+        const repaintTable = () => {
+          clear(tableWrap).append(buildDiffTable(diff, operations, {
+            showAll,
+            onExpand: () => { showAll = true; repaintTable(); },
+          }));
+        };
+        repaintTable();
+
+        const suggestInput = h('textarea', {
+          class: 'diff-suggest-input',
+          rows: 2,
+          placeholder: 'Descreva o que você quer ajustar nesta edição (ex.: manter o segundo parágrafo, mudar o tom…)',
+        });
+        const sendSuggestBtn = h('button', {
+          class: 'btn primary small',
+          type: 'button',
+          disabled: true,
+          onClick: () => {
+            const text = suggestInput.value.trim();
+            if (text) decide({ action: 'suggest', suggestion: text });
+          },
+        }, 'Enviar sugestão');
+        suggestInput.addEventListener('input', () => {
+          sendSuggestBtn.disabled = !suggestInput.value.trim();
+        });
+        suggestInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+            e.preventDefault();
+            const text = suggestInput.value.trim();
+            if (text) decide({ action: 'suggest', suggestion: text });
+          }
+        });
+
+        const suggestBox = h('div', { class: 'diff-suggest-box', hidden: !focusSuggest },
+          suggestInput,
+          h('div', { class: 'diff-suggest-foot' },
+            h('span', { class: 'muted small' }, '⌘↩ para enviar à IA'),
+            sendSuggestBtn));
+
+        const toggleSuggestBtn = h('button', {
+          class: 'btn',
+          type: 'button',
+          onClick: () => {
+            suggestBox.hidden = !suggestBox.hidden;
+            if (!suggestBox.hidden) suggestInput.focus();
+          },
+        }, 'Sugerir…');
+
+        const m = modal({
+          title: h('span', { class: 'diff-modal-title' },
+            h('span', null, 'Revisar alteração'),
+            filePath && h('span', { class: 'muted small', style: { fontWeight: 400 } }, baseName(filePath)),
+            statsBadge.cloneNode(true)),
+          width: 960,
+          body: [
+            summary && h('p', { class: 'diff-modal-summary' }, summary),
+            tableWrap,
+            suggestBox,
+          ],
+          footer: [
+            h('button', { class: 'btn', type: 'button', onClick: () => decide({ action: 'reject' }) }, 'Recusar'),
+            toggleSuggestBtn,
+            h('button', { class: 'btn primary', type: 'button', onClick: () => decide({ action: 'approve' }) }, 'Autorizar'),
+          ],
+          onClose: () => { activeModal = null; },
+        });
+        activeModal = m;
+        if (focusSuggest) setTimeout(() => suggestInput.focus(), 0);
+      };
+
+      actionsRow.append(
+        h('button', { class: 'btn small', type: 'button', onClick: () => openModal() }, 'Ver diff'),
+        h('button', { class: 'btn small', type: 'button', onClick: () => openModal({ focusSuggest: true }) }, 'Sugerir'),
+        h('button', { class: 'btn small', type: 'button', onClick: () => decide({ action: 'reject' }) }, 'Recusar'),
+        h('button', { class: 'btn small primary', type: 'button', onClick: () => decide({ action: 'approve' }) }, 'Autorizar'));
+
+      list.append(card);
+      scrollDown();
+      openModal();
+    });
+  }
 
   // ----- Envio -----
   async function ensureSession() {
@@ -575,6 +777,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     // Chamado quando o arquivo terminou de carregar (ctx.docApi passa a existir).
     ready() { if (list.querySelector('.chat-empty')) emptyState(); paintCtx(); },
     dispose() {
+      for (const cancel of [...pendingDiffs]) cancel();
       document.removeEventListener('selectionchange', onSel);
       instances.delete(self);
       if (chatId) { api.agent.close(chatId); chats.delete(chatId); }

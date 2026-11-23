@@ -43,7 +43,7 @@ export async function zipView(body, path) {
         else if (kind === 'notebook') {
           let nb = null;
           try { nb = JSON.parse(res.text); } catch {}
-          content.append(h('article', { class: 'md notebook', html: sanitize(renderNotebook(nb, { renderMarkdown: (src) => renderMarkdown(src), highlight })) }));
+          content.append(h('article', { class: 'md notebook', html: renderNotebook(nb, { renderMarkdown: (src) => renderMarkdown(src), highlight, sanitizeHtml: sanitize }) }));
         } else {
           content.append(h('pre', { class: 'code-view' }, h('code', { class: 'hljs', html: lang || kind === 'code' ? highlight(res.text, lang) : esc(res.text) })),
             res.truncated && h('p', { class: 'muted center pad' }, 'Arquivo grande: mostrando apenas o início.'));

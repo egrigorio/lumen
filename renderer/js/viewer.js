@@ -363,7 +363,7 @@ async function notebookView(body, path, ctx) {
   function build() {
     let nb = null;
     try { nb = JSON.parse(text); } catch {}
-    formatted = h('article', { class: 'md notebook', html: sanitize(renderNotebook(nb, { renderMarkdown: (src) => renderMarkdown(src, { path }), highlight })) });
+    formatted = h('article', { class: 'md notebook', html: renderNotebook(nb, { renderMarkdown: (src) => renderMarkdown(src, { path }), highlight, sanitizeHtml: sanitize }) });
     // Se veio minificado numa linha só, indenta como o Jupyter (1 espaço) para dar para ler.
     let rawText = nb && text.split('\n').length < 3 ? JSON.stringify(nb, null, 1) : text;
     const cut = rawText.length > RAW_MAX;

@@ -200,6 +200,14 @@ class Vault {
     return rel;
   }
 
+  // Nova apresentação vazia; `write(abs)` grava o arquivo (main/pptx.js).
+  async createPptx(dirRel, name, write) {
+    const base = name.replace(/[\\/:*?"<>|]/g, '-').replace(/\.pptx$/i, '').trim() || 'Apresentação sem título';
+    const rel = await this.freeName(dirRel ? `${dirRel}/${base}.pptx` : `${base}.pptx`, '');
+    await write(this.resolve(rel));
+    return rel;
+  }
+
   async createFolder(dirRel, name) {
     const clean = name.replace(/[\\/:*?"<>|]/g, '-').trim();
     if (!clean) throw new Error('Nome inválido.');

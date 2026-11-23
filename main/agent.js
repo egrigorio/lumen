@@ -45,7 +45,15 @@ Operações para .docx:
 - {"op":"set_style","block":n,"style":"normal|title|subtitle|h1|h2|h3|h4"} — muda o estilo do parágrafo.
 - {"op":"format","block":n,"find":"trecho (opcional; sem ele, o bloco todo)","bold":true,"italic":true,"underline":true,"strike":false,"color":"#rrggbb","highlight":"#rrggbb"|null,"size":12,"font":"Arial"} — formata um trecho.
 - {"op":"align","block":n,"align":"left|center|right|justify"}.
-Operações para notas Markdown (.md): {"op":"replace_text","find","replace","all"}, {"op":"insert","after":linha,"markdown"}, {"op":"delete_lines","from":a,"to":b}.`,
+Operações para notas Markdown (.md): {"op":"replace_text","find","replace","all"}, {"op":"insert","after":linha,"markdown"}, {"op":"delete_lines","from":a,"to":b}.
+Operações para apresentações (.pptx):
+- {"op":"replace_text","slide":n,"element":m,"find":"trecho exato","replace":"novo texto","all":false}
+- {"op":"set_text","slide":n,"element":m,"text":"..."}
+- {"op":"set_notes","slide":n,"notes":"..."}
+- {"op":"add_slide","after":n,"title":"...","body":"...","notes":"...","background":"#ffffff"}
+- {"op":"delete_slide","slide":n}
+- {"op":"add_text_box","slide":n,"text":"...","x":80,"y":120,"w":400,"h":100,"size":20,"bold":false,"color":"#1f2328"}
+- {"op":"delete_element","slide":n,"element":m}.`,
     inputSchema: {
       type: 'object',
       required: ['operations'],
@@ -64,7 +72,7 @@ Operações para notas Markdown (.md): {"op":"replace_text","find","replace","al
 
 const SYSTEM_PROMPT = `Você é o assistente embutido no Lumen, o app de estudo do usuário (estudante universitário). A conversa acontece num painel ao lado de um arquivo aberto no Lumen.
 - Para ver o arquivo, use as ferramentas do servidor "lumen_doc": doc_info (inclui o texto selecionado), doc_read e, para alterar, doc_edit. Leia antes de editar e releia depois de editar para conferir.
-- Documentos do Word (.docx) e notas são editados SÓ pelo doc_edit, que altera o editor do Lumen ao vivo (o usuário pode desfazer). Nunca crie, converta ou escreva arquivos .docx/.pdf você mesmo, nem com scripts. Para gerar PDF use doc_export_pdf.
+- Documentos do Word (.docx), apresentações (.pptx) e notas são editados SÓ pelo doc_edit, que altera o editor do Lumen ao vivo (o usuário pode desfazer). Nunca crie, converta ou escreva arquivos .docx/.pptx/.pdf você mesmo, nem com scripts. Para gerar PDF use doc_export_pdf.
 - Quando o usuário anexa uma pasta, a lista de arquivos dela vem na conversa: leia só o que for preciso com lumen_read_file/lumen_search e nunca altere os materiais.
 - Para materiais da pasta de estudo, flashcards e quizzes use o servidor "lumen" (lumen_overview, lumen_read_file, lumen_search, lumen_create_flashcards, lumen_create_quiz).
 - Não use o terminal, não rode comandos nem scripts e não leia arquivos fora da pasta de trabalho: tudo o que você precisa está nas ferramentas do Lumen. Nunca tente investigar o código ou a instalação do Lumen.
@@ -280,7 +288,7 @@ class AgentHost {
     // Materiais que o agente lê com as próprias ferramentas (PDF, imagens…) vão como cópia; .docx e notas
     // são lidos pelas ferramentas do Lumen, para o agente não editar o arquivo por fora.
     let copied = null;
-    if (absPath && scope !== 'vault' && !/\.(docx|md|markdown)$/i.test(absPath)) {
+    if (absPath && scope !== 'vault' && !/\.(docx|pptx|md|markdown)$/i.test(absPath)) {
       try {
         const s = await fsp.stat(absPath);
         if (s.size < 200 * 1024 * 1024) { copied = path.basename(absPath); await fsp.copyFile(absPath, path.join(workDir, copied)); }

@@ -9,6 +9,7 @@ const { AI } = require('./ai');
 const zip = require('./zip');
 const { compileTypst, upgradeTypst } = require('./typst');
 const docxFiles = require('./docx');
+const pptxFiles = require('./pptx');
 const { AgentHost } = require('./agent');
 const { ChatStore } = require('./chats');
 const { Updater } = require('./updater');
@@ -334,6 +335,10 @@ function registerIpc() {
   // Grava o .docx editado; o original é copiado para userData/docx-backups antes da primeira gravação.
   handle('docx:write', (rel, model) => docxFiles.writeDocx(vault.resolve(rel), model, { backupDir: path.join(app.getPath('userData'), 'docx-backups') }));
   handle('docx:create', (dir, name) => vault.createDocx(dir, name, (abs) => docxFiles.writeDocx(abs, { blocks: [] })));
+  // Grava o .pptx editado; o original é copiado para userData/pptx-backups antes da primeira gravação.
+  handle('pptx:write', (rel, model) => pptxFiles.writePptx(vault.resolve(rel), model, { backupDir: path.join(app.getPath('userData'), 'pptx-backups') }));
+  handle('pptx:create', (dir, name) => vault.createPptx(dir, name, (abs) => pptxFiles.writePptx(abs, pptxFiles.emptyModel())));
+  handle('pptx:copyName', (rel) => vault.freeName(rel, ' (editado)'));
   handle('typst:compile', (rel) => compileTypst(vault.resolve(rel), vault.root));
   handle('typst:upgrade', () => upgradeTypst());
   handle('ipynb:write', (rel, text) => vault.writeIpynb(rel, text, { backupDir: path.join(app.getPath('userData'), 'ipynb-backups') }));

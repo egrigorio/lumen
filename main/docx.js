@@ -2,9 +2,8 @@
 //
 // A leitura (.docx → HTML) fica em `renderer/js/lib/docx-read.js`, que roda no renderer lendo as partes
 // do pacote por lumen://zip. Aqui, o renderer manda o modelo montado por `serialize` (docx-editor.js) e
-// a biblioteca `docx` monta o arquivo. A ida e volta perde o que o editor não representa (cabeçalhos e
-// rodapés, notas, comentários, caixas de texto), por isso o renderer pergunta antes de editar um
-// original e aqui fica uma cópia de segurança.
+// a biblioteca `docx` monta o arquivo. Antes da primeira gravação por cima de um arquivo existente nesta
+// execução, aqui fica uma cópia de segurança em `backupDir`.
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
@@ -51,18 +50,44 @@ const HIGHLIGHT_BY_HEX = Object.fromEntries(Object.entries(HIGHLIGHT).map(([k, v
 
 const toggle = (v) => (v === true ? true : v === false ? false : undefined);
 
-function buildRuns(runs) {
+function buildRuns(runs, ctx) {
   const out = [];
   let group = null;
   const push = (child, link) => {
     if (link) {
-      if (!group || group.link !== link) { group = { link, children: [] }; out.push(group); }
+      if (!group || group.link !== link) { group = { isLinkGroup: true, link, children: [] }; out.push(group); }
       group.children.push(child);
     } else { group = null; out.push(child); }
   };
   for (const r of runs || []) {
     if (r.type === 'break') { push(new docx.TextRun({ break: 1 }), null); continue; }
     if (r.type === 'tab') { push(new docx.TextRun({ children: [new docx.Tab()] }), null); continue; }
+    if (r.type === 'footnoteRef') {
+      if (r.id != null && ctx?.footnoteIds?.has(String(r.id))) push(new docx.FootnoteReferenceRun(Number(r.id)), null);
+      continue;
+    }
+    if (r.type === 'commentStart') {
+      if (r.id != null && ctx?.commentIds?.has(String(r.id))) push(new docx.CommentRangeStart(Number(r.id)), null);
+      continue;
+    }
+    if (r.type === 'commentEnd') {
+      if (r.id != null && ctx?.commentIds?.has(String(r.id))) push(new docx.CommentRangeEnd(Number(r.id)), null);
+      continue;
+    }
+    if (r.type === 'commentRef') {
+      if (r.id != null && ctx?.commentIds?.has(String(r.id))) push(new docx.CommentReference(Number(r.id)), null);
+      continue;
+    }
+    if (r.type === 'math') {
+      if (r.omml) {
+        try {
+          const comp = docx.ImportedXmlComponent.fromXmlString(r.omml);
+          if (comp?.root?.[0]) { push(comp.root[0], null); continue; }
+        } catch {}
+      }
+      if (r.latex) push(new docx.TextRun(r.latex), null);
+      continue;
+    }
     if (r.type === 'image') {
       const type = IMAGE_TYPE[r.mime];
       if (!type || !r.data) continue;
@@ -95,11 +120,11 @@ function buildRuns(runs) {
       size: r.size ? Math.round(Number(r.size) * 2) : undefined,
     }), link);
   }
-  return out.map((x) => (x instanceof docx.TextRun || x instanceof docx.ImageRun ? x : new docx.ExternalHyperlink({ link: x.link, children: x.children })));
+  return out.map((x) => (x?.isLinkGroup ? new docx.ExternalHyperlink({ link: x.link, children: x.children }) : x));
 }
 
 function buildParagraph(b, ctx) {
-  const opts = { children: buildRuns(b.runs) };
+  const opts = { children: buildRuns(b.runs, ctx) };
   if (HEADINGS[b.style]) opts.heading = HEADINGS[b.style];
   if (b.style === 'subtitle') opts.style = 'Subtitle';
   if (ALIGN[b.align]) opts.alignment = ALIGN[b.align];
@@ -157,6 +182,24 @@ function buildTable(b, ctx) {
   return [table];
 }
 
+function buildTextbox(b, ctx) {
+  const inner = buildBlocks(b.blocks, ctx);
+  const bdr = { style: docx.BorderStyle.SINGLE, size: 6, color: 'CBD5E1' };
+  return new docx.Table({
+    width: { size: 9026, type: docx.WidthType.DXA },
+    columnWidths: [9026],
+    layout: docx.TableLayoutType.FIXED,
+    margins: { top: 120, bottom: 120, left: 160, right: 160 },
+    rows: [new docx.TableRow({
+      children: [new docx.TableCell({
+        children: inner.length ? inner : [new docx.Paragraph('')],
+        shading: { type: docx.ShadingType.CLEAR, fill: 'F8FAFC', color: 'auto' },
+        borders: { top: bdr, bottom: bdr, left: bdr, right: bdr },
+      })],
+    })],
+  });
+}
+
 function buildBlocks(blocks, ctx) {
   const out = [];
   for (const b of blocks || []) {
@@ -165,6 +208,9 @@ function buildBlocks(blocks, ctx) {
     else if (b.type === 'table') {
       if (prevTable) out.push(new docx.Paragraph('')); // duas tabelas seguidas se fundiriam no Word
       out.push(...buildTable(b, ctx));
+    } else if (b.type === 'textbox') {
+      if (prevTable) out.push(new docx.Paragraph(''));
+      out.push(buildTextbox(b, ctx));
     } else out.push(buildParagraph(b, ctx));
   }
   // O Word exige um parágrafo depois de uma tabela no fim do documento ou de uma célula.
@@ -232,7 +278,29 @@ async function embeddedFonts(abs) {
 
 async function buildDocx(model, { fonts = [] } = {}) {
   const lists = new Map();
+  const footnoteIds = new Set();
+  for (const fn of model?.footnotes || []) {
+    const id = Number(fn?.id);
+    if (Number.isFinite(id) && id > 0) footnoteIds.add(String(fn.id));
+  }
+  const commentIds = new Set();
+  const commentsList = [];
+  for (const c of model?.comments || []) {
+    const id = Number(c?.id);
+    if (!Number.isFinite(id)) continue;
+    commentIds.add(String(c.id));
+    const dt = c.date ? new Date(c.date) : new Date();
+    commentsList.push({
+      id,
+      author: c.author || 'Lumen',
+      date: Number.isNaN(dt.getTime()) ? new Date() : dt,
+      children: String(c.text || '').split(/\r?\n/).map((line) => new docx.Paragraph(line)),
+    });
+  }
+
   const ctx = {
+    footnoteIds,
+    commentIds,
     listRef(list) {
       const id = `lumen-list-${list.id}`;
       if (!lists.has(id)) lists.set(id, { kind: list.kind, levels: [] });
@@ -242,6 +310,17 @@ async function buildDocx(model, { fonts = [] } = {}) {
       return id;
     },
   };
+
+  const footnotesObj = {};
+  for (const fn of model?.footnotes || []) {
+    const id = Number(fn?.id);
+    if (!Number.isFinite(id) || id <= 0) continue;
+    const fnChildren = buildBlocks(fn.blocks, ctx);
+    footnotesObj[id] = { children: fnChildren.length ? fnChildren : [new docx.Paragraph('')] };
+  }
+
+  const headerChildren = model?.header?.blocks?.length ? buildBlocks(model.header.blocks, ctx) : null;
+  const footerChildren = model?.footer?.blocks?.length ? buildBlocks(model.footer.blocks, ctx) : null;
   const children = buildBlocks(model?.blocks, ctx);
   const p = model?.page;
   const base = model?.base || {};
@@ -249,6 +328,8 @@ async function buildDocx(model, { fonts = [] } = {}) {
   const doc = new docx.Document({
     creator: 'Lumen',
     fonts: fonts.length ? fonts : undefined,
+    footnotes: Object.keys(footnotesObj).length ? footnotesObj : undefined,
+    comments: commentsList.length ? { children: commentsList } : undefined,
     styles: {
       default: { document: { run: { font: base.font || 'Arial', size: Math.round((base.size || 11) * 2) }, paragraph: { spacing: { before: 0, after: 0 } } } },
       // Os títulos levam a formatação nos próprios trechos; os estilos ficam neutros para não somar cor/tamanho.
@@ -265,6 +346,8 @@ async function buildDocx(model, { fonts = [] } = {}) {
           margin: { top: twip(p.top), right: twip(p.right), bottom: twip(p.bottom), left: twip(p.left) },
         },
       } : undefined,
+      headers: headerChildren?.length ? { default: new docx.Header({ children: headerChildren }) } : undefined,
+      footers: footerChildren?.length ? { default: new docx.Footer({ children: footerChildren }) } : undefined,
       children: children.length ? children : [new docx.Paragraph('')],
     }],
   });

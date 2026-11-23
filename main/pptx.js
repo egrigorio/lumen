@@ -2,6 +2,8 @@
 //
 // A leitura (.pptx → modelo) fica em `renderer/js/lib/pptx-read.js`, que roda no renderer lendo as partes
 // do pacote por lumen://zip. Aqui, o renderer manda o modelo de slides e montamos um .pptx válido via JSZip.
+// Quando há um arquivo original (`origZip`), preservamos partes que o editor não edita diretamente
+// (tema, masters, layouts, fontes, gráficos, SmartArt, mídia, transições e animações).
 // Antes da primeira gravação por cima de um arquivo existente nesta execução, guardamos uma cópia do original
 // em `backupDir` (userData/pptx-backups).
 const fs = require('node:fs');
@@ -12,6 +14,11 @@ const JSZip = require('jszip');
 const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
 const NS_P = 'http://schemas.openxmlformats.org/presentationml/2006/main';
+const NS_MC = 'http://schemas.openxmlformats.org/markup-compatibility/2006';
+const NS_P14 = 'http://schemas.microsoft.com/office/powerpoint/2010/main';
+const NS_A14 = 'http://schemas.microsoft.com/office/drawing/2010/main';
+const NS_DGM = 'http://schemas.openxmlformats.org/drawingml/2006/diagram';
+const NS_C = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
 const NS_RELS = 'http://schemas.openxmlformats.org/package/2006/relationships';
 const NS_CT = 'http://schemas.openxmlformats.org/package/2006/content-types';
 
@@ -27,6 +34,7 @@ const REL_OFFICE_DOC = 'http://schemas.openxmlformats.org/officeDocument/2006/re
 const pxEmu = (px) => Math.max(0, Math.round((Number(px) || 0) * 9525));
 const degAng = (deg) => Math.round(((Number(deg) || 0) % 360) * 60000);
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const escRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function parseColor(css) {
   if (!css) return null;
@@ -76,6 +84,17 @@ function lineXml(border) {
   return `<a:ln w="${w}"><a:solidFill>${c || '<a:srgbClr val="000000"/>'}</a:solidFill>${dash}</a:ln>`;
 }
 
+function shadowXml(sh) {
+  if (!sh) return '';
+  const blurRad = Math.max(0, Math.round((Number(sh.blur) || 0) * 9525));
+  const dx = Number(sh.dx) || 0;
+  const dy = Number(sh.dy) || 0;
+  const dist = Math.max(0, Math.round(Math.hypot(dx, dy) * 9525));
+  const dir = Math.round((((Math.atan2(dy, dx) * 180) / Math.PI + 360) % 360) * 60000);
+  const clr = srgbXml(sh.color) || '<a:srgbClr val="000000"><a:alpha val="35000"/></a:srgbClr>';
+  return `<a:effectLst><a:outerShdw blurRad="${blurRad}" dist="${dist}" dir="${dir}">${clr}</a:outerShdw></a:effectLst>`;
+}
+
 const MIME_EXT = {
   'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg',
   'image/gif': 'gif', 'image/bmp': 'bmp', 'image/webp': 'webp', 'image/svg+xml': 'svg',
@@ -112,6 +131,12 @@ function paragraphXml(para, addRel) {
 
   const runsXml = (para.runs || []).map((r) => {
     if (r.type === 'break') return '<a:br/>';
+    if (r.type === 'math') {
+      if (r.omml) {
+        return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice Requires="a14" xmlns:a14="${NS_A14}"><a14:m>${r.omml}</a14:m></mc:Choice><mc:Fallback><a:r><a:rPr lang="pt-BR"/><a:t>${esc(r.latex || '')}</a:t></a:r></mc:Fallback></mc:AlternateContent>`;
+      }
+      return r.latex ? `<a:r><a:rPr lang="pt-BR"/><a:t>${esc(r.latex)}</a:t></a:r>` : '';
+    }
     const text = String(r.text ?? '');
     if (!text) return '';
     const attrs = ['lang="pt-BR"'];
@@ -152,6 +177,7 @@ function paragraphXml(para, addRel) {
 function shapeXml(el, id, addRel) {
   const rot = el.rot ? ` rot="${degAng(el.rot)}"` : '';
   const geom = esc(el.shape || 'rect');
+  const geomXml = el.origGeomXml || `<a:prstGeom prst="${geom}"><a:avLst/></a:prstGeom>`;
   const anchor = { top: 't', middle: 'ctr', bottom: 'b' }[el.valign] || 't';
   const paras = (el.paragraphs?.length ? el.paragraphs : [{ runs: [] }]).map((p) => paragraphXml(p, addRel)).join('');
   return `<p:sp>
@@ -162,9 +188,10 @@ function shapeXml(el, id, addRel) {
     </p:nvSpPr>
     <p:spPr>
       <a:xfrm${rot}><a:off x="${pxEmu(el.x)}" y="${pxEmu(el.y)}"/><a:ext cx="${pxEmu(el.w)}" cy="${pxEmu(el.h)}"/></a:xfrm>
-      <a:prstGeom prst="${geom}"><a:avLst/></a:prstGeom>
+      ${geomXml}
       ${fillXml(el.fill)}
       ${lineXml(el.border)}
+      ${shadowXml(el.shadow)}
     </p:spPr>
     <p:txBody>
       <a:bodyPr wrap="square" anchor="${anchor}" lIns="91440" tIns="45720" rIns="91440" bIns="45720"/>
@@ -193,6 +220,7 @@ function imageXml(el, id, addMedia, addRel) {
     <p:spPr>
       <a:xfrm${rot}><a:off x="${pxEmu(el.x)}" y="${pxEmu(el.y)}"/><a:ext cx="${pxEmu(el.w)}" cy="${pxEmu(el.h)}"/></a:xfrm>
       <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+      ${shadowXml(el.shadow)}
     </p:spPr>
   </p:pic>`;
 }
@@ -305,9 +333,37 @@ function notesSlideXml(notes) {
 
 function relsXml(rels) {
   const items = rels.map((r) =>
-    `<Relationship Id="${r.id}" Type="${r.type}" Target="${esc(r.target)}"${r.external ? ' TargetMode="External"' : ''}/>`).join('');
+    `<Relationship Id="${esc(r.id)}" Type="${esc(r.type)}" Target="${esc(r.target)}"${r.external ? ' TargetMode="External"' : ''}/>`).join('');
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="${NS_RELS}">${items}</Relationships>`;
+}
+
+function parseRelsXml(xml) {
+  const list = [];
+  for (const [tag] of String(xml || '').matchAll(/<Relationship\b[^>]*>/g)) {
+    const id = /Id="([^"]+)"/.exec(tag)?.[1];
+    const type = /Type="([^"]+)"/.exec(tag)?.[1];
+    const target = /Target="([^"]+)"/.exec(tag)?.[1];
+    const external = /TargetMode="External"/i.test(tag);
+    if (id && type && target) list.push({ id, type, target, external });
+  }
+  return list;
+}
+
+function parseOrigContentTypes(xml) {
+  const defaults = new Map();
+  const overrides = new Map();
+  for (const [tag] of String(xml || '').matchAll(/<Default\b[^>]*>/g)) {
+    const ext = /Extension="([^"]+)"/.exec(tag)?.[1]?.toLowerCase();
+    const ct = /ContentType="([^"]+)"/.exec(tag)?.[1];
+    if (ext && ct) defaults.set(ext, ct);
+  }
+  for (const [tag] of String(xml || '').matchAll(/<Override\b[^>]*>/g)) {
+    const part = /PartName="\/?([^"]+)"/.exec(tag)?.[1];
+    const ct = /ContentType="([^"]+)"/.exec(tag)?.[1];
+    if (part && ct) overrides.set(part, ct);
+  }
+  return { defaults, overrides };
 }
 
 function themeXml(theme) {
@@ -392,61 +448,208 @@ function emptyModel() {
   };
 }
 
-async function buildPptx(model) {
+function inferContentType(part) {
+  if (/^ppt\/slideMasters\/.+\.xml$/i.test(part)) return 'application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml';
+  if (/^ppt\/slideLayouts\/.+\.xml$/i.test(part)) return 'application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml';
+  if (/^ppt\/theme\/.+\.xml$/i.test(part)) return 'application/vnd.openxmlformats-officedocument.theme+xml';
+  if (/^ppt\/charts\/chart\d+\.xml$/i.test(part)) return 'application/vnd.openxmlformats-officedocument.drawingml.chart+xml';
+  if (/^ppt\/charts\/colors\d+\.xml$/i.test(part)) return 'application/vnd.ms-office.chartcolorstyle+xml';
+  if (/^ppt\/charts\/style\d+\.xml$/i.test(part)) return 'application/vnd.ms-office.chartstyle+xml';
+  if (/^ppt\/diagrams\/data\d+\.xml$/i.test(part)) return 'application/vnd.openxmlformats-officedocument.drawingml.diagramData+xml';
+  if (/^ppt\/diagrams\/layout\d+\.xml$/i.test(part)) return 'application/vnd.openxmlformats-officedocument.drawingml.diagramLayout+xml';
+  if (/^ppt\/diagrams\/quickStyle\d+\.xml$/i.test(part)) return 'application/vnd.openxmlformats-officedocument.drawingml.diagramStyle+xml';
+  if (/^ppt\/diagrams\/colors\d+\.xml$/i.test(part)) return 'application/vnd.openxmlformats-officedocument.drawingml.diagramColors+xml';
+  if (/^ppt\/diagrams\/drawing\d+\.xml$/i.test(part)) return 'application/vnd.ms-office.drawingml.diagramDrawing+xml';
+  return null;
+}
+
+function updatePreservedXfrm(xml, el, id) {
+  let out = String(xml || '');
+  out = out.replace(/<p:cNvPr\b([^>]*?)id="[^"]*"/, `<p:cNvPr$1id="${id}"`);
+  out = out.replace(/<a:off\b[^>]*\/>/, `<a:off x="${pxEmu(el.x)}" y="${pxEmu(el.y)}"/>`);
+  out = out.replace(/<a:ext\b[^>]*\/>/, `<a:ext cx="${pxEmu(el.w)}" cy="${pxEmu(el.h)}"/>`);
+  return out;
+}
+
+async function buildPptx(model, { origZip = null } = {}) {
   const m = model && Array.isArray(model.slides) && model.slides.length ? model : emptyModel();
   const width = Math.max(320, Number(m.slideSize?.width) || 960);
   const height = Math.max(240, Number(m.slideSize?.height) || 540);
   const zip = new JSZip();
 
+  const defaultMimes = {
+    rels: 'application/vnd.openxmlformats-package.relationships+xml',
+    xml: 'application/xml',
+    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp', svg: 'image/svg+xml',
+    mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm',
+    mp3: 'audio/mpeg', wav: 'audio/wav', m4a: 'audio/mp4', ogg: 'audio/ogg', flac: 'audio/flac',
+    fntdata: 'application/x-fontdata', odttf: 'application/vnd.openxmlformats-officedocument.obfuscatedFont',
+    ttf: 'font/ttf', otf: 'font/otf', woff: 'font/woff', woff2: 'font/woff2',
+    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', bin: 'application/octet-stream',
+  };
+  const ctDefaultsSet = new Set(['rels', 'xml']);
+  const ctOverrides = new Map([
+    ['ppt/presentation.xml', 'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml'],
+  ]);
+
+  const origCt = origZip?.file('[Content_Types].xml')
+    ? parseOrigContentTypes(await origZip.file('[Content_Types].xml').async('string'))
+    : { defaults: new Map(), overrides: new Map() };
+
+  const copiedParts = new Set();
+  async function copyPartTree(part) {
+    if (!origZip || !part) return false;
+    const norm = path.posix.normalize(part.replace(/^\/+/, ''));
+    if (copiedParts.has(norm)) return true;
+    const file = origZip.file(norm);
+    if (!file) return false;
+    copiedParts.add(norm);
+    zip.file(norm, await file.async('nodebuffer'));
+
+    const ext = path.posix.extname(norm).slice(1).toLowerCase();
+    if (ext) {
+      if (!defaultMimes[ext] && origCt.defaults.has(ext)) defaultMimes[ext] = origCt.defaults.get(ext);
+      ctDefaultsSet.add(ext);
+    }
+    const ov = origCt.overrides.get(norm) || inferContentType(norm);
+    if (ov) ctOverrides.set(norm, ov);
+
+    const relsPart = norm.replace(/(^|\/)([^/]+)$/, '$1_rels/$2.rels');
+    const rf = origZip.file(relsPart);
+    if (rf) {
+      const rXml = await rf.async('string');
+      zip.file(relsPart, rXml);
+      for (const r of parseRelsXml(rXml)) {
+        if (r.external) continue;
+        const target = r.target.startsWith('/') ? r.target.slice(1) : path.posix.normalize(path.posix.join(path.posix.dirname(norm), r.target));
+        await copyPartTree(target);
+      }
+    }
+    return true;
+  }
+
+  // Preserva tema, slideMasters, slideLayouts e fontes do arquivo original quando disponíveis.
+  let presRels = [];
+  let sldMasterIdLstXml = '<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>';
+  let notesMasterIdLstXml = '';
+  let embeddedFontLstXml = '';
+  let hasPreservedMasters = false;
+
+  if (origZip?.file('ppt/presentation.xml') && origZip?.file('ppt/_rels/presentation.xml.rels')) {
+    const origPresXml = await origZip.file('ppt/presentation.xml').async('string');
+    const origPresRels = parseRelsXml(await origZip.file('ppt/_rels/presentation.xml.rels').async('string'));
+    const keptRels = origPresRels.filter((r) => r.type !== REL_SLIDE && !r.type.endsWith('/slide'));
+    for (const r of keptRels) {
+      if (!r.external) {
+        const absTarget = r.target.startsWith('/') ? r.target.slice(1) : path.posix.normalize(path.posix.join('ppt', r.target));
+        await copyPartTree(absTarget);
+      }
+      presRels.push(r);
+    }
+    const mLst = /<p:sldMasterIdLst\b[^>]*>[\s\S]*?<\/p:sldMasterIdLst>/.exec(origPresXml);
+    const lParts = Object.keys(zip.files).filter((f) => /^ppt\/slideLayouts\/.+\.xml$/i.test(f));
+    if (mLst && lParts.length) {
+      sldMasterIdLstXml = mLst[0];
+      hasPreservedMasters = true;
+      const nLst = /<p:notesMasterIdLst\b[^>]*>[\s\S]*?<\/p:notesMasterIdLst>/.exec(origPresXml);
+      if (nLst) notesMasterIdLstXml = nLst[0];
+      const fLst = /<p:embeddedFontLst\b[^>]*>[\s\S]*?<\/p:embeddedFontLst>/.exec(origPresXml);
+      if (fLst) embeddedFontLstXml = fLst[0];
+    } else {
+      presRels = [];
+    }
+  }
+
+  if (!hasPreservedMasters) {
+    ctOverrides.set('ppt/slideMasters/slideMaster1.xml', 'application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml');
+    ctOverrides.set('ppt/slideLayouts/slideLayout1.xml', 'application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml');
+    ctOverrides.set('ppt/theme/theme1.xml', 'application/vnd.openxmlformats-officedocument.theme+xml');
+    presRels = [
+      { id: 'rId1', type: REL_MASTER, target: 'slideMasters/slideMaster1.xml' },
+      { id: 'rId2', type: REL_THEME, target: 'theme/theme1.xml' },
+    ];
+    zip.file('ppt/theme/theme1.xml', themeXml(m.theme));
+    zip.file('ppt/slideMasters/slideMaster1.xml', SLIDE_MASTER_XML);
+    zip.file('ppt/slideMasters/_rels/slideMaster1.xml.rels', relsXml([
+      { id: 'rId1', type: REL_LAYOUT, target: '../slideLayouts/slideLayout1.xml' },
+      { id: 'rId2', type: REL_THEME, target: '../theme/theme1.xml' },
+    ]));
+    zip.file('ppt/slideLayouts/slideLayout1.xml', SLIDE_LAYOUT_XML);
+    zip.file('ppt/slideLayouts/_rels/slideLayout1.xml.rels', relsXml([
+      { id: 'rId1', type: REL_MASTER, target: '../slideMasters/slideMaster1.xml' },
+    ]));
+  }
+
   let mediaSeq = 0;
-  const mediaExts = new Set();
   const addMedia = (ext, buf) => {
-    const name = `image${++mediaSeq}.${ext}`;
-    mediaExts.add(ext);
+    let name;
+    do { name = `image${++mediaSeq}.${ext}`; } while (zip.file(`ppt/media/${name}`));
+    ctDefaultsSet.add(ext);
     zip.file(`ppt/media/${name}`, buf);
     return name;
   };
 
-  const ctOverrides = [
-    ['ppt/presentation.xml', 'application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml'],
-    ['ppt/slideMasters/slideMaster1.xml', 'application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml'],
-    ['ppt/slideLayouts/slideLayout1.xml', 'application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml'],
-    ['ppt/theme/theme1.xml', 'application/vnd.openxmlformats-officedocument.theme+xml'],
-  ];
-
-  const presRels = [
-    { id: 'rId1', type: REL_MASTER, target: 'slideMasters/slideMaster1.xml' },
-    { id: 'rId2', type: REL_THEME, target: 'theme/theme1.xml' },
-  ];
+  let presRidSeq = Math.max(2, ...presRels.map((r) => Number(/\d+/.exec(r.id)?.[0] || 0)));
+  const fallbackLayoutPart = Object.keys(zip.files).find((f) => /^ppt\/slideLayouts\/.+\.xml$/i.test(f)) || 'ppt/slideLayouts/slideLayout1.xml';
   const sldIdEntries = [];
 
-  m.slides.forEach((slide, idx) => {
+  for (let idx = 0; idx < m.slides.length; idx++) {
+    const slide = m.slides[idx];
     const n = idx + 1;
-    const presRid = `rId${idx + 3}`;
+    const presRid = `rId${++presRidSeq}`;
     presRels.push({ id: presRid, type: REL_SLIDE, target: `slides/slide${n}.xml` });
     sldIdEntries.push(`<p:sldId id="${256 + idx}" r:id="${presRid}"/>`);
-    ctOverrides.push([`ppt/slides/slide${n}.xml`, 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml']);
+    ctOverrides.set(`ppt/slides/slide${n}.xml`, 'application/vnd.openxmlformats-officedocument.presentationml.slide+xml');
 
-    const slideRels = [{ id: 'rId1', type: REL_LAYOUT, target: '../slideLayouts/slideLayout1.xml' }];
+    const layoutPart = slide.origLayoutPart && zip.file(slide.origLayoutPart) ? slide.origLayoutPart : fallbackLayoutPart;
+    const layoutTarget = path.posix.relative('ppt/slides', layoutPart);
+    const slideRels = [{ id: 'rId1', type: REL_LAYOUT, target: layoutTarget }];
     let relSeq = 1;
-    const addRel = (type, target, external = false) => {
-      const id = `rId${++relSeq}`;
+    const usedRids = new Set(['rId1']);
+    const addRel = (type, target, external = false, preferredId = null) => {
+      let id = preferredId && !usedRids.has(preferredId) ? preferredId : null;
+      if (!id) {
+        do { id = `rId${++relSeq}`; } while (usedRids.has(id));
+      }
+      usedRids.add(id);
       slideRels.push({ id, type, target, external });
       return id;
     };
 
     const bg = slideBgXml(slide.background, addMedia, addRel);
     let shapeSeq = 1;
-    const body = (slide.elements || []).map((el) => {
+    const bodyParts = [];
+    for (const el of slide.elements || []) {
       const id = ++shapeSeq;
-      if (el.type === 'image') return imageXml(el, id, addMedia, addRel);
-      if (el.type === 'table') return tableXml(el, id, addRel);
-      return shapeXml(el, id, addRel);
-    }).join('');
+      if ((el.type === 'chart' || el.type === 'smartart' || el.type === 'media') && el.origXml && origZip) {
+        if (el.drawingPart) await copyPartTree(el.drawingPart);
+        const remaps = [];
+        for (const [oldRid, info] of Object.entries(el.origRels || {})) {
+          if (!info?.target) continue;
+          let relTarget = info.target;
+          if (!info.external) {
+            await copyPartTree(info.target);
+            relTarget = path.posix.relative('ppt/slides', info.target);
+          }
+          const newRid = addRel(info.type, relTarget, Boolean(info.external), oldRid);
+          if (newRid !== oldRid) remaps.push([oldRid, newRid]);
+        }
+        let xml = updatePreservedXfrm(el.origXml, el, id);
+        for (const [oldRid, newRid] of remaps) {
+          xml = xml.replace(new RegExp(`="${escRe(oldRid)}"`, 'g'), `="${newRid}"`);
+        }
+        bodyParts.push(xml);
+        continue;
+      }
+      if (el.type === 'image') bodyParts.push(imageXml(el, id, addMedia, addRel));
+      else if (el.type === 'table') bodyParts.push(tableXml(el, id, addRel));
+      else if (el.type === 'shape') bodyParts.push(shapeXml(el, id, addRel));
+    }
+    const body = bodyParts.join('');
 
     if (slide.notes && String(slide.notes).trim()) {
       addRel(REL_NOTES, `../notesSlides/notesSlide${n}.xml`, false);
-      ctOverrides.push([`ppt/notesSlides/notesSlide${n}.xml`, 'application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml']);
+      ctOverrides.set(`ppt/notesSlides/notesSlide${n}.xml`, 'application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml');
       zip.file(`ppt/notesSlides/notesSlide${n}.xml`, notesSlideXml(slide.notes));
       zip.file(`ppt/notesSlides/_rels/notesSlide${n}.xml.rels`, relsXml([
         { id: 'rId1', type: REL_SLIDE, target: `../slides/slide${n}.xml` },
@@ -454,7 +657,7 @@ async function buildPptx(model) {
     }
 
     const slideXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
+<p:sld xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}" xmlns:mc="${NS_MC}" xmlns:p14="${NS_P14}" xmlns:a14="${NS_A14}" xmlns:dgm="${NS_DGM}" xmlns:c="${NS_C}">
   <p:cSld>
     ${bg}
     <p:spTree>
@@ -463,27 +666,26 @@ async function buildPptx(model) {
       ${body}
     </p:spTree>
   </p:cSld>
+  ${slide.transitionXml || ''}
+  ${slide.timingXml || ''}
 </p:sld>`;
 
     zip.file(`ppt/slides/slide${n}.xml`, slideXml);
     zip.file(`ppt/slides/_rels/slide${n}.xml.rels`, relsXml(slideRels));
-  });
+  }
 
   const presentationXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:presentation xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}" saveSubsetFonts="1">
-  <p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>
+  ${sldMasterIdLstXml}
+  ${notesMasterIdLstXml}
   <p:sldIdLst>${sldIdEntries.join('')}</p:sldIdLst>
   <p:sldSz cx="${pxEmu(width)}" cy="${pxEmu(height)}"/>
   <p:notesSz cx="6858000" cy="9144000"/>
+  ${embeddedFontLstXml}
 </p:presentation>`;
 
-  const defaultMimes = {
-    rels: 'application/vnd.openxmlformats-package.relationships+xml',
-    xml: 'application/xml',
-    png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp', webp: 'image/webp', svg: 'image/svg+xml',
-  };
-  const ctDefaults = ['rels', 'xml', ...mediaExts].map((ext) => `<Default Extension="${ext}" ContentType="${defaultMimes[ext] || 'application/octet-stream'}"/>`).join('');
-  const ctParts = ctOverrides.map(([part, type]) => `<Override PartName="/${part}" ContentType="${type}"/>`).join('');
+  const ctDefaults = [...ctDefaultsSet].map((ext) => `<Default Extension="${ext}" ContentType="${defaultMimes[ext] || 'application/octet-stream'}"/>`).join('');
+  const ctParts = [...ctOverrides.entries()].map(([part, type]) => `<Override PartName="/${part}" ContentType="${type}"/>`).join('');
   const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="${NS_CT}">${ctDefaults}${ctParts}</Types>`;
 
@@ -491,16 +693,6 @@ async function buildPptx(model) {
   zip.file('_rels/.rels', relsXml([{ id: 'rId1', type: REL_OFFICE_DOC, target: 'ppt/presentation.xml' }]));
   zip.file('ppt/presentation.xml', presentationXml);
   zip.file('ppt/_rels/presentation.xml.rels', relsXml(presRels));
-  zip.file('ppt/theme/theme1.xml', themeXml(m.theme));
-  zip.file('ppt/slideMasters/slideMaster1.xml', SLIDE_MASTER_XML);
-  zip.file('ppt/slideMasters/_rels/slideMaster1.xml.rels', relsXml([
-    { id: 'rId1', type: REL_LAYOUT, target: '../slideLayouts/slideLayout1.xml' },
-    { id: 'rId2', type: REL_THEME, target: '../theme/theme1.xml' },
-  ]));
-  zip.file('ppt/slideLayouts/slideLayout1.xml', SLIDE_LAYOUT_XML);
-  zip.file('ppt/slideLayouts/_rels/slideLayout1.xml.rels', relsXml([
-    { id: 'rId1', type: REL_MASTER, target: '../slideMasters/slideMaster1.xml' },
-  ]));
 
   return zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
 }
@@ -508,9 +700,14 @@ async function buildPptx(model) {
 // Grava de forma atômica. Antes da primeira gravação de um arquivo que já existia nesta execução,
 // guarda uma cópia do original em `backupDir`.
 const backedUp = new Set();
-async function writePptx(abs, model, { backupDir } = {}) {
+async function writePptx(abs, model, { backupDir, sourcePath } = {}) {
   if (!/\.pptx$/i.test(abs)) throw new Error('Só é possível salvar arquivos .pptx.');
-  const buffer = await buildPptx(model);
+  let origZip = null;
+  const srcFile = sourcePath && fs.existsSync(sourcePath) ? sourcePath : fs.existsSync(abs) ? abs : null;
+  if (srcFile) {
+    try { origZip = await JSZip.loadAsync(await fsp.readFile(srcFile)); } catch {}
+  }
+  const buffer = await buildPptx(model, { origZip });
   if (backupDir && !backedUp.has(abs) && fs.existsSync(abs)) {
     await fsp.mkdir(backupDir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');

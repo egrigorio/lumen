@@ -254,6 +254,12 @@ function renderTabs() {
 function applyLayout() {
   const hasFile = Boolean(focusedEntry());
   document.body.classList.toggle('sidebar-hidden', ui.sidebarHidden);
+  // Alternar barra lateral, voltar e avançar ficam no topo da barra lateral (ao lado dos semáforos);
+  // com ela oculta, voltam para o começo da barra de abas.
+  const navHost = ui.sidebarHidden ? els.toolbar : els.sidebar.querySelector('.side-drag');
+  if (navHost && els.navGroup.parentNode !== navHost) {
+    if (navHost === els.toolbar) els.toolbar.prepend(els.navGroup); else navHost.append(els.navGroup);
+  }
   document.body.classList.toggle('inspector-hidden', ui.inspectorHidden || !hasFile);
   document.body.classList.toggle('split', Boolean(ui.split));
   els.inspectorToggle.hidden = !hasFile;
@@ -515,10 +521,11 @@ async function main() {
   els.update = h('button', { class: 'update-chip', hidden: true, onClick: applyUpdate }, ico('refresh', 13), h('span', { class: 'update-label' }, 'Reiniciar para atualizar'));
   els.inspectorToggle = h('button', { class: 'icon-btn', title: 'Inspetor (⌥⌘I)', 'aria-label': 'Mostrar ou ocultar inspetor', onClick: toggleInspector }, ico('sidebar', 16, 'flip'));
   els.inspector = h('aside', { id: 'inspector', 'aria-label': 'Inspetor' });
-  const toolbar = h('header', { id: 'toolbar' },
-    h('div', { class: 'toolbar-left' },
-      h('button', { class: 'icon-btn', title: 'Barra lateral (⌘\\)', 'aria-label': 'Mostrar ou ocultar barra lateral', onClick: toggleSidebar }, ico('sidebar', 16)),
-      els.back, els.forward),
+  els.navGroup = h('div', { class: 'toolbar-left' },
+    h('button', { class: 'icon-btn', title: 'Barra lateral (⌘\\)', 'aria-label': 'Mostrar ou ocultar barra lateral', onClick: toggleSidebar }, ico('sidebar', 16)),
+    els.back, els.forward);
+  const toolbar = els.toolbar = h('header', { id: 'toolbar' },
+    els.navGroup,
     els.title, els.tabs,
     h('div', { class: 'toolbar-right' },
       els.update,
@@ -529,6 +536,7 @@ async function main() {
 
   setupTabDnd();
   await initSidebar(els.sidebar);
+  applyLayout();
   await initStudyFiles();
   // Abas de arquivos que deixaram de existir são descartadas.
   if (store.state.index.length) ui.tabs = ui.tabs.filter((p) => store.state.index.includes(p));

@@ -78,7 +78,7 @@ const marked = new Marked({
 });
 
 const PURIFY = {
-  ADD_ATTR: ['target', 'data-wikilink'],
+  ADD_ATTR: ['target', 'data-wikilink', 'data-src-start', 'data-src-end'],
   FORBID_TAGS: ['style', 'form', 'input', 'button', 'iframe', 'object', 'embed'],
   FORBID_ATTR: ['style'],
 };
@@ -100,11 +100,51 @@ function stripFrontmatter(src) {
   return src.replace(/^---\n[\s\S]*?\n---\n?/, '');
 }
 
+function renderWithLineMap(text, fmOffset) {
+  const tokens = marked.lexer(text);
+  let line = fmOffset + 1;
+  const parts = [];
+  for (const token of tokens) {
+    const start = line;
+    const trimmed = token.raw.replace(/\n+$/, '');
+    const span = trimmed ? trimmed.split('\n').length : 1;
+    const end = start + span - 1;
+    line += token.raw.split('\n').length - 1;
+    if (token.type === 'space' || token.type === 'def') continue;
+    const chunk = [token];
+    chunk.links = tokens.links;
+    const frag = document.createElement('template');
+    frag.innerHTML = marked.parser(chunk);
+    for (const el of frag.content.children) {
+      el.setAttribute('data-src-start', String(start));
+      el.setAttribute('data-src-end', String(end));
+      if (token.type === 'list' && token.items?.length && (el.tagName === 'UL' || el.tagName === 'OL')) {
+        let il = start;
+        const lis = [...el.children].filter((c) => c.tagName === 'LI');
+        token.items.forEach((it, idx) => {
+          const itTrim = it.raw.replace(/\n+$/, '');
+          const itEnd = il + (itTrim ? itTrim.split('\n').length : 1) - 1;
+          if (lis[idx]) {
+            lis[idx].setAttribute('data-src-start', String(il));
+            lis[idx].setAttribute('data-src-end', String(itEnd));
+          }
+          il += it.raw.split('\n').length - 1;
+        });
+      }
+    }
+    parts.push(frag.innerHTML);
+  }
+  return parts.join('');
+}
+
 // Devolve HTML já sanitizado. `path` (da nota) resolve imagens e links relativos.
-export function renderMarkdown(src, { path = null, inline = false } = {}) {
-  const text = stripFrontmatter(src || '');
+export function renderMarkdown(src, { path = null, inline = false, lineMap = false } = {}) {
+  const norm = String(src || '').replace(/\r\n?/g, '\n');
+  const fm = !inline ? /^---\n[\s\S]*?\n---\n?/.exec(norm) : null;
+  const fmOffset = fm ? fm[0].split('\n').length - 1 : 0;
+  const text = fm ? norm.slice(fm[0].length) : stripFrontmatter(norm);
   // Checkboxes de listas de tarefas são <input>; trocamos por marcadores inertes antes de sanitizar.
-  let html = inline ? marked.parseInline(text) : marked.parse(text);
+  let html = inline ? marked.parseInline(text) : lineMap ? renderWithLineMap(text, fmOffset) : marked.parse(text);
   html = html.replace(/<input[^>]*type="checkbox"[^>]*>/g, (m) => `<span class="task-box ${/checked/.test(m) ? 'done' : ''}"></span>`);
   // KaTeX usa atributos style para posicionar; o resto do documento não precisa deles.
   const tpl = document.createElement('template');

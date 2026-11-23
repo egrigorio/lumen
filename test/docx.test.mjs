@@ -10,6 +10,7 @@ import { nodeIo } from './docx-io.mjs';
 const require = createRequire(import.meta.url);
 const { writeDocx } = require('../main/docx.js');
 const d = require('docx');
+const JSZip = require('jszip');
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-docx-'));
@@ -138,6 +139,172 @@ test('fontes embutidas continuam no arquivo depois de salvar', async () => {
   const { fonts } = await docxToHtml(io);
   assert.equal(fonts.length, 1);
   assert.equal(fonts[0].family, 'Play');
-  const bytes = await (await import('jszip')).default.loadAsync(fs.readFileSync(file)).then((z) => z.file(fonts[0].part).async('uint8array'));
+  const bytes = await JSZip.loadAsync(fs.readFileSync(file)).then((z) => z.file(fonts[0].part).async('uint8array'));
   assert.deepEqual([...deobfuscateFont(bytes, fonts[0].key)], [...data]);
+});
+
+test('ida e volta: cabeçalho, rodapé, notas de rodapé, comentários e imagem redimensionada', async () => {
+  const file = path.join(tmp(), 'completo.docx');
+  const model = {
+    header: { blocks: [{ type: 'paragraph', runs: [{ text: 'Cálculo III — Lista 2' }] }] },
+    footer: { blocks: [{ type: 'paragraph', align: 'right', runs: [{ text: 'Universidade Federal' }] }] },
+    footnotes: [{ id: '1', blocks: [{ type: 'paragraph', runs: [{ text: 'Conforme teorema de Stokes.' }] }] }],
+    comments: [{ id: '0', author: 'Prof. Ana', date: '2026-03-10T12:00:00.000Z', text: 'Revisar o sinal aqui.' }],
+    blocks: [
+      {
+        type: 'paragraph',
+        runs: [
+          { type: 'commentStart', id: '0' },
+          { text: 'Fluxo do campo' },
+          { type: 'commentEnd', id: '0' },
+          { type: 'commentRef', id: '0' },
+          { type: 'footnoteRef', id: '1' },
+        ],
+      },
+      { type: 'paragraph', runs: [{ type: 'image', data: PNG, mime: 'image/png', width: 240, height: 120 }] },
+    ],
+  };
+  await writeDocx(file, model);
+  const res = await read(file);
+
+  assert.ok(res.header?.html);
+  assert.match(res.header.html, /Cálculo III — Lista 2/);
+  assert.ok(res.footer?.html);
+  assert.match(res.footer.html, /Universidade Federal/);
+  assert.equal(res.footnotes.length, 1);
+  assert.equal(res.footnotes[0].id, '1');
+  assert.match(res.footnotes[0].html, /Conforme teorema de Stokes\./);
+  assert.equal(res.comments.length, 1);
+  assert.equal(res.comments[0].author, 'Prof. Ana');
+  assert.equal(res.comments[0].text, 'Revisar o sinal aqui.');
+  assert.match(res.html, /class="docx-comment-hl" data-comment-id="0"[^>]*>Fluxo do campo<\/span>/);
+  assert.match(res.html, /class="docx-comment-ref" data-comment-id="0"/);
+  assert.match(res.html, /class="docx-fn-ref" data-fn-id="1"[^>]*>1<\/sup>/);
+  assert.match(res.html, /width="240" height="120"/);
+  assert.equal(res.warnings.length, 0);
+});
+
+test('lê estilos condicionais de tabela (tblStylePr: firstRow, band1Horz, band2Horz, firstCol)', async () => {
+  const file = path.join(tmp(), 'tblstyle.docx');
+  const doc = new d.Document({ sections: [{ children: [new d.Paragraph('x')] }] });
+  const buf = await d.Packer.toBuffer(doc);
+  const zip = await JSZip.loadAsync(buf);
+
+  const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>
+  <w:style w:type="table" w:styleId="GradeAzul">
+    <w:name w:val="GradeAzul"/>
+    <w:tblPr>
+      <w:tblBorders>
+        <w:top w:val="single" w:sz="4" w:color="CBD5E1"/>
+        <w:bottom w:val="single" w:sz="4" w:color="CBD5E1"/>
+        <w:insideH w:val="single" w:sz="4" w:color="CBD5E1"/>
+        <w:insideV w:val="single" w:sz="4" w:color="CBD5E1"/>
+      </w:tblBorders>
+    </w:tblPr>
+    <w:tblStylePr w:type="firstRow">
+      <w:rPr><w:b/><w:color w:val="FFFFFF"/></w:rPr>
+      <w:tcPr><w:shd w:val="clear" w:fill="1E40AF"/></w:tcPr>
+    </w:tblStylePr>
+    <w:tblStylePr w:type="band1Horz">
+      <w:tcPr><w:shd w:val="clear" w:fill="EFF6FF"/></w:tcPr>
+    </w:tblStylePr>
+    <w:tblStylePr w:type="band2Horz">
+      <w:tcPr><w:shd w:val="clear" w:fill="FFFFFF"/></w:tcPr>
+    </w:tblStylePr>
+    <w:tblStylePr w:type="firstCol">
+      <w:rPr><w:b/></w:rPr>
+      <w:tcPr><w:shd w:val="clear" w:fill="DBEAFE"/></w:tcPr>
+    </w:tblStylePr>
+  </w:style>
+</w:styles>`;
+
+  const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:tbl>
+      <w:tblPr>
+        <w:tblStyle w:val="GradeAzul"/>
+        <w:tblLook w:firstRow="1" w:firstColumn="1" w:noHBand="0" w:noVBand="1"/>
+      </w:tblPr>
+      <w:tblGrid><w:gridCol w:w="2400"/><w:gridCol w:w="2400"/></w:tblGrid>
+      <w:tr><w:tc><w:p><w:r><w:t>Cabeçalho</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Valor</w:t></w:r></w:p></w:tc></w:tr>
+      <w:tr><w:tc><w:p><w:r><w:t>Col1</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Banda 1</w:t></w:r></w:p></w:tc></w:tr>
+      <w:tr><w:tc><w:p><w:r><w:t>Col1b</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Banda 2</w:t></w:r></w:p></w:tc></w:tr>
+    </w:tbl>
+    <w:sectPr/>
+  </w:body>
+</w:document>`;
+
+  zip.file('word/styles.xml', stylesXml);
+  zip.file('word/document.xml', docXml);
+  fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }));
+
+  const { html } = await read(file);
+  assert.match(html, /background-color:#1e40af[^>]*><p[^>]*color:#ffffff;font-weight:700[^>]*>Cabeçalho<\/p>/);
+  assert.match(html, /background-color:#dbeafe[^>]*><p[^>]*font-weight:700[^>]*>Col1<\/p>/);
+  assert.match(html, /background-color:#eff6ff[^>]*><p[^>]*>Banda 1<\/p>/);
+  assert.match(html, /background-color:#ffffff[^>]*><p[^>]*>Banda 2<\/p>/);
+});
+
+test('lê caixas de texto (txbxContent) sem duplicar AlternateContent e preserva no round-trip', async () => {
+  const file = path.join(tmp(), 'textbox.docx');
+  const doc = new d.Document({ sections: [{ children: [new d.Paragraph('base')] }] });
+  const zip = await JSZip.loadAsync(await d.Packer.toBuffer(doc));
+
+  const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+  xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+  xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"
+  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+  xmlns:v="urn:schemas-microsoft-com:vml">
+  <w:body>
+    <w:p>
+      <w:r>
+        <mc:AlternateContent>
+          <mc:Choice Requires="wps">
+            <w:drawing>
+              <wps:wsp>
+                <wps:spPr><a:solidFill><a:srgbClr val="EFF6FF"/></a:solidFill></wps:spPr>
+                <wps:txbx><w:txbxContent><w:p><w:r><w:t>Observação importante</w:t></w:r></w:p></w:txbxContent></wps:txbx>
+              </wps:wsp>
+            </w:drawing>
+          </mc:Choice>
+          <mc:Fallback>
+            <w:pict><v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>Duplicado VML</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict>
+          </mc:Fallback>
+        </mc:AlternateContent>
+      </w:r>
+    </w:p>
+    <w:sectPr/>
+  </w:body>
+</w:document>`;
+
+  zip.file('word/document.xml', docXml);
+  fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }));
+
+  const res = await read(file);
+  assert.match(res.html, /<div class="docx-textbox"[^>]*background-color:#eff6ff[^>]*><p[^>]*>Observação importante<\/p><\/div>/);
+  assert.doesNotMatch(res.html, /Duplicado VML/);
+  assert.ok(!res.warnings.includes('caixas de texto'));
+
+  const outFile = path.join(tmp(), 'textbox-rt.docx');
+  await writeDocx(outFile, {
+    blocks: [{ type: 'textbox', blocks: [{ type: 'paragraph', runs: [{ text: 'Observação importante' }] }] }],
+  });
+  const rt = await read(outFile);
+  assert.match(rt.html, /Observação importante/);
+});
+
+test('lê e preserva equações OMML no .docx (ida e volta)', async () => {
+  const file = path.join(tmp(), 'omml.docx');
+  const omml = '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:f><m:num><m:r><m:t>1</m:t></m:r></m:num><m:den><m:r><m:t>2</m:t></m:r></m:den></m:f></m:oMath>';
+  await writeDocx(file, {
+    blocks: [{ type: 'paragraph', runs: [{ text: 'Metade: ' }, { type: 'math', latex: '\\frac{1}{2}', omml, display: false }] }],
+  });
+  const res = await read(file);
+  assert.match(res.html, /class="docx-math"/);
+  assert.match(res.html, /data-latex="\\frac\{1\}\{2\}"/);
+  assert.match(res.html, /data-omml="[^"]*&lt;m:oMath/);
 });

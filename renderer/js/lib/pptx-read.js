@@ -3,7 +3,9 @@
 // e nos testes (Node + @xmldom/xmldom + jszip).
 //
 //   pptxToModel({ readText(name) → Promise<string|null>, readDataUrl(name) → Promise<string|null>, parseXml(str) → Document })
-//   → { slideSize: { width, height }, theme, slides: Slide[], warnings: string[] }
+//   → { slideSize: { width, height }, theme, fonts, slides: Slide[], warnings: string[] }
+
+import { ommlToLatex, serializeXml, ensureMathNs } from './omml.js';
 
 // ---------- XML (compatível com DOMParser e @xmldom/xmldom) ----------
 const kids = (el, name) => {
@@ -26,10 +28,29 @@ function descendants(el, name, out = []) {
   return out;
 }
 
+function collectRels(node, rels) {
+  const used = {};
+  if (!node || !rels?.size) return used;
+  const scan = (el) => {
+    if (el.attributes) {
+      for (let i = 0; i < el.attributes.length; i++) {
+        const a = el.attributes[i];
+        if (a.name.startsWith('r:') || ['embed', 'link', 'dm', 'lo', 'qs', 'cs', 'id'].includes(a.localName)) {
+          if (rels.has(a.value)) used[a.value] = rels.get(a.value);
+        }
+      }
+    }
+    for (let n = el.firstChild; n; n = n.nextSibling) if (n.nodeType === 1) scan(n);
+  };
+  scan(node);
+  return used;
+}
+
 // ---------- Unidades e cores ----------
 // 1 polegada = 914400 EMU = 96 px → 1 px = 9525 EMU
 const emuPx = (e) => (e == null ? 0 : Math.round((Number(e) / 9525) * 100) / 100);
 const angleDeg = (a) => (a == null ? 0 : Math.round((Number(a) / 60000) * 100) / 100);
+const round2 = (n) => Math.round(n * 100) / 100;
 
 const SCHEME_ALIAS = {
   tx1: 'dk1', tx2: 'dk2', bg1: 'lt1', bg2: 'lt2',
@@ -166,6 +187,119 @@ function readLine(spPr, theme, clrMap) {
   };
 }
 
+function readShadow(spPr, theme, clrMap) {
+  const eff = kid(spPr, 'effectLst');
+  const shdw = eff && kid(eff, 'outerShdw');
+  if (!shdw) return null;
+  const blur = round2((num(at(shdw, 'blurRad')) || 0) / 9525);
+  const dist = (num(at(shdw, 'dist')) || 0) / 9525;
+  const rad = ((num(at(shdw, 'dir')) || 0) / 60000) * (Math.PI / 180);
+  const dx = round2(Math.cos(rad) * dist);
+  const dy = round2(Math.sin(rad) * dist);
+  const color = resolveColor(shdw, theme, clrMap) || 'rgba(0, 0, 0, 0.35)';
+  return { dx, dy, blur, color };
+}
+
+function readCustGeom(spPr, box) {
+  const cg = kid(spPr, 'custGeom');
+  if (!cg) return null;
+  const pathLst = kid(cg, 'pathLst');
+  if (!pathLst) return null;
+  const paths = [];
+  let maxW = 0;
+  let maxH = 0;
+  for (const p of kids(pathLst, 'path')) {
+    let pw = num(at(p, 'w'));
+    let ph = num(at(p, 'h'));
+    const cmds = [];
+    let cx = 0;
+    let cy = 0;
+    const trackPt = (x, y) => {
+      if (!pw && x > maxW) maxW = x;
+      if (!ph && y > maxH) maxH = y;
+    };
+    for (const cmd of kids(p)) {
+      const tag = cmd.localName;
+      if (tag === 'moveTo') {
+        const pt = kid(cmd, 'pt');
+        if (!pt) continue;
+        cx = num(at(pt, 'x')) || 0;
+        cy = num(at(pt, 'y')) || 0;
+        trackPt(cx, cy);
+        cmds.push(`M ${cx} ${cy}`);
+      } else if (tag === 'lnTo') {
+        const pt = kid(cmd, 'pt');
+        if (!pt) continue;
+        cx = num(at(pt, 'x')) || 0;
+        cy = num(at(pt, 'y')) || 0;
+        trackPt(cx, cy);
+        cmds.push(`L ${cx} ${cy}`);
+      } else if (tag === 'cubicBezTo') {
+        const pts = kids(cmd, 'pt');
+        if (pts.length >= 3) {
+          const coords = pts.slice(0, 3).map((pt) => {
+            const x = num(at(pt, 'x')) || 0;
+            const y = num(at(pt, 'y')) || 0;
+            trackPt(x, y);
+            return [x, y];
+          });
+          cx = coords[2][0];
+          cy = coords[2][1];
+          cmds.push(`C ${coords.map(([x, y]) => `${x} ${y}`).join(' ')}`);
+        }
+      } else if (tag === 'quadBezTo') {
+        const pts = kids(cmd, 'pt');
+        if (pts.length >= 2) {
+          const coords = pts.slice(0, 2).map((pt) => {
+            const x = num(at(pt, 'x')) || 0;
+            const y = num(at(pt, 'y')) || 0;
+            trackPt(x, y);
+            return [x, y];
+          });
+          cx = coords[1][0];
+          cy = coords[1][1];
+          cmds.push(`Q ${coords.map(([x, y]) => `${x} ${y}`).join(' ')}`);
+        }
+      } else if (tag === 'arcTo') {
+        const wR = num(at(cmd, 'wR')) || 0;
+        const hR = num(at(cmd, 'hR')) || 0;
+        const stAng = num(at(cmd, 'stAng')) || 0;
+        const swAng = num(at(cmd, 'swAng')) || 0;
+        if (wR > 0 && hR > 0) {
+          const st = (stAng / 60000) * (Math.PI / 180);
+          const sw = (swAng / 60000) * (Math.PI / 180);
+          const ox = cx - wR * Math.cos(st);
+          const oy = cy - hR * Math.sin(st);
+          const ex = round2(ox + wR * Math.cos(st + sw));
+          const ey = round2(oy + hR * Math.sin(st + sw));
+          const largeArc = Math.abs(swAng) > 10800000 ? 1 : 0;
+          const sweep = swAng >= 0 ? 1 : 0;
+          cx = ex;
+          cy = ey;
+          trackPt(cx, cy);
+          cmds.push(`A ${wR} ${hR} 0 ${largeArc} ${sweep} ${ex} ${ey}`);
+        }
+      } else if (tag === 'close') {
+        cmds.push('Z');
+      }
+    }
+    if (cmds.length) {
+      paths.push({
+        w: pw || maxW || Math.max(1, Math.round((box?.w || 100) * 9525)),
+        h: ph || maxH || Math.max(1, Math.round((box?.h || 100) * 9525)),
+        d: cmds.join(' '),
+      });
+    }
+  }
+  if (!paths.length) return null;
+  return {
+    w: paths[0].w,
+    h: paths[0].h,
+    paths: paths.map((p) => p.d),
+    origXml: serializeXml(cg),
+  };
+}
+
 // ---------- Partes do pacote ----------
 function resolveTarget(base, target) {
   if (target.startsWith('/')) return target.slice(1);
@@ -240,7 +374,7 @@ function resolveFont(face, theme) {
   return face;
 }
 
-// ---------- Texto (a:p / a:r) ----------
+// ---------- Texto (a:p / a:r / m:oMath) ----------
 const BULLET_NUM_MAP = {
   arabicPeriod: 'decimal', arabicParenR: 'decimal',
   alphaLcPeriod: 'lower-alpha', alphaUcPeriod: 'upper-alpha',
@@ -324,17 +458,35 @@ function readParagraphs(txBody, theme, clrMap, rels, defaults = {}) {
     }
 
     const runs = [];
-    for (const child of kids(p)) {
-      if (child.localName === 'r' || child.localName === 'fld') {
-        const t = kid(child, 't');
-        const text = t ? t.textContent : '';
-        if (!text) continue;
-        const rProps = readRunProps(kid(child, 'rPr'), theme, clrMap, rels);
-        runs.push({ ...baseLvl, ...rProps, text });
-      } else if (child.localName === 'br') {
-        runs.push({ type: 'break' });
+    const walkPChildren = (container) => {
+      for (const child of kids(container)) {
+        const cn = child.localName;
+        if (cn === 'r' || cn === 'fld') {
+          const t = kid(child, 't');
+          const text = t ? t.textContent : '';
+          if (!text) continue;
+          const rProps = readRunProps(kid(child, 'rPr'), theme, clrMap, rels);
+          runs.push({ ...baseLvl, ...rProps, text });
+        } else if (cn === 'br') {
+          runs.push({ type: 'break' });
+        } else if (cn === 'AlternateContent') {
+          const branch = kid(child, 'Choice') || kid(child, 'Fallback');
+          if (branch) walkPChildren(branch);
+        } else if (cn === 'm' || cn === 'oMath' || cn === 'oMathPara') {
+          const m = cn === 'm' ? (kid(child, 'oMathPara') || kid(child, 'oMath')) : child;
+          if (m) {
+            runs.push({
+              type: 'math',
+              latex: ommlToLatex(m),
+              omml: ensureMathNs(serializeXml(m)),
+              display: m.localName === 'oMathPara',
+            });
+          }
+        }
       }
-    }
+    };
+    walkPChildren(p);
+
     const para = { align, level: lvl, bullet, runs };
     if (!align) delete para.align;
     if (!lvl) delete para.level;
@@ -456,10 +608,10 @@ function transformBox(box, groupMap) {
   const sx = groupMap.chW ? groupMap.w / groupMap.chW : 1;
   const sy = groupMap.chH ? groupMap.h / groupMap.chH : 1;
   return {
-    x: Math.round((groupMap.x + (box.x - groupMap.chX) * sx) * 100) / 100,
-    y: Math.round((groupMap.y + (box.y - groupMap.chY) * sy) * 100) / 100,
-    w: Math.round(box.w * sx * 100) / 100,
-    h: Math.round(box.h * sy * 100) / 100,
+    x: round2(groupMap.x + (box.x - groupMap.chX) * sx),
+    y: round2(groupMap.y + (box.y - groupMap.chY) * sy),
+    w: round2(box.w * sx),
+    h: round2(box.h * sy),
     rot: (box.rot || 0) + (groupMap.rot || 0),
   };
 }
@@ -502,9 +654,156 @@ function readTable(graphicFrame, xfrm, theme, clrMap, rels) {
   };
 }
 
+async function readChart(io, chartPart, theme, clrMap) {
+  const xml = await io.readText(chartPart);
+  if (!xml) return null;
+  const root = io.parseXml(xml).documentElement;
+  const cChart = kid(root, 'chart');
+  if (!cChart) return null;
+
+  const titleEl = kid(cChart, 'title');
+  const title = titleEl ? descendants(titleEl, 't').map((t) => t.textContent).join('').trim() : '';
+  const plotArea = kid(cChart, 'plotArea');
+  if (!plotArea) return null;
+
+  let kind = null;
+  let chartEl = null;
+  for (const child of kids(plotArea)) {
+    const ln = child.localName;
+    if (ln === 'barChart' || ln === 'bar3DChart') {
+      const dir = at(kid(child, 'barDir'), 'val');
+      kind = dir === 'bar' ? 'bar' : 'column';
+      chartEl = child;
+      break;
+    }
+    if (ln === 'lineChart' || ln === 'line3DChart' || ln === 'areaChart' || ln === 'area3DChart') {
+      kind = 'line';
+      chartEl = child;
+      break;
+    }
+    if (ln === 'pieChart' || ln === 'pie3DChart' || ln === 'doughnutChart') {
+      kind = 'pie';
+      chartEl = child;
+      break;
+    }
+  }
+  if (!chartEl) return null;
+
+  const ACCENTS = [
+    theme.colors.accent1 || '#4f81bd',
+    theme.colors.accent2 || '#c0504d',
+    theme.colors.accent3 || '#9bbb59',
+    theme.colors.accent4 || '#8064a2',
+    theme.colors.accent5 || '#4bacc6',
+    theme.colors.accent6 || '#f79646',
+  ];
+
+  const readCachePts = (el, numeric = false) => {
+    const pts = descendants(el, 'pt');
+    const arr = [];
+    for (const pt of pts) {
+      const idx = Number(at(pt, 'idx') ?? arr.length);
+      const v = kid(pt, 'v')?.textContent ?? '';
+      arr[idx] = numeric ? (Number.parseFloat(v) || 0) : v;
+    }
+    return arr;
+  };
+
+  let categories = [];
+  const series = [];
+  const serEls = kids(chartEl, 'ser');
+  serEls.forEach((ser, i) => {
+    const tx = kid(ser, 'tx');
+    const name = tx ? (kid(tx, 'v')?.textContent || descendants(tx, 'v')[0]?.textContent || `Série ${i + 1}`) : `Série ${i + 1}`;
+    const catEl = kid(ser, 'cat');
+    if (catEl && !categories.length) categories = readCachePts(catEl, false);
+    const valEl = kid(ser, 'val');
+    const values = valEl ? readCachePts(valEl, true) : [];
+    const fill = readFill(kid(ser, 'spPr'), theme, clrMap);
+    const color = fill?.type === 'solid' ? fill.color : ACCENTS[i % ACCENTS.length];
+    if (values.length) series.push({ name: String(name).trim(), color, values });
+  });
+
+  if (!series.length) return null;
+  const len = Math.max(categories.length, ...series.map((s) => s.values.length));
+  if (!categories.length) categories = Array.from({ length: len }, (_, i) => String(i + 1));
+  return { title, kind, categories, series };
+}
+
+async function readSmartArt(graphicFrame, box, ctx) {
+  const relIds = descendants(graphicFrame, 'relIds')[0];
+  if (!relIds) return null;
+  const dmRid = at(relIds, 'r:dm') || at(relIds, 'dm');
+  const dmRel = dmRid && ctx.rels.get(dmRid);
+  let drawingPart = null;
+
+  if (dmRel && !dmRel.external) {
+    const dataXml = await ctx.io.readText(dmRel.target);
+    if (dataXml) {
+      const dataRoot = ctx.io.parseXml(dataXml).documentElement;
+      const ext = descendants(dataRoot, 'dataModelExt')[0];
+      const extRid = ext && at(ext, 'relId');
+      const extRel = extRid && ctx.rels.get(extRid);
+      if (extRel && !extRel.external) drawingPart = extRel.target;
+    }
+    if (!drawingPart) {
+      const candidate = dmRel.target.replace(/\/data(\d*\.xml)$/i, '/drawing$1');
+      if (candidate !== dmRel.target && (await ctx.io.readText(candidate))) drawingPart = candidate;
+    }
+  }
+  if (!drawingPart) {
+    const drwRel = [...ctx.rels.values()].find((r) => r.type.endsWith('/diagramDrawing'));
+    if (drwRel && !drwRel.external) drawingPart = drwRel.target;
+  }
+  if (!drawingPart) return null;
+
+  const xml = await ctx.io.readText(drawingPart);
+  if (!xml) return null;
+  const root = ctx.io.parseXml(xml).documentElement;
+  const spTree = descendants(root, 'spTree')[0];
+  if (!spTree) return null;
+
+  const drwRels = await readRels(ctx.io, drawingPart);
+  const shapes = await readTree(spTree, {
+    ...ctx,
+    rels: drwRels,
+    layoutPhs: new Map(),
+    masterPhs: new Map(),
+    skipPlaceholders: false,
+  });
+  if (!shapes.length) return null;
+
+  // Normaliza coordenadas dos sub-elementos para dentro da caixa (0, 0, box.w, box.h)
+  const minX = Math.min(...shapes.map((s) => s.x));
+  const minY = Math.min(...shapes.map((s) => s.y));
+  const maxX = Math.max(...shapes.map((s) => s.x + s.w));
+  const maxY = Math.max(...shapes.map((s) => s.y + s.h));
+  const looksGlobal = minX >= box.x - 12 && minY >= box.y - 12 && maxX <= box.x + box.w + 12 && (box.x > 12 || box.y > 12);
+  if (looksGlobal) {
+    for (const s of shapes) {
+      s.x = round2(s.x - box.x);
+      s.y = round2(s.y - box.y);
+    }
+  }
+
+  const origRels = collectRels(graphicFrame, ctx.rels);
+  for (const [k, v] of ctx.rels.entries()) {
+    if (v.target === drawingPart) origRels[k] = v;
+  }
+
+  return {
+    type: 'smartart',
+    x: box.x, y: box.y, w: box.w, h: box.h,
+    shapes,
+    drawingPart,
+    origXml: serializeXml(graphicFrame),
+    origRels,
+  };
+}
+
 async function readTree(container, ctx, groupMap = null) {
   const elements = [];
-  const { rels, io, theme, clrMap, layoutPhs, masterPhs, masterTxStyles, warnings } = ctx;
+  const { rels, io, theme, clrMap, layoutPhs, masterPhs, masterTxStyles, warnings, skipPlaceholders } = ctx;
 
   for (const node of kids(container)) {
     const tag = node.localName;
@@ -532,18 +831,21 @@ async function readTree(container, ctx, groupMap = null) {
       const cNvPr = kid(nvSpPr, 'cNvPr');
       const nvPr = kid(nvSpPr, 'nvPr');
       const ph = phKey(nvPr);
+      if (skipPlaceholders && ph) continue;
+
       const layoutPh = ph ? (layoutPhs.get(ph.key) || layoutPhs.get(`${ph.type}:`)) : null;
       const masterPh = ph ? (masterPhs.get(ph.key) || masterPhs.get(`${ph.type}:`)) : null;
 
       const spPr = kid(node, 'spPr');
-      if (kid(spPr, 'custGeom')) warnings.add('formas personalizadas');
       let box = readXfrm(kid(spPr, 'xfrm')) || layoutPh?.xfrm || masterPh?.xfrm;
       if (!box || (box.w <= 0 && box.h <= 0)) continue;
       box = transformBox(box, groupMap);
 
-      const geom = at(kid(spPr, 'prstGeom'), 'prst') || 'rect';
+      const customGeom = readCustGeom(spPr, box);
+      const geom = customGeom ? 'custom' : (at(kid(spPr, 'prstGeom'), 'prst') || 'rect');
       const fill = readFill(spPr, theme, clrMap) || layoutPh?.fill || masterPh?.fill || null;
       const border = readLine(spPr, theme, clrMap);
+      const shadow = readShadow(spPr, theme, clrMap);
       const txBody = kid(node, 'txBody');
 
       // Estilos padrão de texto para o placeholder (master txStyles → master ph → layout ph)
@@ -561,8 +863,8 @@ async function readTree(container, ctx, groupMap = null) {
       const hasFill = fill && fill.type !== 'none';
       const hasBorder = Boolean(border);
 
-      // Ignora placeholders vazios sem preenchimento nem borda (ex.: rodapé/número de slide vazio)
-      if (!hasText && !hasFill && !hasBorder && ph) continue;
+      // Ignora placeholders ou formas decorativas totalmente vazias
+      if (!hasText && !hasFill && !hasBorder && (ph || skipPlaceholders)) continue;
 
       const elem = {
         type: 'shape',
@@ -573,6 +875,9 @@ async function readTree(container, ctx, groupMap = null) {
         rot: box.rot || undefined,
         fill: hasFill ? fill : undefined,
         border: border || undefined,
+        shadow: shadow || undefined,
+        customGeom: customGeom ? { w: customGeom.w, h: customGeom.h, paths: customGeom.paths } : undefined,
+        origGeomXml: customGeom?.origXml || undefined,
         valign: bodyPr.valign || 'top',
         paragraphs: paragraphs.length ? paragraphs : [{ runs: [] }],
       };
@@ -583,6 +888,9 @@ async function readTree(container, ctx, groupMap = null) {
     if (tag === 'pic') {
       const nvPicPr = kid(node, 'nvPicPr');
       const cNvPr = kid(nvPicPr, 'cNvPr');
+      const nvPr = kid(nvPicPr, 'nvPr');
+      if (skipPlaceholders && phKey(nvPr)) continue;
+
       const blipFill = kid(node, 'blipFill');
       const blip = kid(blipFill, 'blip');
       const rid = at(blip, 'r:embed') || at(blip, 'embed');
@@ -590,6 +898,34 @@ async function readTree(container, ctx, groupMap = null) {
       let box = readXfrm(kid(spPr, 'xfrm'));
       if (!box || box.w <= 0 || box.h <= 0) continue;
       box = transformBox(box, groupMap);
+      const shadow = readShadow(spPr, theme, clrMap);
+
+      const videoEl = nvPr && (kid(nvPr, 'videoFile') || descendants(nvPr, 'videoFile')[0]);
+      const audioEl = nvPr && (kid(nvPr, 'audioFile') || descendants(nvPr, 'audioFile')[0]);
+      const p14Media = nvPr && descendants(nvPr, 'media')[0];
+      if (videoEl || audioEl || p14Media) {
+        const mediaRid = (p14Media && (at(p14Media, 'r:embed') || at(p14Media, 'r:link')))
+          || at(videoEl, 'r:link') || at(audioEl, 'r:link') || at(videoEl, 'r:embed') || at(audioEl, 'r:embed');
+        const mediaRel = mediaRid && rels.get(mediaRid);
+        if (mediaRel && !mediaRel.external) {
+          const posterRel = rid && rels.get(rid);
+          const poster = (posterRel && !posterRel.external) ? await io.readDataUrl(posterRel.target) : null;
+          elements.push({
+            type: 'media',
+            mediaKind: videoEl ? 'video' : 'audio',
+            x: box.x, y: box.y, w: box.w, h: box.h,
+            rot: box.rot || undefined,
+            mediaPart: mediaRel.target,
+            poster: poster || undefined,
+            alt: at(cNvPr, 'descr') || at(cNvPr, 'name') || '',
+            origXml: serializeXml(node),
+            origRels: collectRels(node, rels),
+          });
+        } else {
+          warnings.add('vídeo ou áudio embutido');
+        }
+        continue;
+      }
 
       const rel = rid && rels.get(rid);
       if (rel && !rel.external) {
@@ -599,13 +935,11 @@ async function readTree(container, ctx, groupMap = null) {
             type: 'image',
             x: box.x, y: box.y, w: box.w, h: box.h,
             rot: box.rot || undefined,
+            shadow: shadow || undefined,
             src,
             alt: at(cNvPr, 'descr') || at(cNvPr, 'name') || '',
           });
         }
-      }
-      if (descendants(nvPicPr, 'videoFile').length || descendants(nvPicPr, 'audioFile').length) {
-        warnings.add('vídeo ou áudio embutido');
       }
       continue;
     }
@@ -618,9 +952,25 @@ async function readTree(container, ctx, groupMap = null) {
         const tbl = readTable(node, box, theme, clrMap, rels);
         if (tbl) elements.push(tbl);
       } else if (descendants(node, 'chart').length) {
-        warnings.add('gráficos');
+        const chRef = descendants(node, 'chart')[0];
+        const rid = at(chRef, 'r:id') || at(chRef, 'id');
+        const rel = rid && rels.get(rid);
+        const chart = rel && !rel.external ? await readChart(io, rel.target, theme, clrMap) : null;
+        if (chart) {
+          elements.push({
+            type: 'chart',
+            x: box.x, y: box.y, w: box.w, h: box.h,
+            chart,
+            origXml: serializeXml(node),
+            origRels: collectRels(node, rels),
+          });
+        } else {
+          warnings.add('gráficos');
+        }
       } else if (descendants(node, 'relIds').length) {
-        warnings.add('SmartArt');
+        const smart = await readSmartArt(node, box, ctx);
+        if (smart) elements.push(smart);
+        else warnings.add('SmartArt');
       }
       continue;
     }
@@ -664,6 +1014,26 @@ async function readNotes(io, slideRels) {
   return parts.join('\n').trim();
 }
 
+function parseTransition(transEl) {
+  if (!transEl) return null;
+  let kind = 'fade';
+  let dir = 'l';
+  for (const c of kids(transEl)) {
+    if (c.localName === 'sndAc' || c.localName === 'extLst') continue;
+    if (c.localName === 'push') kind = 'push';
+    else if (['wipe', 'cover', 'uncover', 'pull'].includes(c.localName)) kind = 'slide';
+    else if (c.localName === 'fade') kind = 'fade';
+    else kind = 'fade';
+    const d = at(c, 'dir');
+    if (d) dir = d;
+    break;
+  }
+  const spd = at(transEl, 'spd');
+  const durAttr = num(at(transEl, 'p14:dur')) ?? num(at(transEl, 'dur'));
+  const duration = durAttr || (spd === 'slow' ? 700 : spd === 'fast' ? 250 : 400);
+  return { kind, dir, duration };
+}
+
 // ---------- Entrada ----------
 export async function pptxToModel(io) {
   const presText = await io.readText('ppt/presentation.xml');
@@ -681,7 +1051,27 @@ export async function pptxToModel(io) {
   const themeRel = [...presRels.values()].find((r) => r.type.endsWith('/theme'));
   const theme = await readTheme(io, themeRel?.target);
 
-  // Cache de masters e layouts já lidos
+  // Fontes embutidas (ppt/fonts/*)
+  const fonts = [];
+  const embLst = kid(presRoot, 'embeddedFontLst');
+  if (embLst) {
+    for (const ef of kids(embLst, 'embeddedFont')) {
+      const family = at(kid(ef, 'font'), 'typeface');
+      if (!family) continue;
+      for (const [tag, weight, style] of [['regular', 400, 'normal'], ['bold', 700, 'normal'], ['italic', 400, 'italic'], ['boldItalic', 700, 'italic']]) {
+        const slot = kid(ef, tag);
+        const rid = slot && (at(slot, 'r:id') || at(slot, 'id'));
+        const rel = rid && presRels.get(rid);
+        if (rel && !rel.external) {
+          const guid = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(rel.target);
+          const key = at(slot, 'fontKey') || (guid ? `{${guid[1]}}` : null);
+          fonts.push({ family, weight, style, part: rel.target, key });
+        }
+      }
+    }
+  }
+
+  const warnings = new Set();
   const masterCache = new Map();
   const layoutCache = new Map();
 
@@ -694,12 +1084,21 @@ export async function pptxToModel(io) {
     const mThemeRel = [...rels.values()].find((r) => r.type.endsWith('/theme'));
     const mTheme = mThemeRel ? await readTheme(io, mThemeRel.target) : theme;
     const clrMap = readClrMap(root);
+    const phs = readPlaceholders(root, mTheme, clrMap);
+    const txStyles = readTxStyles(root, mTheme, clrMap);
+    const spTree = descendants(root, 'spTree')[0];
+    const decorations = spTree ? await readTree(spTree, {
+      rels, io, theme: mTheme, clrMap,
+      layoutPhs: new Map(), masterPhs: phs, masterTxStyles: txStyles,
+      warnings, skipPlaceholders: true,
+    }) : [];
     const info = {
       theme: mTheme,
       clrMap,
       bg: await readBackground(root, rels, io, mTheme, clrMap),
-      phs: readPlaceholders(root, mTheme, clrMap),
-      txStyles: readTxStyles(root, mTheme, clrMap),
+      phs,
+      txStyles,
+      decorations,
     };
     masterCache.set(part, info);
     return info;
@@ -715,18 +1114,26 @@ export async function pptxToModel(io) {
     const master = masterRel ? await loadMaster(masterRel.target) : null;
     const mTheme = master?.theme || theme;
     const clrMap = master?.clrMap || {};
+    const phs = readPlaceholders(root, mTheme, clrMap);
+    const spTree = descendants(root, 'spTree')[0];
+    const decorations = spTree ? await readTree(spTree, {
+      rels, io, theme: mTheme, clrMap,
+      layoutPhs: phs, masterPhs: master?.phs || new Map(), masterTxStyles: master?.txStyles || {},
+      warnings, skipPlaceholders: true,
+    }) : [];
     const info = {
       master,
       theme: mTheme,
       clrMap,
       bg: (await readBackground(root, rels, io, mTheme, clrMap)) || master?.bg || null,
-      phs: readPlaceholders(root, mTheme, clrMap),
+      phs,
+      decorations,
+      showMasterSp: at(root, 'showMasterSp') !== '0',
     };
     layoutCache.set(part, info);
     return info;
   }
 
-  const warnings = new Set();
   const slides = [];
   const sldIdLst = kid(presRoot, 'sldIdLst');
   const sldIds = kids(sldIdLst, 'sldId');
@@ -740,13 +1147,22 @@ export async function pptxToModel(io) {
     const slideRoot = io.parseXml(slideText).documentElement;
     const slideRels = await readRels(io, rel.target);
 
-    if (kid(slideRoot, 'transition')) warnings.add('transições');
-    if (kid(slideRoot, 'timing')) warnings.add('animações');
+    const transEl = kid(slideRoot, 'transition');
+    const timingEl = kid(slideRoot, 'timing');
+    const transitionXml = transEl ? serializeXml(transEl) : undefined;
+    const timingXml = timingEl ? serializeXml(timingEl) : undefined;
+    const transition = parseTransition(transEl) || undefined;
 
     const layoutRel = [...slideRels.values()].find((r) => r.type.endsWith('/slideLayout'));
     const layout = layoutRel ? await loadLayout(layoutRel.target) : null;
     const sTheme = layout?.theme || theme;
     const clrMap = layout?.clrMap || {};
+
+    const showMaster = at(slideRoot, 'showMasterSp') !== '0' && (layout ? layout.showMasterSp : true);
+    const decorations = [
+      ...(showMaster && layout?.master?.decorations ? layout.master.decorations : []),
+      ...(layout?.decorations || []),
+    ];
 
     const bg = (await readBackground(slideRoot, slideRels, io, sTheme, clrMap)) || layout?.bg || { type: 'solid', color: '#ffffff' };
     const spTree = descendants(slideRoot, 'spTree')[0];
@@ -763,10 +1179,20 @@ export async function pptxToModel(io) {
       })
       : [];
     const notes = await readNotes(io, slideRels);
-    slides.push({ background: bg, elements, notes });
+    slides.push({
+      background: bg,
+      decorations: decorations.length ? decorations : undefined,
+      elements,
+      notes,
+      origSlidePart: rel.target,
+      origLayoutPart: layoutRel?.target || undefined,
+      transition,
+      transitionXml,
+      timingXml,
+    });
   }
 
-  return { slideSize, theme, slides, warnings: [...warnings] };
+  return { slideSize, theme, fonts, slides, warnings: [...warnings] };
 }
 
 // Pilha de fontes com fallback adequado (mesmo padrão do docx-read.js).

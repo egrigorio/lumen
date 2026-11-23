@@ -2,13 +2,34 @@
 // salvamento automático. O main converte .docx → HTML (main/docx.js) e grava a partir do modelo de
 // blocos que `serialize` monta aqui. A edição usa contenteditable + execCommand (o Chromium ainda o
 // implementa e ele mantém desfazer/refazer nativos).
-import { h, ico, toast, debounce, modal, promptDialog, baseName, zipUrl, isExternalPath } from './dom.js';
+import { h, clear, ico, toast, debounce, modal, promptDialog, baseName, zipUrl, isExternalPath } from './dom.js';
 import { fileMeta, setFileMeta } from './state.js';
 import { openFile } from './router.js';
 import { domProvider } from './find.js';
 import DOMPurify from '/node_modules/dompurify/dist/purify.es.mjs';
+import katex from '/node_modules/katex/dist/katex.mjs';
 import { docxToHtml, deobfuscateFont, fontStack } from './lib/docx-read.js';
+import { rectsIntersect, formatRangeLabel, validateDocxOpInZone } from './lib/area-zone.js';
 import { renderMarkdown } from './md.js';
+
+function sanitizeDocxHtml(html) {
+  const clean = DOMPurify.sanitize(html || '', {
+    ADD_ATTR: ['data-latex', 'data-omml', 'data-display', 'data-fn-id', 'data-comment-id', 'contenteditable'],
+    FORBID_TAGS: ['style', 'script', 'form', 'input', 'button', 'iframe', 'object', 'embed'],
+  });
+  const tpl = document.createElement('template');
+  tpl.innerHTML = clean;
+  for (const el of tpl.content.querySelectorAll('.docx-math[data-latex]')) {
+    const tex = el.dataset.latex || el.textContent || '';
+    const displayMode = el.dataset.display === '1';
+    try {
+      el.innerHTML = katex.renderToString(tex, { displayMode, throwOnError: false, output: 'html' });
+    } catch {
+      el.textContent = tex;
+    }
+  }
+  return tpl.innerHTML;
+}
 
 const api = window.lumen;
 
@@ -117,13 +138,33 @@ export function serialize(root, opts = {}) {
     const el = node;
     const tag = el.tagName;
     if (tag === 'BR') { runs.push({ type: 'break' }); return; }
+    if (el.classList?.contains('docx-math')) {
+      runs.push({ type: 'math', latex: el.dataset.latex || '', omml: el.dataset.omml || '', display: el.dataset.display === '1' });
+      return;
+    }
+    if (el.classList?.contains('docx-fn-ref')) {
+      if (el.dataset.fnId) runs.push({ type: 'footnoteRef', id: el.dataset.fnId });
+      return;
+    }
+    if (el.classList?.contains('docx-comment-start')) {
+      if (el.dataset.commentId != null) runs.push({ type: 'commentStart', id: el.dataset.commentId });
+      return;
+    }
+    if (el.classList?.contains('docx-comment-end')) {
+      if (el.dataset.commentId != null) runs.push({ type: 'commentEnd', id: el.dataset.commentId });
+      return;
+    }
+    if (el.classList?.contains('docx-comment-ref')) {
+      if (el.dataset.commentId != null) runs.push({ type: 'commentRef', id: el.dataset.commentId });
+      return;
+    }
     if (tag === 'IMG') {
       const m = /^data:(image\/[\w+.-]+);base64,(.+)$/.exec(el.getAttribute('src') || '');
       if (!m) return;
-      let w = el.width || el.naturalWidth || 200;
-      let ht = el.height || el.naturalHeight || 200;
+      let w = parseFloat(el.style.width) || el.width || Number(el.getAttribute('width')) || el.naturalWidth || 200;
+      let ht = parseFloat(el.style.height) || el.height || Number(el.getAttribute('height')) || el.naturalHeight || 200;
       if (w > 624) { ht = (ht * 624) / w; w = 624; }
-      runs.push({ type: 'image', mime: m[1], data: m[2], width: w, height: ht });
+      runs.push({ type: 'image', mime: m[1], data: m[2], width: Math.round(w), height: Math.round(ht) });
       return;
     }
     const f = { ...fmt };
@@ -264,6 +305,10 @@ export function serialize(root, opts = {}) {
       out.push({ type: 'table', rows, columns, margins });
     } else if (tag === 'HR') {
       if (el.classList.contains('page-break')) out.push({ type: 'pagebreak' });
+    } else if (el.classList?.contains('docx-textbox')) {
+      const inner = [];
+      walkContainer(el, inner, { base: ctx.base });
+      out.push({ type: 'textbox', blocks: inner });
     } else walkContainer(el, out, ctx);
   }
 
@@ -322,8 +367,14 @@ export function docxView(body, path, ctx) {
   let approval = null; // promessa do diálogo "editar original/cópia" em andamento
   const status = h('span', { class: 'save-state muted' });
   const readOnly = isExternalPath(path);
+  const headerEl = h('div', { class: 'docx-header', contenteditable: readOnly ? 'false' : 'true', spellcheck: readOnly ? 'false' : 'true', 'data-placeholder': 'Cabeçalho', 'aria-label': 'Cabeçalho do documento' });
   const page = h('div', { class: 'docx-page', contenteditable: readOnly ? 'false' : 'true', spellcheck: readOnly ? 'false' : 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-label': `Documento ${baseName(path)}` });
-  const canvas = h('div', { class: 'docx-canvas', 'data-scroll': 'docx' }, page);
+  const footnotesEl = h('section', { class: 'docx-footnotes', hidden: true, 'aria-label': 'Notas de rodapé' });
+  const footerEl = h('div', { class: 'docx-footer', contenteditable: readOnly ? 'false' : 'true', spellcheck: readOnly ? 'false' : 'true', 'data-placeholder': 'Rodapé', 'aria-label': 'Rodapé do documento' });
+  const resizer = h('div', { class: 'docx-img-resizer', hidden: true },
+    ...['nw', 'ne', 'sw', 'se'].map((dir) => h('div', { class: `docx-img-handle h-${dir}`, 'data-dir': dir })));
+  const sheet = h('div', { class: 'docx-sheet' }, headerEl, page, footnotesEl, footerEl, resizer);
+  const canvas = h('div', { class: 'docx-canvas', 'data-scroll': 'docx' }, sheet);
   const words = h('span', { class: 'docx-words muted' });
   const toolbar = h('div', { class: 'docx-toolbar', role: 'toolbar', 'aria-label': 'Formatação' });
   const wrap = h('div', { class: 'docx-wrap' }, toolbar, canvas, h('div', { class: 'docx-foot' }, words));
@@ -334,17 +385,28 @@ export function docxView(body, path, ctx) {
   const approved = () => Boolean(fileMeta(path).docxEdit);
 
   // ----- Seleção -----
-  const inPage = (node) => node && page.contains(node);
+  const inEditor = (node) => node && (page.contains(node) || headerEl.contains(node) || footerEl.contains(node) || footnotesEl.contains(node));
+  const activeEditableHost = () => {
+    const n = savedRange?.startContainer;
+    if (n && headerEl.contains(n)) return headerEl;
+    if (n && footerEl.contains(n)) return footerEl;
+    if (n && footnotesEl.contains(n)) {
+      const el = n.nodeType === Node.ELEMENT_NODE ? n : n.parentElement;
+      return el?.closest('.docx-fn-body') || page;
+    }
+    return page;
+  };
   document.addEventListener('selectionchange', onSelection);
   ctx.cleanup.push(() => document.removeEventListener('selectionchange', onSelection));
   function onSelection() {
     const sel = document.getSelection();
-    if (!sel.rangeCount || !inPage(sel.anchorNode)) return;
+    if (!sel.rangeCount || !inEditor(sel.anchorNode)) return;
     savedRange = sel.getRangeAt(0).cloneRange();
     refreshToolbar();
   }
   const restoreSelection = () => {
-    if (document.activeElement !== page) page.focus({ preventScroll: true });
+    const host = activeEditableHost();
+    if (document.activeElement !== host) host.focus({ preventScroll: true });
     if (savedRange) {
       const sel = document.getSelection();
       sel.removeAllRanges();
@@ -355,12 +417,13 @@ export function docxView(body, path, ctx) {
     const sel = document.getSelection();
     if (!sel.rangeCount) return [];
     const range = sel.getRangeAt(0);
-    const all = [...page.querySelectorAll(TEXT_BLOCKS)].filter((b) => !b.querySelector(TEXT_BLOCKS) || b.tagName === 'LI');
+    const host = activeEditableHost();
+    const all = [...host.querySelectorAll(TEXT_BLOCKS)].filter((b) => !b.querySelector(TEXT_BLOCKS) || b.tagName === 'LI');
     const hit = all.filter((b) => range.intersectsNode(b));
     if (hit.length) return hit;
     const start = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer : range.startContainer.parentElement;
     const b = start?.closest(TEXT_BLOCKS);
-    return b && page.contains(b) ? [b] : [];
+    return b && host.contains(b) ? [b] : [];
   };
 
   // ----- Comandos -----
@@ -392,7 +455,7 @@ export function docxView(body, path, ctx) {
     edit(() => {
       document.execCommand('styleWithCSS', false, false);
       document.execCommand('fontSize', false, '7');
-      for (const f of page.querySelectorAll('font[size="7"]')) {
+      for (const f of sheet.querySelectorAll('font[size="7"]')) {
         f.removeAttribute('size');
         f.style.fontSize = `${size}pt`;
         for (const inner of f.querySelectorAll('[style]')) inner.style.removeProperty('font-size');
@@ -538,7 +601,7 @@ export function docxView(body, path, ctx) {
     const n = savedRange?.startContainer;
     const el = n?.nodeType === Node.ELEMENT_NODE ? n : n?.parentElement;
     const b = el?.closest(TEXT_BLOCKS);
-    return b && page.contains(b) ? b : null;
+    return b && inEditor(b) ? b : null;
   }
   function currentAlign() {
     const b = currentBlock();
@@ -555,7 +618,7 @@ export function docxView(body, path, ctx) {
     }
     const n = savedRange?.startContainer;
     const el = n?.nodeType === Node.ELEMENT_NODE ? n : n?.parentElement;
-    if (el && page.contains(el)) {
+    if (el && inEditor(el)) {
       const cs = getComputedStyle(el);
       const fam = firstFamily(cs.fontFamily);
       if (!FONTS.includes(fam) && fam && ![...fontSelect.options].some((o) => o.value === fam)) fontSelect.append(h('option', { value: fam }, fam));
@@ -575,8 +638,8 @@ export function docxView(body, path, ctx) {
         title: 'Editar este documento?',
         width: 460,
         body: [
-          h('p', null, 'O Lumen salva o .docx automaticamente a partir do editor. Texto, títulos, listas, tabelas, imagens, links, fontes, cores e alinhamento são mantidos.'),
-          h('p', { class: 'muted', style: { marginTop: '10px' } }, 'Cabeçalhos e rodapés, notas de rodapé, comentários, caixas de texto e configurações de página não são mantidos. Antes da primeira gravação, uma cópia do original é guardada nas cópias de segurança do Lumen.'),
+          h('p', null, 'O Lumen salva o .docx automaticamente a partir do editor. Texto, títulos, listas, tabelas, imagens, equações, cabeçalho, rodapé, notas de rodapé, comentários e caixas de texto são mantidos.'),
+          h('p', { class: 'muted', style: { marginTop: '10px' } }, 'Antes da primeira gravação, uma cópia do original é guardada nas cópias de segurança do Lumen.'),
         ],
         footer: [
           h('button', { class: 'btn', onClick: () => { finish(false); m.close(); } }, 'Cancelar'),
@@ -600,12 +663,14 @@ export function docxView(body, path, ctx) {
   }
 
   // Intercepta digitação/colagem antes de acontecer enquanto não houver aprovação.
-  page.addEventListener('beforeinput', (e) => {
-    if (approved()) return;
-    e.preventDefault();
-    ensureApproval().then((ok) => { if (ok) page.focus(); });
-  });
-  page.addEventListener('drop', (e) => { if (!approved()) { e.preventDefault(); ensureApproval(); } });
+  for (const host of [headerEl, page, footnotesEl, footerEl]) {
+    host.addEventListener('beforeinput', (e) => {
+      if (approved()) return;
+      e.preventDefault();
+      ensureApproval().then((ok) => { if (ok) host.focus(); });
+    });
+    host.addEventListener('drop', (e) => { if (!approved()) { e.preventDefault(); ensureApproval(); } });
+  }
 
   // ----- Salvamento -----
   const paintStatus = (t) => { status.textContent = t; };
@@ -641,18 +706,85 @@ export function docxView(body, path, ctx) {
     await saving;
   }, 1000);
 
+  // ----- Redimensionamento de imagens -----
+  let selectedImg = null;
+  function positionResizer() {
+    if (!selectedImg || !selectedImg.isConnected) {
+      selectedImg = null;
+      resizer.hidden = true;
+      return;
+    }
+    const ir = selectedImg.getBoundingClientRect();
+    const sr = sheet.getBoundingClientRect();
+    if (!ir.width || !ir.height) { resizer.hidden = true; return; }
+    resizer.style.left = `${ir.left - sr.left}px`;
+    resizer.style.top = `${ir.top - sr.top}px`;
+    resizer.style.width = `${ir.width}px`;
+    resizer.style.height = `${ir.height}px`;
+    resizer.hidden = false;
+  }
+  const clearSelectedImg = () => { selectedImg = null; resizer.hidden = true; };
+
+  resizer.addEventListener('pointerdown', async (e) => {
+    const handle = e.target.closest('.docx-img-handle');
+    if (!handle || !selectedImg) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!(await ensureApproval())) return;
+    const dir = handle.dataset.dir;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startW = selectedImg.getBoundingClientRect().width || selectedImg.width || 200;
+    const startH = selectedImg.getBoundingClientRect().height || selectedImg.height || 200;
+    const aspect = startH / Math.max(1, startW);
+    const cs = getComputedStyle(page);
+    const maxW = Math.max(80, page.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight));
+    const img = selectedImg;
+    const onMove = (ev) => {
+      const dx = (dir.includes('e') ? 1 : -1) * (ev.clientX - startX);
+      const dy = (dir.includes('s') ? 1 : -1) * (ev.clientY - startY);
+      let nextW = Math.max(24, Math.min(maxW, startW + dx));
+      let nextH = ev.shiftKey ? Math.max(24, startH + dy) : Math.max(24, Math.round(nextW * aspect));
+      if (!ev.shiftKey && Math.abs(dy) > Math.abs(dx)) {
+        nextH = Math.max(24, startH + dy);
+        nextW = Math.max(24, Math.min(maxW, Math.round(nextH / aspect)));
+        nextH = Math.round(nextW * aspect);
+      }
+      nextW = Math.round(nextW);
+      nextH = Math.round(nextH);
+      img.width = nextW;
+      img.height = nextH;
+      img.style.width = `${nextW}px`;
+      img.style.height = `${nextH}px`;
+      positionResizer();
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      changed();
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  });
+
+  const ro = new ResizeObserver(() => { if (selectedImg) positionResizer(); });
+  ro.observe(sheet);
+  ctx.cleanup.push(() => ro.disconnect());
+
   function changed() {
     if (!page.firstElementChild) page.innerHTML = '<p><br></p>';
     dirty = true;
     paintStatus('Não salvo');
     countWords();
     updateOutline();
+    if (selectedImg) positionResizer();
     save();
   }
-  page.addEventListener('input', changed);
+  for (const host of [headerEl, page, footnotesEl, footerEl]) host.addEventListener('input', changed);
 
   // ----- Teclado -----
-  page.addEventListener('keydown', (e) => {
+  sheet.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && selectedImg) { clearSelectedImg(); return; }
     const k = e.key.toLowerCase();
     if (e.metaKey && !e.shiftKey && !e.altKey && k === 's') { e.preventDefault(); save.flush(); return; }
     if (e.metaKey && !e.shiftKey && k === 'k') { e.preventDefault(); insertLink(); return; }
@@ -683,7 +815,23 @@ export function docxView(body, path, ctx) {
     const file = [...(e.clipboardData?.files || [])].find((f) => f.type.startsWith('image/'));
     if (file) { e.preventDefault(); insertImageFile(file); }
   });
-  page.addEventListener('click', (e) => {
+  sheet.addEventListener('click', (e) => {
+    if (!readOnly && e.target.tagName === 'IMG' && page.contains(e.target)) {
+      selectedImg = e.target;
+      positionResizer();
+      return;
+    }
+    if (!e.target.closest('.docx-img-resizer')) clearSelectedImg();
+    const fnRef = e.target.closest('.docx-fn-ref');
+    if (fnRef) {
+      const target = footnotesEl.querySelector(`.docx-fn-item[data-fn-id="${CSS.escape(fnRef.dataset.fnId || '')}"]`);
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target.classList.add('ai-flash');
+        setTimeout(() => target.classList.remove('ai-flash'), 1800);
+      }
+      return;
+    }
     const a = e.target.closest('a[href]');
     if (a && (e.metaKey || !approved())) { e.preventDefault(); if (/^(https?:|mailto:)/.test(a.href)) api.shell.external(a.href); }
   });
@@ -702,26 +850,69 @@ export function docxView(body, path, ctx) {
   // ----- Carregar -----
   let docPage = null;
   let docBase = {};
+  let docComments = [];
+  function renderFootnotes(list) {
+    clear(footnotesEl);
+    if (!list?.length) { footnotesEl.hidden = true; return; }
+    footnotesEl.hidden = false;
+    footnotesEl.append(h('div', { class: 'docx-fn-title' }, 'Notas de rodapé'));
+    for (const fn of list) {
+      const fnBody = h('div', { class: 'docx-fn-body', contenteditable: readOnly ? 'false' : 'true', spellcheck: readOnly ? 'false' : 'true' });
+      fnBody.innerHTML = sanitizeDocxHtml(fn.html);
+      footnotesEl.append(h('div', { class: 'docx-fn-item', 'data-fn-id': fn.id },
+        h('span', { class: 'docx-fn-num', contenteditable: 'false' }, `${fn.id}.`),
+        fnBody));
+    }
+  }
   async function load() {
     const [res, info] = await Promise.all([docxToHtml(zipIo(path)), api.vault.stat(path)]);
     mtime = info.mtime;
     await registerFonts(path, res.fonts || []);
     docPage = res.page;
     docBase = { font: res.base?.font || null, size: res.base?.size || 11 };
-    // Tamanho e margens da página; a base de texto do documento fica na própria página.
-    for (const [k, v] of Object.entries(docPage)) page.style.setProperty(`--page-${k}`, `${v}px`);
-    page.style.fontFamily = fontStack(docBase.font) || '';
-    page.style.fontSize = `${docBase.size}pt`;
-    page.innerHTML = DOMPurify.sanitize(res.html, { FORBID_TAGS: ['style', 'script', 'form', 'input', 'button', 'iframe', 'object', 'embed'] });
+    // Tamanho e margens da página; a base de texto do documento fica na própria folha.
+    for (const [k, v] of Object.entries(docPage)) sheet.style.setProperty(`--page-${k}`, `${v}px`);
+    sheet.style.fontFamily = fontStack(docBase.font) || '';
+    sheet.style.fontSize = `${docBase.size}pt`;
+    clearSelectedImg();
+    headerEl.innerHTML = res.header?.html ? sanitizeDocxHtml(res.header.html) : '';
+    footerEl.innerHTML = res.footer?.html ? sanitizeDocxHtml(res.footer.html) : '';
+    page.innerHTML = sanitizeDocxHtml(res.html);
     if (!page.firstElementChild) page.innerHTML = '<p><br></p>';
+    renderFootnotes(res.footnotes || []);
+    docComments = res.comments || [];
+    ctx.docComments = docComments.map((c) => ({
+      ...c,
+      scrollTo: () => {
+        const hit = page.querySelector(`.docx-comment-hl[data-comment-id="${CSS.escape(c.id)}"], .docx-comment-ref[data-comment-id="${CSS.escape(c.id)}"], .docx-comment-start[data-comment-id="${CSS.escape(c.id)}"]`);
+        if (hit) {
+          hit.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          hit.classList.add('ai-flash');
+          setTimeout(() => hit.classList.remove('ai-flash'), 1800);
+        }
+      },
+    }));
     dirty = false;
     paintStatus(approved() ? '' : 'Original');
     status.title = approved() ? '' : 'Ao começar a editar, o Lumen pergunta se você quer editar o original ou uma cópia.';
     if (res.warnings?.length) toast(`Este documento tem ${res.warnings.join(', ')}. O editor não mostra esse conteúdo, que se perde ao salvar.`, { timeout: 6000 });
     countWords();
     updateOutline();
+    ctx.repaintInspector?.();
   }
-  const model = () => ({ ...serialize(page, { base: docBase }), page: docPage, base: docBase });
+  const hasRichContent = (el) => Boolean(el.textContent.trim() || el.querySelector('img, table, .docx-math'));
+  const model = () => ({
+    ...serialize(page, { base: docBase }),
+    header: hasRichContent(headerEl) ? serialize(headerEl, { base: docBase }) : undefined,
+    footer: hasRichContent(footerEl) ? serialize(footerEl, { base: docBase }) : undefined,
+    footnotes: [...footnotesEl.querySelectorAll('.docx-fn-item')].map((item) => ({
+      id: item.dataset.fnId,
+      blocks: serialize(item.querySelector('.docx-fn-body'), { base: docBase }).blocks,
+    })),
+    comments: docComments.length ? docComments : undefined,
+    page: docPage,
+    base: docBase,
+  });
 
   try { document.execCommand('defaultParagraphSeparator', false, 'p'); } catch {}
   ctx.findProvider = (report) => (ctx.docFind ||= domProvider(() => page, report));
@@ -737,6 +928,38 @@ export function docxView(body, path, ctx) {
   };
   ctx.cleanup.push(() => { save.flush(); pop?.close?.(); });
   ctx.docApi = createDocApi({ page, path, ensureApproval, changed, getSelection: () => (savedRange && !savedRange.collapsed && page.contains(savedRange.commonAncestorContainer) ? savedRange.toString() : ''), getPage: () => docPage, getBase: () => docBase });
+  const formatZoneBlocks = (els) => {
+    const all = leafBlocks(page);
+    const nums = [];
+    const parts = [];
+    all.forEach((el, idx) => {
+      if (!els.has(el)) return;
+      nums.push(idx + 1);
+      const t = blockText(el).replace(/\s+/g, ' ').trim();
+      if (t) parts.push(`[${idx + 1}] (${describe(el)}) ${t}`);
+    });
+    const label = formatRangeLabel(nums, 'Bloco', 'Blocos') || 'Área no documento';
+    return { label, text: parts.join('\n') };
+  };
+  ctx.areaAdapter = {
+    extract(rect) {
+      const hit = new Set(leafBlocks(page).filter((el) => rectsIntersect(el.getBoundingClientRect(), rect)));
+      if (!hit.size) {
+        if (rectsIntersect(page.getBoundingClientRect(), rect)) {
+          return { label: 'Área no documento', scopeDetail: 'Área sem blocos editáveis', text: '', zone: { kind: 'docx', elements: new Set() } };
+        }
+        return null;
+      }
+      const { label, text } = formatZoneBlocks(hit);
+      return { label, scopeDetail: label, text, zone: { kind: 'docx', elements: hit } };
+    },
+    refresh(sel) {
+      const els = sel?.zone?.elements;
+      if (!els) return null;
+      const { label, text } = formatZoneBlocks(els);
+      return { label, scopeDetail: label, text };
+    },
+  };
   if (window.__lumen) (window.__lumen.docApis ||= {})[path] = ctx.docApi; // gancho do teste de fumaça
   return load();
 }
@@ -842,6 +1065,16 @@ function replaceRange(range, text) {
 function createDocApi({ page, path, ensureApproval, changed, getSelection, getPage, getBase }) {
   const undoStack = new Map();
   let seq = 0;
+  let activeArea = null;
+
+  const liveAllowedSet = (blocks) => {
+    if (!activeArea?.restricted) return null;
+    const zEls = activeArea.zone?.elements;
+    const out = new Set();
+    if (!zEls) return out;
+    blocks.forEach((el, idx) => { if (zEls.has(el)) out.add(idx + 1); });
+    return out;
+  };
 
   // Estilo de um bloco do mesmo tipo já presente no documento, para o conteúdo novo combinar com ele.
   const exampleStyle = (tag, cls) => {
@@ -877,7 +1110,7 @@ function createDocApi({ page, path, ensureApproval, changed, getSelection, getPa
     switch (op.op) {
       case 'replace_text': {
         const el = get(op.block);
-        if (!op.find && !blockText(el).trim()) return applyOp({ op: 'set_text', block: op.block, text: op.replace }, blocks, touched);
+        if (!op.find && !blockText(el).trim()) return applyOp({ op: 'set_text', block: op.block, text: op.replace }, blocks, touched, root);
         let count = 0;
         let from = 0;
         for (;;) {
@@ -1006,35 +1239,101 @@ table, tr, img { break-inside: avoid; }
 </style></head><body>${body.outerHTML}</body></html>`;
   }
 
-  function runOps(targetPage, operations) {
-    const blocks = leafBlocks(targetPage);
+  // Aplica as operações do doc_edit em `root` (a página real ou uma cópia, para a prévia do diff).
+  // `zEls`: null sem restrição; com restrição, o conjunto de blocos permitidos de `root`, atualizado
+  // conforme as operações (insert acrescenta, delete remove), igual na prévia e na edição real.
+  function runOps(root, operations, zEls = null) {
+    const blocks = leafBlocks(root);
+    const allowedNums = zEls ? new Set(blocks.map((el, idx) => (zEls.has(el) ? idx + 1 : 0)).filter(Boolean)) : null;
     const touched = new Set();
     const errors = [];
     let applied = 0;
     for (const op of operations) {
+      if (allowedNums) {
+        const check = validateDocxOpInZone(op, allowedNums);
+        if (!check.ok) { errors.push(`${op.op || '?'}: ${check.error}`); continue; }
+      }
       // Cada operação é atômica: se falhar, os blocos que ela tocaria voltam como estavam.
-      const targets = [op.block, ...(op.blocks || [])].map((n) => blocks[Number(n) - 1]).filter((el) => el && targetPage.contains(el));
+      const targets = [op.block, ...(op.blocks || [])].map((n) => blocks[Number(n) - 1]).filter((el) => el && root.contains(el));
       const saved = targets.map((el) => [el, el.innerHTML]);
-      try { applyOp(op, blocks, touched, targetPage); applied++; } catch (err) {
-        for (const [el, html] of saved) if (targetPage.contains(el)) el.innerHTML = html;
+      const opTouched = new Set();
+      try {
+        applyOp(op, blocks, opTouched, root);
+        for (const n of opTouched) touched.add(n);
+        if (zEls) {
+          if (op.op === 'set_style') {
+            const oldEl = blocks[Number(op.block) - 1];
+            if (zEls.has(oldEl)) {
+              zEls.delete(oldEl);
+              for (const n of opTouched) zEls.add(n);
+            }
+          } else if (op.op === 'insert') {
+            for (const n of opTouched) {
+              if (n.matches(LEAF) && !n.querySelector('p, h1, h2, h3, h4, h5, h6, li, pre, blockquote, div')) zEls.add(n);
+              else n.querySelectorAll(LEAF).forEach((k) => {
+                if (!k.querySelector('p, h1, h2, h3, h4, h5, h6, li, pre, blockquote, div')) zEls.add(k);
+              });
+            }
+          } else if (op.op === 'delete') {
+            for (const n of op.blocks || []) zEls.delete(blocks[Number(n) - 1]);
+          }
+        }
+        applied++;
+      } catch (err) {
+        for (const [el, html] of saved) if (root.contains(el)) el.innerHTML = html;
         const internal = err instanceof DOMException || !/bloco|trecho|operação|markdown|informe|lista/i.test(err.message);
         errors.push(`${op.op || '?'} no bloco ${op.block ?? (op.blocks || []).join(', ')}: ${internal ? 'o Lumen não conseguiu aplicar esta operação (nada foi alterado neste bloco). Tente outra forma: replace_text com um trecho menor, ou insert + delete.' : err.message}`);
         if (internal) console.error('[assistente] doc_edit', op, err);
       }
     }
-    if (!targetPage.firstElementChild) targetPage.innerHTML = '<p><br></p>';
+    if (!root.firstElementChild) root.innerHTML = '<p><br></p>';
     return { applied, errors, touched };
   }
+
+  // Zona restrita viva: null sem restrição; restrita sem blocos = conjunto vazio (bloqueia tudo).
+  const liveZoneEls = () => (activeArea?.restricted ? (activeArea.zone?.elements || new Set()) : null);
 
   const blocksPlainText = (root) => leafBlocks(root).map((el) => blockText(el).replace(/\s+/g, ' ').trim()).join('\n');
 
   return {
     kind: 'docx',
-    info: () => ({ arquivo: path, tipo: 'Documento do Word (.docx)', editavel: true, selecao: getSelection() || null }),
+    setZone(sel) { activeArea = sel || null; },
+    info: () => {
+      const blocks = leafBlocks(page);
+      const allowed = liveAllowedSet(blocks);
+      return {
+        arquivo: path,
+        tipo: 'Documento do Word (.docx)',
+        editavel: true,
+        selecao: getSelection() || null,
+        areaSelecionada: activeArea ? {
+          label: activeArea.label,
+          restrita: Boolean(activeArea.restricted),
+          blocos: allowed ? [...allowed] : null,
+        } : null,
+      };
+    },
     read({ from, to } = {}) {
       const blocks = leafBlocks(page);
       const a = Math.max(1, Number(from) || 1);
       const b = Math.min(blocks.length, Number(to) || blocks.length);
+      if (activeArea?.restricted) {
+        const zEls = activeArea.zone?.elements;
+        const lines = [];
+        const allowedNums = [];
+        if (zEls) {
+          for (let i = 1; i <= blocks.length; i++) {
+            const el = blocks[i - 1];
+            if (!zEls.has(el)) continue;
+            allowedNums.push(i);
+            if (i >= a && i <= b) {
+              lines.push(`[${i}] (${describe(el)}) ${blockText(el).replace(/\s+/g, ' ').trim()}`);
+            }
+          }
+        }
+        const scope = formatRangeLabel(allowedNums, 'bloco', 'blocos') || 'nenhum bloco editável';
+        return `[MODO RESTRITO ATIVO — atuação limitada exclusivamente a: ${scope} de ${blocks.length} blocos em ${path}. O restante do documento está oculto e bloqueado para edição.]\n\n${lines.join('\n') || '(Nenhum bloco na área selecionada.)'}`;
+      }
       const lines = [];
       for (let i = a; i <= b; i++) {
         const el = blocks[i - 1];
@@ -1047,7 +1346,15 @@ table, tr, img { break-inside: avoid; }
       if (!Array.isArray(operations) || !operations.length) throw new Error('Nenhuma operação.');
       const before = blocksPlainText(page);
       const simPage = page.cloneNode(true);
-      const { applied, errors } = runOps(simPage, operations);
+      // A zona é copiada para os blocos equivalentes da cópia (mesma ordem de leafBlocks).
+      const zEls = liveZoneEls();
+      let simZone = null;
+      if (zEls) {
+        const real = leafBlocks(page);
+        const sim = leafBlocks(simPage);
+        simZone = new Set(real.map((el, idx) => (zEls.has(el) ? sim[idx] : null)).filter(Boolean));
+      }
+      const { applied, errors } = runOps(simPage, operations, simZone);
       const after = blocksPlainText(simPage);
       return {
         before,
@@ -1062,20 +1369,26 @@ table, tr, img { break-inside: avoid; }
       if (!Array.isArray(operations) || !operations.length) throw new Error('Nenhuma operação.');
       if (!(await ensureApproval())) throw new Error('O usuário não autorizou editar este documento.');
       const before = page.innerHTML;
-      const { applied, errors, touched } = runOps(page, operations);
+      const zEls = liveZoneEls();
+      const prevZoneIndices = zEls ? leafBlocks(page).map((el, idx) => (zEls.has(el) ? idx : -1)).filter((i) => i >= 0) : null;
+      const { applied, errors, touched } = runOps(page, operations, zEls);
       if (applied) {
         for (const el of touched) if (el.isConnected) { el.classList.add('ai-flash'); setTimeout(() => { el.classList.remove('ai-flash'); if (!el.classList.length) el.removeAttribute('class'); }, 2400); }
         [...touched].find((el) => el.isConnected)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         changed();
       }
       const token = ++seq;
-      if (applied) undoStack.set(token, before);
+      if (applied) undoStack.set(token, { html: before, zoneIndices: prevZoneIndices });
       return { applied, errors, token: applied ? token : null, summary: summary || '', result: `${applied} de ${operations.length} operações aplicadas.${errors.length ? `\nErros:\n- ${errors.join('\n- ')}` : ''}\n\nDocumento agora:\n${this.read()}` };
     },
     undo(token) {
-      const before = undoStack.get(token);
-      if (before == null) return false;
-      page.innerHTML = before;
+      const entry = undoStack.get(token);
+      if (entry == null) return false;
+      page.innerHTML = entry.html;
+      if (entry.zoneIndices && activeArea?.zone) {
+        const restored = leafBlocks(page);
+        activeArea.zone.elements = new Set(entry.zoneIndices.map((idx) => restored[idx]).filter(Boolean));
+      }
       undoStack.delete(token);
       changed();
       return true;

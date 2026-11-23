@@ -6,7 +6,7 @@ import { state, updateSettings, recentFiles, getSubjectIds, subject } from './st
 import { openFile, openView } from './router.js';
 import { renderMarkdown } from './md.js';
 import { openGenerate } from './generate.js';
-import { isNearBottom, makeQuote, addQuote, buildPrefix, formatReplay } from './lib/chat-context.js';
+import { isNearBottom, makeQuote, addQuote, buildPrefix, formatReplay, MAX_AREA_TEXT_CHARS } from './lib/chat-context.js';
 import { kindOf } from './lib/filetypes.js';
 import { sideBySideDiff } from './lib/diff.js';
 
@@ -135,7 +135,7 @@ async function copyText(text) {
 // scope 'file': painel do inspetor, ao lado de um arquivo (path/kind/ctx).
 // scope 'vault': chat do Início, sem arquivo; o contexto é a pasta de estudo inteira. Aceita `history`
 // (mensagens salvas, mostradas e retomadas com session/load), `sessionId`, `onRecord(msg)` e `onSession(id)`.
-export function createAssistant({ path = null, kind = null, ctx = {}, collapsed = false, onToggle, scope = 'file', history = null, sessionId: savedSession = null, context = null, onRecord, onSession, emptyView = null }) {
+export function createAssistant({ path = null, kind = null, ctx = {}, collapsed = false, onToggle, scope = 'file', history = null, sessionId: savedSession = null, context = null, onRecord, onSession, emptyView = null, onAreaClear = null, onAreaRestrict = null, onAreaClick = null, onBeforeSendArea = null }) {
   wire();
   wireQuote();
   const vault = scope === 'vault';
@@ -147,6 +147,7 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
   const tools = new Map(); // toolCallId → elemento
   let stick = true; // acompanha o fim da lista enquanto o usuário não rolar para cima
   let quotes = []; // citações anexadas à próxima mensagem
+  let area = null; // área selecionada com o cursor sobre a vista
   let folders = []; // pastas do vault anexadas à conversa
   let announced = new Set(); // pastas cuja lista de arquivos o agente já recebeu
   let files = []; // arquivos do vault anexados como contexto (Início)
@@ -201,11 +202,23 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
     try { configOptions = await api.agent.setConfig({ chatId, configId: 'model', value: modelSel.value }); } catch (err) { toast(err.message, { kind: 'error' }); }
   });
 
-  // ----- Contexto (seleção) -----
+  // ----- Contexto (seleção / área) -----
   const paintCtx = () => {
+    ctxChip.classList.remove('restricted');
     if (vault) {
       clear(ctxChip).append(ico('folder', 11), h('span', null, 'Pasta de estudo inteira'));
       ctxChip.title = 'O assistente pode ler os materiais de todas as cadeiras';
+      return;
+    }
+    if (area) {
+      clear(ctxChip).append(
+        ico(area.restricted ? 'lock' : 'area-select', 11),
+        h('span', null, area.restricted ? `Restrito: ${area.label}` : `Foco: ${area.label}`),
+      );
+      ctxChip.classList.toggle('restricted', Boolean(area.restricted));
+      ctxChip.title = area.restricted
+        ? `Atuação restrita a esta zona (${area.scopeDetail || area.label})`
+        : `Área selecionada como contexto (${area.scopeDetail || area.label})`;
       return;
     }
     const sel = ctx.docApi?.info?.().selecao;
@@ -225,17 +238,49 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
     if (stick) jumpBtn.hidden = true;
   }, { passive: true });
   jumpBtn.addEventListener('click', toEnd);
-  function addUser(text, usedQuotes = []) {
+  function addUser(text, usedQuotes = [], usedArea = null) {
     list.append(h('div', { class: 'msg user' },
+      usedArea && h('div', { class: `msg-area ${usedArea.restricted ? 'restricted' : ''}`, title: usedArea.scopeDetail || usedArea.label },
+        usedArea.image?.dataUrl && h('img', { class: 'msg-area-thumb', src: usedArea.image.dataUrl, alt: '' }),
+        ico(usedArea.restricted ? 'lock' : 'area-select', 11),
+        h('span', null, usedArea.label)),
       usedQuotes.map((q) => h('blockquote', { class: 'msg-quote', title: q.source }, q.text.length > 160 ? `${q.text.slice(0, 160)}…` : q.text)),
       text));
     toEnd();
   }
 
-  // ----- Chips de contexto: pastas e citações -----
+  // ----- Chips de contexto: área, pastas e citações -----
   function paintChips() {
-    chips.hidden = !quotes.length && !folders.length && !files.length;
+    chips.hidden = !area && !quotes.length && !folders.length && !files.length;
+    const areaChip = area ? h('span', {
+      class: `ctx-chip area ${area.restricted ? 'restricted' : ''}`,
+      title: `${area.scopeDetail || area.label}${area.text ? `\n\n${area.text.slice(0, 300)}` : ''}`,
+    },
+    area.image?.dataUrl && h('img', { class: 'ctx-area-thumb', src: area.image.dataUrl, alt: '' }),
+    h('button', {
+      type: 'button',
+      class: 'ctx-area-main',
+      title: 'Ir para a área selecionada no documento',
+      onClick: () => onAreaClick?.(),
+    }, ico('area-select', 11), h('span', null, area.label)),
+    h('button', {
+      type: 'button',
+      class: 'ctx-area-lock',
+      'aria-pressed': String(Boolean(area.restricted)),
+      'aria-label': 'Restringir IA a esta zona',
+      title: area.restricted ? 'Restrito a esta zona (clique para liberar)' : 'Restringir IA a esta zona',
+      onClick: (e) => { e.stopPropagation(); onAreaRestrict?.(!area.restricted); },
+    }, ico(area.restricted ? 'lock' : 'unlock', 11)),
+    h('button', {
+      type: 'button',
+      class: 'ctx-area-remove',
+      'aria-label': 'Remover área selecionada',
+      title: 'Limpar seleção',
+      onClick: (e) => { e.stopPropagation(); onAreaClear?.(); },
+    }, ico('x', 10))) : null;
+
     clear(chips).append(
+      areaChip || '',
       ...files.map((f) => h('span', { class: 'ctx-chip file', title: `Arquivo anexado: ${f}` }, ico(kindOf(f).icon, 11), h('span', null, baseName(f)),
         h('button', { type: 'button', 'aria-label': `Remover ${baseName(f)}`, onClick: () => removeFile(f) }, ico('x', 10)))),
       ...folders.map((f) => h('span', { class: 'ctx-chip folder', title: `Pasta anexada: ${f}` }, ico('folder', 11), h('span', null, baseName(f) || f),
@@ -315,7 +360,11 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
         ? ['Resuma os slides em tópicos', 'Revise a ortografia dos slides', 'Adicione um slide de conclusão', 'Exporte para PDF']
         : ctx.docApi?.kind === 'markdown'
           ? ['Organize esta nota com títulos', 'Explique a parte selecionada', 'Crie flashcards desta nota']
-          : ['Explique este material', 'Quais são os conceitos principais?', 'Crie flashcards sobre isto'];
+          : kind === 'image'
+            ? ['Descreva esta imagem em detalhes', 'Explique a área selecionada', 'Crie flashcards sobre o conteúdo visual']
+            : kind === 'video' || kind === 'audio'
+              ? ['Explique a área selecionada', 'Resuma os conceitos principais', 'Crie perguntas de revisão sobre este tópico']
+              : ['Explique este material', 'Quais são os conceitos principais?', 'Crie flashcards sobre isto'];
     clear(list).append(h('div', { class: 'chat-empty' },
       h('p', { class: 'muted' }, ctx.docApi?.kind ? 'Peça para explicar, revisar ou alterar o documento. O assistente edita direto no editor e você pode desfazer.' : 'Pergunte sobre este material.'),
       h('div', { class: 'chat-suggestions' }, suggestions.map((s) => h('button', { class: 'chip', onClick: () => send(s) }, s)))));
@@ -382,6 +431,9 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
         case 'lumen_blocked':
           note([ico('lock', 12), h('span', null, 'Bloqueado: o assistente não usa o terminal nem escreve arquivos.')], 'muted');
           break;
+        case 'lumen_zone_blocked':
+          note([ico('lock', 12), h('span', null, 'Bloqueado: a atuação está restrita à zona selecionada.')], 'muted');
+          break;
         case 'lumen_stopped':
           started = null;
           chatId = null;
@@ -393,9 +445,24 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
 
     async runTool(name, args) {
       const api2 = ctx.docApi;
-      if (name === 'doc_info') return api2 ? api2.info() : { arquivo: path, tipo: kind, editavel: false, selecao: String(document.getSelection() || '') || null };
+      if (name === 'doc_info') {
+        if (api2) return api2.info();
+        return {
+          arquivo: path,
+          tipo: kind,
+          editavel: false,
+          selecao: area?.restricted ? null : (String(document.getSelection() || '') || null),
+          areaSelecionada: area ? { label: area.label, restrita: Boolean(area.restricted), local: area.scopeDetail } : null,
+        };
+      }
       if (!api2) {
-        if (name === 'doc_read') return `O arquivo "${path}" (${kind}) não tem leitura pelo Lumen: use a cópia na pasta de trabalho ou lumen_read_file.`;
+        if (name === 'doc_read') {
+          if (area?.restricted) {
+            const text = String(area.text || '').slice(0, MAX_AREA_TEXT_CHARS);
+            return `[MODO RESTRITO ATIVO — atuação limitada à zona "${area.scopeDetail || area.label}" em "${path}".]\n\n${text || '(Recorte visual da zona selecionada anexado na conversa; não há texto extraível.)'}`;
+          }
+          return `O arquivo "${path}" (${kind}) não tem leitura pelo Lumen: use a cópia na pasta de trabalho ou lumen_read_file.`;
+        }
         throw new Error('Este tipo de arquivo não pode ser editado pelo assistente.');
       }
       if (name === 'doc_read') return api2.read(args);
@@ -673,10 +740,12 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     if (list.querySelector('.chat-empty')) clear(list);
     input.value = '';
     autosize();
+    onBeforeSendArea?.();
     const usedQuotes = quotes;
+    const usedArea = area ? { ...area } : null;
     quotes = [];
     paintChips();
-    addUser(msg, usedQuotes);
+    addUser(msg, usedQuotes, usedArea);
     onRecord?.({ role: 'user', text: msg, quotes: usedQuotes, t: Date.now() });
     current = null;
     turnBots.length = 0;
@@ -690,9 +759,23 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
         if (announced.has(f)) continue;
         try { folderTexts.push(await api.agent.folder(f)); announced.add(f); } catch (err) { note(`Pasta "${f}": ${err.message}`, 'warn'); }
       }
-      const prefix = buildPrefix({ info, hasDocTools: Boolean(ctx.docApi), quotes: usedQuotes, folderTexts, files, replay });
+      const prefix = buildPrefix({
+        info,
+        hasDocTools: Boolean(ctx.docApi),
+        quotes: usedQuotes,
+        folderTexts,
+        files,
+        replay,
+        area: usedArea ? { ...usedArea, hasImage: Boolean(usedArea.image?.data) } : null,
+      });
       replay = '';
-      const res = await api.agent.prompt({ chatId, text: `${prefix}\n\n${msg}` });
+      const images = usedArea?.image?.data ? [{ data: usedArea.image.data, mimeType: usedArea.image.mimeType || 'image/png' }] : [];
+      const res = await api.agent.prompt({
+        chatId,
+        text: `${prefix}\n\n${msg}`,
+        images,
+        restricted: Boolean(usedArea?.restricted),
+      });
       if (res?.stopReason === 'cancelled') note('Interrompido.', 'muted');
       else if (res?.stopReason === 'max_tokens') note('A resposta foi cortada (limite do modelo).', 'warn');
     } catch (err) {
@@ -726,15 +809,20 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
 
   // ----- Menu ⋯ -----
   async function copyContext() {
-    const vault = state.data.settings.vaultPath || '';
+    onBeforeSendArea?.();
+    const vaultRoot = state.data.settings.vaultPath || '';
     const info = ctx.docApi?.info?.() || { arquivo: path, tipo: kind };
     let content = '';
     try { content = ctx.docApi ? ctx.docApi.read() : ''; } catch {}
+    const areaLine = area
+      ? `${area.restricted ? '[RESTRIÇÃO DE ZONA ATIVA] ' : ''}Área selecionada (${area.scopeDetail || area.label}):\n"""\n${area.text || '(recorte visual)'}\n"""`
+      : null;
     const text = [
       'Contexto do Lumen (app de estudo)',
-      `Arquivo: ${vault ? `${vault}/` : ''}${path}`,
+      `Arquivo: ${vaultRoot ? `${vaultRoot}/` : ''}${path}`,
       `Tipo: ${info.tipo}`,
-      info.selecao ? `Texto selecionado:\n"""\n${info.selecao}\n"""` : null,
+      areaLine,
+      !area?.restricted && info.selecao ? `Texto selecionado:\n"""\n${info.selecao}\n"""` : null,
       content ? `Conteúdo atual${ctx.docApi?.kind === 'docx' ? ' (um bloco por linha, "[n] (tipo) texto")' : ''}:\n${content.slice(0, 120000)}` : null,
       ctx.docApi?.kind === 'docx' ? 'Para alterar o documento, responda com as mudanças por número de bloco (o Lumen edita o .docx; não gere o arquivo).' : null,
     ].filter(Boolean).join('\n\n');
@@ -773,9 +861,24 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     get running() { return running; },
     onContextChange: null,
     addQuote: addQuoteItem,
+    setArea(sel) {
+      area = sel || null;
+      ctx.docApi?.setZone?.(area);
+      paintChips();
+      paintCtx();
+      if (area && !vault) toggle(false);
+    },
+    setAreaRestricted(on) {
+      if (!area) return;
+      area.restricted = Boolean(on);
+      if (area.zone) area.zone.restricted = Boolean(on);
+      ctx.docApi?.setZone?.(area);
+      paintChips();
+      paintCtx();
+    },
     focus: () => { toggle(false); input.focus(); },
     // Chamado quando o arquivo terminou de carregar (ctx.docApi passa a existir).
-    ready() { if (list.querySelector('.chat-empty')) emptyState(); paintCtx(); },
+    ready() { if (list.querySelector('.chat-empty')) emptyState(); ctx.docApi?.setZone?.(area); paintCtx(); },
     dispose() {
       for (const cancel of [...pendingDiffs]) cancel();
       document.removeEventListener('selectionchange', onSel);

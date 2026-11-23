@@ -1,14 +1,16 @@
 // Leitor de .docx → HTML para o editor, com a formatação resolvida como o Word faz:
-// padrões do documento → cadeia de estilos (basedOn) → estilo de caractere → formatação direta.
+// padrões do documento → cadeia de estilos (basedOn) → estilo condicional de tabela → estilo de caractere → formatação direta.
 // Módulo puro: recebe o acesso ao zip e um parser de XML, então roda no renderer (DOMParser + lumen://zip)
 // e nos testes (Node + @xmldom/xmldom + jszip).
 //
 //   docxToHtml({ readText(name) → Promise<string|null>, readDataUrl(name) → Promise<string|null>, parseXml(str) → Document })
-//   → { html, page: { width, height, top, right, bottom, left } (px), base: { font, size, color }, warnings: string[], fonts: [...] }
+//   → { html, header, footer, footnotes, comments, page, base, warnings, fonts }
 //
 // O HTML carrega a formatação em estilos inline: o bloco (p, h1…, li) recebe espaçamento, alinhamento e a
 // formatação de caractere vinda do estilo do parágrafo; cada trecho (span) recebe só o que difere disso.
 // `serialize` em docx-editor.js lê exatamente esses estilos de volta.
+
+import { ommlToLatex, serializeXml, ensureMathNs } from './omml.js';
 
 // ---------- XML ----------
 const kids = (el, name) => {
@@ -51,6 +53,29 @@ function tintShade(hex, tint, shade) {
   return `#${rgb.map((c) => Math.max(0, Math.min(255, c)).toString(16).padStart(2, '0')).join('')}`;
 }
 
+function resolveColorAttr(hexVal, themeKey, tintHex, shadeHex, theme) {
+  let hex = null;
+  if (themeKey && theme?.colors?.[THEME_COLOR_NAME[themeKey] || themeKey]) {
+    hex = theme.colors[THEME_COLOR_NAME[themeKey] || themeKey];
+  } else if (hexVal && /^[0-9a-f]{6}$/i.test(hexVal)) {
+    hex = `#${hexVal.toLowerCase()}`;
+  }
+  if (!hex) return null;
+  return tintShade(
+    hex,
+    tintHex ? Number.parseInt(tintHex, 16) : null,
+    shadeHex ? Number.parseInt(shadeHex, 16) : null,
+  );
+}
+
+function readShd(el, theme) {
+  if (!el) return null;
+  const fill = at(el, 'w:fill');
+  const tf = at(el, 'w:themeFill');
+  if (fill === 'auto' && !tf) return null;
+  return resolveColorAttr(fill, tf, at(el, 'w:themeFillTint'), at(el, 'w:themeFillShade'), theme);
+}
+
 // Fonte com alternativas do mesmo tipo, para não cair na serifada padrão quando ela não está instalada.
 const SERIF = /times|georgia|cambria|garamond|book|serif|palatino|baskerville|minion|constantia|didot|merriweather|lora/i;
 const MONO = /courier|consolas|mono|menlo|code|lucida console/i;
@@ -79,11 +104,11 @@ function readRPr(rPr, theme) {
   if (c) {
     const tc = at(c, 'w:themeColor');
     const v = val(c);
-    let hex = null;
-    if (tc && theme.colors[THEME_COLOR_NAME[tc] || tc]) hex = theme.colors[THEME_COLOR_NAME[tc] || tc];
-    else if (v && /^[0-9a-f]{6}$/i.test(v)) hex = `#${v.toLowerCase()}`;
-    else if (v === 'auto') p.color = null;
-    if (hex) p.color = tintShade(hex, num(at(c, 'w:themeTint') && Number.parseInt(at(c, 'w:themeTint'), 16)), num(at(c, 'w:themeShade') && Number.parseInt(at(c, 'w:themeShade'), 16)));
+    if (v === 'auto' && !tc) p.color = null;
+    else {
+      const hex = resolveColorAttr(v, tc, at(c, 'w:themeTint'), at(c, 'w:themeShade'), theme);
+      if (hex) p.color = hex;
+    }
   }
   for (const [tag, key] of [['b', 'bold'], ['i', 'italic'], ['caps', 'caps'], ['smallCaps', 'smallCaps'], ['vanish', 'hidden']]) {
     const el = kid(rPr, tag);
@@ -97,21 +122,21 @@ function readRPr(rPr, theme) {
   if (va) p.vert = va === 'superscript' ? 'super' : va === 'subscript' ? 'sub' : null;
   const hl = val(kid(rPr, 'highlight'));
   if (hl) p.highlight = HIGHLIGHT[hl] || null;
-  const shd = at(kid(rPr, 'shd'), 'w:fill');
-  if (shd && /^[0-9a-f]{6}$/i.test(shd)) p.shade = `#${shd.toLowerCase()}`;
+  const shd = readShd(kid(rPr, 'shd'), theme);
+  if (shd) p.shade = shd;
   return p;
 }
 
-function readBorder(el) {
+function readBorder(el, theme) {
   if (!el) return undefined;
   const v = val(el);
   if (!v || v === 'nil' || v === 'none') return null;
-  const color = at(el, 'w:color');
   const sz = num(at(el, 'w:sz')) || 4;
-  return { width: Math.max(1, Math.round(((sz / 8) * 96) / 72 * 100) / 100), color: color && /^[0-9a-f]{6}$/i.test(color) ? `#${color.toLowerCase()}` : '#000000', style: /dash/.test(v) ? 'dashed' : /dot/.test(v) ? 'dotted' : v === 'double' ? 'double' : 'solid' };
+  const color = resolveColorAttr(at(el, 'w:color'), at(el, 'w:themeColor'), at(el, 'w:themeTint'), at(el, 'w:themeShade'), theme) || '#000000';
+  return { width: Math.max(1, Math.round(((sz / 8) * 96) / 72 * 100) / 100), color, style: /dash/.test(v) ? 'dashed' : /dot/.test(v) ? 'dotted' : v === 'double' ? 'double' : 'solid' };
 }
 
-function readPPr(pPr) {
+function readPPr(pPr, theme) {
   const p = {};
   if (!pPr) return p;
   const jc = val(kid(pPr, 'jc'));
@@ -144,10 +169,10 @@ function readPPr(pPr) {
     const lvl = val(kid(numPr, 'ilvl'));
     if (lvl != null) p.ilvl = Number(lvl);
   }
-  const shd = at(kid(pPr, 'shd'), 'w:fill');
-  if (shd && /^[0-9a-f]{6}$/i.test(shd)) p.shade = `#${shd.toLowerCase()}`;
+  const shd = readShd(kid(pPr, 'shd'), theme);
+  if (shd) p.shade = shd;
   const bdr = kid(pPr, 'pBdr');
-  if (bdr) for (const side of ['top', 'bottom', 'left', 'right']) { const b = readBorder(kid(bdr, side)); if (b !== undefined) p[`border_${side}`] = b; }
+  if (bdr) for (const side of ['top', 'bottom', 'left', 'right']) { const b = readBorder(kid(bdr, side), theme); if (b !== undefined) p[`border_${side}`] = b; }
   if (kid(pPr, 'pageBreakBefore')) p.pageBreakBefore = on(kid(pPr, 'pageBreakBefore'));
   return p;
 }
@@ -207,7 +232,30 @@ async function readStyles(io, rels) {
   out.defaults.pPr = kid(kid(dd, 'pPrDefault'), 'pPr');
   for (const s of kids(root, 'style')) {
     const id = at(s, 'w:styleId');
-    const st = { id, type: at(s, 'w:type'), name: val(kid(s, 'name')) || id, basedOn: val(kid(s, 'basedOn')), pPr: kid(s, 'pPr'), rPr: kid(s, 'rPr'), tblPr: kid(s, 'tblPr') };
+    const tblStylePr = {};
+    for (const tsp of kids(s, 'tblStylePr')) {
+      const tp = at(tsp, 'w:type');
+      if (tp) {
+        tblStylePr[tp] = {
+          pPr: kid(tsp, 'pPr'),
+          rPr: kid(tsp, 'rPr'),
+          tblPr: kid(tsp, 'tblPr'),
+          trPr: kid(tsp, 'trPr'),
+          tcPr: kid(tsp, 'tcPr'),
+        };
+      }
+    }
+    const st = {
+      id,
+      type: at(s, 'w:type'),
+      name: val(kid(s, 'name')) || id,
+      basedOn: val(kid(s, 'basedOn')),
+      pPr: kid(s, 'pPr'),
+      rPr: kid(s, 'rPr'),
+      tblPr: kid(s, 'tblPr'),
+      tcPr: kid(s, 'tcPr'),
+      tblStylePr,
+    };
     out.byId.set(id, st);
     if (at(s, 'w:default') === '1' || at(s, 'w:default') === 'true') {
       if (st.type === 'paragraph') out.defaultPara = id;
@@ -285,8 +333,8 @@ export async function docxToHtml(io) {
   // Base do documento: padrões + estilo de parágrafo padrão.
   const baseR = { font: theme.minor || null, size: 10, color: null };
   Object.assign(baseR, readRPr(styles.defaults.rPr, theme));
-  const baseP = readPPr(styles.defaults.pPr);
-  for (const s of styleChain(styles, styles.defaultPara)) { Object.assign(baseP, readPPr(s.pPr)); Object.assign(baseR, readRPr(s.rPr, theme)); }
+  const baseP = readPPr(styles.defaults.pPr, theme);
+  for (const s of styleChain(styles, styles.defaultPara)) { Object.assign(baseP, readPPr(s.pPr, theme)); Object.assign(baseR, readRPr(s.rPr, theme)); }
 
   // Página (última seção).
   const sect = kid(body, 'sectPr');
@@ -297,16 +345,37 @@ export async function docxToHtml(io) {
     top: twipPx(num(at(pgMar, 'w:top')) ?? 1440), right: twipPx(num(at(pgMar, 'w:right')) ?? 1440),
     bottom: twipPx(num(at(pgMar, 'w:bottom')) ?? 1440), left: twipPx(num(at(pgMar, 'w:left')) ?? 1440),
   };
-  if (kid(sect, 'headerReference') || kid(sect, 'footerReference')) warnings.add('cabeçalhos ou rodapés');
 
-  const paraStyle = (p) => {
+  // Comentários (word/comments.xml)
+  const comments = [];
+  const cmRel = [...rels.values()].find((r) => r.type.endsWith('/comments'));
+  if (cmRel && !cmRel.external) {
+    const cmXml = await io.readText(cmRel.target);
+    if (cmXml) {
+      const cmRoot = io.parseXml(cmXml).documentElement;
+      for (const cm of kids(cmRoot, 'comment')) {
+        const id = at(cm, 'w:id');
+        if (id == null) continue;
+        const author = at(cm, 'w:author') || '';
+        const date = at(cm, 'w:date') || '';
+        const paras = kids(cm, 'p').map((p) => descendants(p, 't').map((t) => t.textContent).join(''));
+        const text = (paras.length ? paras.join('\n') : cm.textContent || '').trim();
+        comments.push({ id: String(id), author, date, text });
+      }
+    }
+  }
+  const commentsById = new Map(comments.map((c) => [c.id, c]));
+
+  const paraStyle = (p, override = null) => {
     const pPr = kid(p, 'pPr');
     const id = val(kid(pPr, 'pStyle')) || styles.defaultPara;
     const chain = styleChain(styles, id);
     const P = { ...baseP };
     const R = { ...baseR };
-    for (const s of chain) { Object.assign(P, readPPr(s.pPr)); Object.assign(R, readRPr(s.rPr, theme)); }
-    Object.assign(P, readPPr(pPr));
+    for (const s of chain) { Object.assign(P, readPPr(s.pPr, theme)); Object.assign(R, readRPr(s.rPr, theme)); }
+    if (override?.cellPPr) Object.assign(P, override.cellPPr);
+    if (override?.cellRPr) Object.assign(R, override.cellRPr);
+    Object.assign(P, readPPr(pPr, theme));
     const name = (chain[chain.length - 1]?.name || '').toLowerCase();
     const mark = readRPr(kid(pPr, 'rPr'), theme);
     return { P, R, name, id, mark };
@@ -334,12 +403,37 @@ export async function docxToHtml(io) {
     return css;
   };
 
-  async function imageHtml(drawing) {
+  async function drawingOrTextbox(drawing, activeRels) {
+    // Caixas de texto (DrawingML wps:txbx / VML v:textbox → w:txbxContent)
+    const choice = descendants(drawing, 'Choice')[0];
+    const txbx = (choice && descendants(choice, 'txbxContent')[0]) || descendants(drawing, 'txbxContent')[0];
+    if (txbx) {
+      const innerHtml = await blocksHtml(txbx, { rels: activeRels });
+      const wsp = (choice && descendants(choice, 'wsp')[0]) || descendants(drawing, 'wsp')[0];
+      const spPr = wsp && kid(wsp, 'spPr');
+      const css = [];
+      if (spPr) {
+        const fill = kid(spPr, 'solidFill');
+        const fillClr = fill && resolveColorAttr(at(kid(fill, 'srgbClr'), 'val'), at(kid(fill, 'schemeClr'), 'val'), null, null, theme);
+        if (fillClr) css.push(`background-color:${fillClr}`);
+        const ln = kid(spPr, 'ln');
+        const lnFill = ln && kid(ln, 'solidFill');
+        const lnClr = lnFill && resolveColorAttr(at(kid(lnFill, 'srgbClr'), 'val'), at(kid(lnFill, 'schemeClr'), 'val'), null, null, theme);
+        if (lnClr) css.push(`border-color:${lnClr}`);
+      } else {
+        const vshape = descendants(drawing, 'shape')[0];
+        const fc = at(vshape, 'fillcolor');
+        const sc = at(vshape, 'strokecolor');
+        if (fc && /^#[0-9a-f]{6}$/i.test(fc)) css.push(`background-color:${fc.toLowerCase()}`);
+        if (sc && /^#[0-9a-f]{6}$/i.test(sc)) css.push(`border-color:${sc.toLowerCase()}`);
+      }
+      return { block: `<div class="docx-textbox"${css.length ? ` style="${css.join(';')}"` : ''}>${innerHtml || '<p><br></p>'}</div>` };
+    }
+
     const blip = descendants(drawing, 'blip')[0] || descendants(drawing, 'imagedata')[0];
-    if (descendants(drawing, 'txbx').length || descendants(drawing, 'txbxContent').length) warnings.add('caixas de texto');
     if (!blip) return '';
     const id = at(blip, 'r:embed') || at(blip, 'r:id') || at(blip, 'r:link');
-    const rel = rels.get(id);
+    const rel = activeRels.get(id);
     if (!rel || rel.external) return '';
     if (!/\.(png|jpe?g|gif|bmp)$/i.test(rel.target)) { warnings.add('imagens em formato não suportado (EMF/WMF/TIFF)'); return ''; }
     if (!images.has(rel.target)) images.set(rel.target, await io.readDataUrl(rel.target));
@@ -360,8 +454,34 @@ export async function docxToHtml(io) {
     return `<img src="${src}"${w ? ` width="${w}"` : ''}${h ? ` height="${h}"` : ''} alt="${esc(alt)}">`;
   }
 
-  // Conteúdo de um parágrafo: runs, links, campos, controles de conteúdo, revisões.
-  async function inlineHtml(container, base, out, state) {
+  function wrapRunHtml(text, R, base, activeCommentId) {
+    let html = text;
+    if (R.underline) html = `<u>${html}</u>`;
+    if (R.strike) html = `<s>${html}</s>`;
+    if (R.vert === 'super') html = `<sup>${html}</sup>`;
+    if (R.vert === 'sub') html = `<sub>${html}</sub>`;
+    const css = runCss(R, base);
+    if (activeCommentId != null) {
+      return `<span class="docx-comment-hl" data-comment-id="${esc(activeCommentId)}"${css.length ? ` style="${css.join(';')}"` : ''}>${html}</span>`;
+    }
+    return css.length ? `<span style="${css.join(';')}">${html}</span>` : html;
+  }
+
+  function mathHtml(n) {
+    const tex = ommlToLatex(n);
+    const raw = ensureMathNs(serializeXml(n));
+    const disp = n.localName === 'oMathPara' ? ' data-display="1"' : '';
+    return `<span class="docx-math" contenteditable="false" data-latex="${esc(tex)}" data-omml="${esc(raw)}"${disp}>${esc(tex)}</span>`;
+  }
+
+  function commentRefHtml(cid) {
+    const cm = commentsById.get(String(cid));
+    const title = cm ? `${cm.author ? `${cm.author}: ` : ''}${cm.text}` : '';
+    return `<span class="docx-comment-ref" data-comment-id="${esc(cid)}" contenteditable="false"${title ? ` title="${esc(title)}"` : ''}></span>`;
+  }
+
+  // Conteúdo de um parágrafo: runs, links, campos, controles de conteúdo, revisões, notas, comentários e equações.
+  async function inlineHtml(container, base, out, state, activeRels = rels) {
     for (const n of kids(container)) {
       const name = n.localName;
       if (name === 'r') {
@@ -371,41 +491,88 @@ export async function docxToHtml(io) {
         if (rs) for (const s of styleChain(styles, rs)) Object.assign(R, readRPr(s.rPr, theme));
         Object.assign(R, readRPr(rPr, theme));
         if (R.hidden) continue;
+        const activeCommentId = state.openComments.size ? [...state.openComments][0] : null;
         let text = '';
-        for (const c of kids(n)) {
-          const cn = c.localName;
-          if (cn === 'fldChar') { const t = at(c, 'w:fldCharType'); if (t === 'begin') state.instr = true; else if (t === 'separate' || t === 'end') state.instr = false; }
-          else if (state.instr) continue;
-          else if (cn === 't') text += esc(c.textContent);
-          else if (cn === 'tab' || cn === 'ptab') text += '\t';
-          else if (cn === 'br' || cn === 'cr') text += at(c, 'w:type') === 'page' ? '<hr class="page-break">' : '<br>';
-          else if (cn === 'noBreakHyphen') text += '‑';
-          else if (cn === 'softHyphen') text += '';
-          else if (cn === 'drawing' || cn === 'pict' || cn === 'object') text += await imageHtml(c);
-          else if (cn === 'footnoteReference' || cn === 'endnoteReference') warnings.add('notas de rodapé');
-          else if (cn === 'commentReference') warnings.add('comentários');
-          else if (cn === 'sym') { const ch = Number.parseInt(at(c, 'w:char') || '', 16); if (ch && ch < 0xf000) text += String.fromCodePoint(ch); }
-        }
-        if (!text) continue;
-        let html = text;
-        if (R.underline) html = `<u>${html}</u>`;
-        if (R.strike) html = `<s>${html}</s>`;
-        if (R.vert === 'super') html = `<sup>${html}</sup>`;
-        if (R.vert === 'sub') html = `<sub>${html}</sub>`;
-        const css = runCss(R, base);
-        out.push(css.length ? `<span style="${css.join(';')}">${html}</span>` : html);
+        const flushText = () => {
+          if (!text) return;
+          out.push(wrapRunHtml(text, R, base, activeCommentId));
+          text = '';
+        };
+        const walkRunChildren = async (parent) => {
+          for (const c of kids(parent)) {
+            const cn = c.localName;
+            if (cn === 'fldChar') { const t = at(c, 'w:fldCharType'); if (t === 'begin') state.instr = true; else if (t === 'separate' || t === 'end') state.instr = false; }
+            else if (state.instr) continue;
+            else if (cn === 't') text += esc(c.textContent);
+            else if (cn === 'tab' || cn === 'ptab') text += '\t';
+            else if (cn === 'br' || cn === 'cr') text += at(c, 'w:type') === 'page' ? '<hr class="page-break">' : '<br>';
+            else if (cn === 'noBreakHyphen') text += '‑';
+            else if (cn === 'softHyphen' || cn === 'footnoteRef' || cn === 'separator' || cn === 'continuationSeparator') continue;
+            else if (cn === 'AlternateContent') {
+              const branch = kid(c, 'Choice') || kid(c, 'Fallback');
+              if (branch) await walkRunChildren(branch);
+            } else if (cn === 'drawing' || cn === 'pict' || cn === 'object') {
+              const res = await drawingOrTextbox(c, activeRels);
+              if (res && typeof res === 'object' && res.block) {
+                flushText();
+                out.push(res);
+              } else if (res) {
+                flushText();
+                out.push(res);
+              }
+            } else if (cn === 'footnoteReference') {
+              const fnId = at(c, 'w:id');
+              if (fnId != null) {
+                flushText();
+                out.push(`<sup class="docx-fn-ref" data-fn-id="${esc(fnId)}" contenteditable="false">${esc(fnId)}</sup>`);
+              }
+            } else if (cn === 'endnoteReference') {
+              warnings.add('notas de fim');
+            } else if (cn === 'commentReference') {
+              const cid = at(c, 'w:id');
+              if (cid != null) {
+                flushText();
+                out.push(commentRefHtml(cid));
+              }
+            } else if (cn === 'sym') {
+              const ch = Number.parseInt(at(c, 'w:char') || '', 16);
+              if (ch && ch < 0xf000) text += String.fromCodePoint(ch);
+            }
+          }
+        };
+        await walkRunChildren(n);
+        flushText();
       } else if (name === 'hyperlink') {
-        const rel = rels.get(at(n, 'r:id'));
+        const rel = activeRels.get(at(n, 'r:id'));
         const href = rel?.external ? rel.target : at(n, 'w:anchor') ? `#${at(n, 'w:anchor')}` : '';
         const inner = [];
-        await inlineHtml(n, base, inner, state);
-        out.push(href && /^(https?:|mailto:|#)/i.test(href) ? `<a href="${esc(href)}">${inner.join('')}</a>` : inner.join(''));
+        await inlineHtml(n, base, inner, state, activeRels);
+        const innerStr = inner.map((x) => (typeof x === 'string' ? x : '')).join('');
+        out.push(href && /^(https?:|mailto:|#)/i.test(href) ? `<a href="${esc(href)}">${innerStr}</a>` : innerStr);
+      } else if (name === 'AlternateContent') {
+        const branch = kid(n, 'Choice') || kid(n, 'Fallback');
+        if (branch) await inlineHtml(branch, base, out, state, activeRels);
       } else if (name === 'fldSimple' || name === 'smartTag' || name === 'customXml' || name === 'ins' || name === 'moveTo' || name === 'dir' || name === 'bdo') {
-        await inlineHtml(n, base, out, state);
+        await inlineHtml(n, base, out, state, activeRels);
       } else if (name === 'sdt') {
-        await inlineHtml(kid(n, 'sdtContent'), base, out, state);
+        await inlineHtml(kid(n, 'sdtContent'), base, out, state, activeRels);
+      } else if (name === 'commentRangeStart') {
+        const cid = at(n, 'w:id');
+        if (cid != null) {
+          state.openComments.add(String(cid));
+          out.push(`<span class="docx-comment-start" data-comment-id="${esc(cid)}"></span>`);
+        }
+      } else if (name === 'commentRangeEnd') {
+        const cid = at(n, 'w:id');
+        if (cid != null) {
+          state.openComments.delete(String(cid));
+          out.push(`<span class="docx-comment-end" data-comment-id="${esc(cid)}"></span>`);
+        }
+      } else if (name === 'commentReference') {
+        const cid = at(n, 'w:id');
+        if (cid != null) out.push(commentRefHtml(cid));
       } else if (name === 'oMath' || name === 'oMathPara') {
-        out.push(esc(n.textContent));
+        out.push(mathHtml(n));
       }
     }
   }
@@ -465,7 +632,9 @@ export async function docxToHtml(io) {
   }
 
   // ----- Blocos -----
-  async function blocksHtml(container) {
+  async function blocksHtml(container, opts = {}) {
+    const activeRels = opts.rels || rels;
+    const state = { instr: false, openComments: opts.openComments || new Set() };
     const out = [];
     const stack = []; // listas abertas: { numId, level, tag, left }
     const closeTo = (level, numId) => {
@@ -476,16 +645,60 @@ export async function docxToHtml(io) {
       }
     };
     const items = kids(container).flatMap((n) => (n.localName === 'sdt' ? kids(kid(n, 'sdtContent')) : n.localName === 'customXml' ? kids(n) : [n]));
-    const paraInfo = items.map((n) => (n.localName === 'p' ? paraStyle(n) : null));
+    const paraInfo = items.map((n) => (n.localName === 'p' ? paraStyle(n, opts) : null));
+    let pendingPre = [];
     for (let i = 0; i < items.length; i++) {
       const node = items[i];
+      if (node.localName === 'commentRangeStart') {
+        const cid = at(node, 'w:id');
+        if (cid != null) {
+          state.openComments.add(String(cid));
+          pendingPre.push(`<span class="docx-comment-start" data-comment-id="${esc(cid)}"></span>`);
+        }
+        continue;
+      }
+      if (node.localName === 'commentRangeEnd') {
+        const cid = at(node, 'w:id');
+        if (cid != null) {
+          state.openComments.delete(String(cid));
+          pendingPre.push(`<span class="docx-comment-end" data-comment-id="${esc(cid)}"></span>`);
+        }
+        continue;
+      }
+      if (node.localName === 'oMathPara' || node.localName === 'oMath') {
+        closeTo(-1);
+        out.push(`<p>${mathHtml(node)}</p>`);
+        continue;
+      }
       if (node.localName === 'p') {
         const { P, R, name, id, mark } = paraInfo[i];
         const prevSame = paraInfo[i - 1]?.id === id;
         const nextSame = paraInfo[i + 1]?.id === id;
         if (P.pageBreakBefore) { closeTo(-1); out.push('<hr class="page-break">'); }
-        const inner = [];
-        await inlineHtml(node, R, inner, { instr: false });
+        const inner = pendingPre.length ? [...pendingPre] : [];
+        pendingPre = [];
+        await inlineHtml(node, R, inner, state, activeRels);
+
+        const hasBlockItem = inner.some((x) => typeof x === 'object' && x.block);
+        if (hasBlockItem) {
+          closeTo(-1);
+          const [tag, cls] = blockTag(name);
+          const css = blockCss(P, { ...R, size: mark.size || R.size }, { prevSame, nextSame });
+          let buf = [];
+          const flushInline = () => {
+            if (!buf.length) return;
+            out.push(`<${tag}${cls ? ` class="${cls}"` : ''} style="${css.join(';')}">${buf.join('')}</${tag}>`);
+            buf = [];
+          };
+          for (const part of inner) {
+            if (typeof part === 'object' && part.block) { flushInline(); out.push(part.block); }
+            else buf.push(part);
+          }
+          flushInline();
+          if (kid(kid(node, 'pPr'), 'sectPr')) out.push('<hr class="page-break">');
+          continue;
+        }
+
         const empty = !inner.length;
         const list = empty ? null : listInfo(P);
         const [tag, cls] = blockTag(name);
@@ -509,7 +722,7 @@ export async function docxToHtml(io) {
         if (kid(kid(node, 'pPr'), 'sectPr')) out.push('<hr class="page-break">');
       } else if (node.localName === 'tbl') {
         closeTo(-1);
-        out.push(await tableHtml(node));
+        out.push(await tableHtml(node, activeRels));
       }
     }
     closeTo(-1);
@@ -517,15 +730,48 @@ export async function docxToHtml(io) {
   }
 
   // ----- Tabelas -----
-  async function tableHtml(tbl) {
+  function collectTableConditional(chain) {
+    const types = ['firstRow', 'lastRow', 'firstCol', 'lastCol', 'band1Horz', 'band2Horz', 'band1Vert', 'band2Vert'];
+    const cond = {};
+    for (const tp of types) {
+      const layers = chain.map((s) => s.tblStylePr?.[tp]).filter(Boolean);
+      if (!layers.length) continue;
+      const merged = { pPr: {}, rPr: {}, borders: {}, margins: {}, shd: null, vAlign: null };
+      for (const l of layers) {
+        if (l.pPr) Object.assign(merged.pPr, readPPr(l.pPr, theme));
+        if (l.rPr) Object.assign(merged.rPr, readRPr(l.rPr, theme));
+        if (l.tcPr) {
+          const shd = readShd(kid(l.tcPr, 'shd'), theme);
+          if (shd) merged.shd = shd;
+          const b = kid(l.tcPr, 'tcBorders');
+          if (b) for (const side of ['top', 'bottom', 'left', 'right']) {
+            const v = readBorder(kid(b, side) || kid(b, side === 'left' ? 'start' : side === 'right' ? 'end' : '_'), theme);
+            if (v !== undefined) merged.borders[side] = v;
+          }
+          const m = kid(l.tcPr, 'tcMar');
+          if (m) for (const side of ['top', 'left', 'bottom', 'right']) {
+            const e = kid(m, side) || kid(m, side === 'left' ? 'start' : side === 'right' ? 'end' : '_');
+            if (e && at(e, 'w:w') != null) merged.margins[side] = num(at(e, 'w:w'));
+          }
+          const va = val(kid(l.tcPr, 'vAlign'));
+          if (va) merged.vAlign = va;
+        }
+      }
+      cond[tp] = merged;
+    }
+    return cond;
+  }
+
+  async function tableHtml(tbl, activeRels = rels) {
     const tblPr = kid(tbl, 'tblPr');
     const styleId = val(kid(tblPr, 'tblStyle')) || styles.defaultTable;
     const borders = {};
     const margins = { top: 0, bottom: 0, left: 108, right: 108 };
-    const applyTblPr = (pr) => {
+    let tblShd = null;
+    const applyTblPr = (pr, tcPr) => {
       const b = kid(pr, 'tblBorders');
       if (b) for (const side of ['top', 'left', 'bottom', 'right', 'insideH', 'insideV']) {
-        const v = readBorder(kid(b, side) || kid(b, side === 'left' ? 'start' : side === 'right' ? 'end' : '_'));
+        const v = readBorder(kid(b, side) || kid(b, side === 'left' ? 'start' : side === 'right' ? 'end' : '_'), theme);
         if (v !== undefined) borders[side] = v;
       }
       const m = kid(pr, 'tblCellMar');
@@ -533,9 +779,14 @@ export async function docxToHtml(io) {
         const e = kid(m, side) || kid(m, side === 'left' ? 'start' : side === 'right' ? 'end' : '_');
         if (e && at(e, 'w:w') != null) margins[side] = num(at(e, 'w:w'));
       }
+      const shd = readShd(kid(pr, 'shd') || kid(tcPr, 'shd'), theme);
+      if (shd) tblShd = shd;
     };
-    for (const s of styleChain(styles, styleId)) applyTblPr(s.tblPr);
-    applyTblPr(tblPr);
+    const chain = styleChain(styles, styleId);
+    for (const s of chain) applyTblPr(s.tblPr, s.tcPr);
+    applyTblPr(tblPr, null);
+    const cond = collectTableConditional(chain);
+
     const grid = kids(kid(tbl, 'tblGrid'), 'gridCol').map((g) => twipPx(num(at(g, 'w:w')) || 0));
     const total = grid.reduce((a, b) => a + b, 0);
     const css = ['border-collapse:collapse', 'table-layout:fixed'];
@@ -546,6 +797,25 @@ export async function docxToHtml(io) {
     if (ind && jc !== 'center') css.push(`margin-left:${twipPx(ind)}px`);
 
     const rows = kids(tbl, 'tr');
+    const lookEl = kid(tblPr, 'tblLook');
+    const lookVal = lookEl ? Number.parseInt(at(lookEl, 'w:val') || '0', 16) : 0;
+    const lookFlag = (attr, bit, def) => {
+      if (!lookEl) return def;
+      const a = at(lookEl, attr);
+      if (a != null) return !['0', 'false', 'off'].includes(a);
+      if (at(lookEl, 'w:val') != null) return Boolean(lookVal & bit);
+      return def;
+    };
+    const hasHeaderRow = Boolean(rows[0] && kid(kid(rows[0], 'trPr'), 'tblHeader'));
+    const look = {
+      firstRow: lookFlag('w:firstRow', 0x0020, hasHeaderRow),
+      lastRow: lookFlag('w:lastRow', 0x0040, false),
+      firstCol: lookFlag('w:firstColumn', 0x0080, false),
+      lastCol: lookFlag('w:lastColumn', 0x0100, false),
+      noHBand: lookFlag('w:noHBand', 0x0200, false),
+      noVBand: lookFlag('w:noVBand', 0x0400, true),
+    };
+
     // Mapa da grade para resolver mesclagens verticais (vMerge).
     const layout = rows.map((tr) => {
       let col = 0;
@@ -558,6 +828,8 @@ export async function docxToHtml(io) {
         return cell;
       });
     });
+    const colCount = grid.length || Math.max(0, ...layout.map((r) => r.reduce((m, c) => Math.max(m, c.col + c.span), 0)));
+
     const html = [`<table style="${css.join(';')}">`];
     if (grid.length) html.push(`<colgroup>${grid.map((w) => `<col style="width:${w}px">`).join('')}</colgroup>`);
     html.push('<tbody>');
@@ -579,11 +851,46 @@ export async function docxToHtml(io) {
           top: r === 0 ? borders.top : borders.insideH,
           bottom: last === rows.length - 1 ? borders.bottom : borders.insideH,
           left: cell.col === 0 ? borders.left : borders.insideV,
-          right: cell.col + cell.span >= (grid.length || cell.col + cell.span) ? borders.right : borders.insideV,
+          right: cell.col + cell.span >= colCount ? borders.right : borders.insideV,
         };
+        const cm = { ...margins };
+        let shd = tblShd;
+        let va = null;
+        const cellPPr = {};
+        const cellRPr = {};
+
+        const applyCond = (c) => {
+          if (!c) return;
+          if (c.shd) shd = c.shd;
+          for (const side of ['top', 'bottom', 'left', 'right']) {
+            if (c.borders[side] !== undefined) edge[side] = c.borders[side];
+            if (c.margins[side] != null) cm[side] = c.margins[side];
+          }
+          if (c.vAlign) va = c.vAlign;
+          Object.assign(cellPPr, c.pPr);
+          Object.assign(cellRPr, c.rPr);
+        };
+
+        const isFirstRow = look.firstRow && r === 0;
+        const isLastRow = look.lastRow && last === rows.length - 1 && !isFirstRow;
+        const isFirstCol = look.firstCol && cell.col === 0;
+        const isLastCol = look.lastCol && cell.col + cell.span >= colCount && !isFirstCol;
+        if (!look.noHBand && !isFirstRow && !isLastRow) {
+          const hIdx = look.firstRow ? r - 1 : r;
+          if (hIdx >= 0) applyCond(hIdx % 2 === 0 ? cond.band1Horz : cond.band2Horz);
+        }
+        if (!look.noVBand && !isFirstCol && !isLastCol) {
+          const vIdx = look.firstCol ? cell.col - 1 : cell.col;
+          if (vIdx >= 0) applyCond(vIdx % 2 === 0 ? cond.band1Vert : cond.band2Vert);
+        }
+        if (isFirstCol) applyCond(cond.firstCol);
+        if (isLastCol) applyCond(cond.lastCol);
+        if (isLastRow) applyCond(cond.lastRow);
+        if (isFirstRow) applyCond(cond.firstRow);
+
         const tcB = kid(cell.tcPr, 'tcBorders');
         if (tcB) for (const side of ['top', 'bottom', 'left', 'right']) {
-          const v = readBorder(kid(tcB, side) || kid(tcB, side === 'left' ? 'start' : side === 'right' ? 'end' : '_'));
+          const v = readBorder(kid(tcB, side) || kid(tcB, side === 'left' ? 'start' : side === 'right' ? 'end' : '_'), theme);
           if (v !== undefined) edge[side] = v;
         }
         const tcss = [];
@@ -591,21 +898,69 @@ export async function docxToHtml(io) {
           const b = edge[side];
           tcss.push(b ? `border-${side}:${b.width}px ${b.style} ${b.color}` : `border-${side}:none`);
         }
-        const cm = { ...margins };
         const tcMar = kid(cell.tcPr, 'tcMar');
         if (tcMar) for (const side of ['top', 'left', 'bottom', 'right']) { const e = kid(tcMar, side); if (e && at(e, 'w:w') != null) cm[side] = num(at(e, 'w:w')); }
         tcss.push(`padding:${twipPx(cm.top)}px ${twipPx(cm.right)}px ${twipPx(cm.bottom)}px ${twipPx(cm.left)}px`);
-        const shd = at(kid(cell.tcPr, 'shd'), 'w:fill');
-        if (shd && /^[0-9a-f]{6}$/i.test(shd)) tcss.push(`background-color:#${shd.toLowerCase()}`);
-        const va = val(kid(cell.tcPr, 'vAlign'));
+        const directShd = readShd(kid(cell.tcPr, 'shd'), theme);
+        if (directShd) shd = directShd;
+        if (shd) tcss.push(`background-color:${shd}`);
+        const directVa = val(kid(cell.tcPr, 'vAlign'));
+        if (directVa) va = directVa;
         tcss.push(`vertical-align:${va === 'center' ? 'middle' : va === 'bottom' ? 'bottom' : 'top'}`);
         const attrs = [cell.span > 1 && `colspan="${cell.span}"`, rowspan > 1 && `rowspan="${rowspan}"`].filter(Boolean).join(' ');
-        html.push(`<td${attrs ? ` ${attrs}` : ''} style="${tcss.join(';')}">${(await blocksHtml(cell.tc)) || '<p><br></p>'}</td>`);
+        const inner = await blocksHtml(cell.tc, { rels: activeRels, cellPPr, cellRPr });
+        html.push(`<td${attrs ? ` ${attrs}` : ''} style="${tcss.join(';')}">${inner || '<p><br></p>'}</td>`);
       }
       html.push('</tr>');
     }
     html.push('</tbody></table>');
     return html.join('');
+  }
+
+  // Cabeçalhos e rodapés
+  const pickHF = (tag) => {
+    const refs = kids(sect, tag);
+    if (!refs.length) return null;
+    const def = refs.find((r) => (at(r, 'w:type') || 'default') === 'default') || refs[0];
+    if (refs.some((r) => r !== def)) warnings.add('cabeçalhos ou rodapés adicionais (primeira página ou pares)');
+    return rels.get(at(def, 'r:id'));
+  };
+  async function readHeaderFooterPart(rel) {
+    if (!rel || rel.external) return null;
+    const xml = await io.readText(rel.target);
+    if (!xml) return null;
+    const root = io.parseXml(xml).documentElement;
+    if (!root) return null;
+    const partRels = await readRels(io, rel.target);
+    const partHtml = await blocksHtml(root, { rels: partRels });
+    const hasContent = descendants(root, 't').some((t) => t.textContent)
+      || descendants(root, 'drawing').length || descendants(root, 'pict').length
+      || descendants(root, 'tbl').length || descendants(root, 'oMath').length || descendants(root, 'oMathPara').length;
+    return hasContent ? { html: partHtml } : null;
+  }
+
+  const [header, footer] = await Promise.all([
+    readHeaderFooterPart(pickHF('headerReference')),
+    readHeaderFooterPart(pickHF('footerReference')),
+  ]);
+
+  // Notas de rodapé (word/footnotes.xml)
+  const footnotes = [];
+  const fnRel = [...rels.values()].find((r) => r.type.endsWith('/footnotes'));
+  if (fnRel && !fnRel.external) {
+    const fnXml = await io.readText(fnRel.target);
+    if (fnXml) {
+      const fnRoot = io.parseXml(fnXml).documentElement;
+      const fnRels = await readRels(io, fnRel.target);
+      for (const fn of kids(fnRoot, 'footnote')) {
+        const type = at(fn, 'w:type');
+        const id = at(fn, 'w:id');
+        if (type === 'separator' || type === 'continuationSeparator' || type === 'continuationNotice') continue;
+        if (id == null || Number(id) <= 0) continue;
+        const fnHtml = await blocksHtml(fn, { rels: fnRels });
+        footnotes.push({ id: String(id), html: fnHtml || '<p><br></p>' });
+      }
+    }
   }
 
   const html = await blocksHtml(body);
@@ -625,7 +980,17 @@ export async function docxToHtml(io) {
     }
   }
 
-  return { html: html || '<p><br></p>', page, base: baseR, warnings: [...warnings], fonts };
+  return {
+    html: html || '<p><br></p>',
+    header,
+    footer,
+    footnotes,
+    comments,
+    page,
+    base: baseR,
+    warnings: [...warnings],
+    fonts,
+  };
 }
 
 // Fontes embutidas podem vir ofuscadas (ECMA-376 §17.8.1): os 32 primeiros bytes passam por XOR com a chave (GUID).

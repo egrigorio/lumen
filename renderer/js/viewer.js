@@ -1,7 +1,7 @@
 // Vista de arquivo: leitor/editor de notas Markdown, PDF, imagens, vídeo, código, notebooks — e o inspetor lateral.
 import { h, clear, ico, toast, debounce, segmented, modal, emptyState, baseName, dirName, stripExt, vaultUrl, isExternalPath, formatDuration, relativeTime, esc } from './dom.js';
 import { state, on, subject, subjectOf, fileMeta, setFileMeta, touchFile, syncNoteCards, noteHasSyncedCards, dueCards } from './state.js';
-import { openFile, openView, ui } from './router.js';
+import { openFile, openView, ui, showInspector } from './router.js';
 import { kindOf, formatBytes } from './lib/filetypes.js';
 import { renderNotebook } from './lib/ipynb.js';
 import { parseCards } from './lib/cards-parser.js';
@@ -14,6 +14,8 @@ import { pptxView } from './pptx-editor.js';
 import { createFindBar, domProvider, textareaProvider } from './find.js';
 import { getPosition, setPosition } from './positions.js';
 import { createAssistant } from './assistant.js';
+import { createAreaSelector, extractTextareaLines } from './area-select.js';
+import { readMarkdownLines, applyMarkdownEdit, rectsIntersect } from './lib/area-zone.js';
 
 const api = window.lumen;
 const STATUS = [
@@ -70,7 +72,7 @@ function noteView(body, path, ctx) {
   const wrap = h('div', { class: 'note-wrap', 'data-scroll': 'wrap' });
   bindContentLinks(preview, path);
 
-  const renderPreview = () => { preview.innerHTML = renderMarkdown(text, { path }); ctx.onText(text); };
+  const renderPreview = () => { preview.innerHTML = renderMarkdown(text, { path, lineMap: true }); ctx.onText(text); };
   const renderPreviewSoon = debounce(renderPreview, 180);
 
   const save = debounce(async () => {
@@ -172,6 +174,56 @@ function noteView(body, path, ctx) {
   ctx.docApi = noteDocApi({ path, getText: () => text, setText: (t) => { textarea.value = t; textarea.dispatchEvent(new Event('input')); if (mode !== 'edit') renderPreview(); },
     getSelection: () => (mode !== 'read' && textarea.selectionEnd > textarea.selectionStart ? textarea.value.slice(textarea.selectionStart, textarea.selectionEnd) : String(document.getSelection() || '').trim()),
     getPreview: () => renderMarkdown(text, { path }) });
+  if (window.__lumen) (window.__lumen.docApis ||= {})[path] = ctx.docApi;
+  ctx.areaAdapter = {
+    extract(rect) {
+      if (mode !== 'read' && rectsIntersect(textarea.getBoundingClientRect(), rect)) {
+        const r = extractTextareaLines(textarea, rect);
+        if (r) return { ...r, zone: { kind: 'markdown', from: r.zone.from, to: r.zone.to, empty: false } };
+      }
+      if (mode !== 'edit') {
+        const mapped = [...preview.querySelectorAll('[data-src-start]')];
+        const hitLis = new Set(mapped.filter((el) => el.tagName === 'LI' && rectsIntersect(el.getBoundingClientRect(), rect)));
+        const hit = mapped.filter((el) => {
+          if ((el.tagName === 'UL' || el.tagName === 'OL') && [...el.children].some((c) => hitLis.has(c))) return false;
+          return rectsIntersect(el.getBoundingClientRect(), rect);
+        });
+        if (hit.length) {
+          let from = Infinity;
+          let to = 0;
+          for (const el of hit) {
+            const s = Number(el.dataset.srcStart);
+            const e = Number(el.dataset.srcEnd);
+            if (s > 0 && s < from) from = s;
+            if (e > to) to = e;
+          }
+          if (to >= from && from < Infinity) {
+            const lines = text.replace(/\r\n?/g, '\n').split('\n');
+            const label = from === to ? `Linha ${from}` : `Linhas ${from}–${to}`;
+            return {
+              label,
+              scopeDetail: `${label} da nota`,
+              text: lines.slice(from - 1, to).join('\n'),
+              zone: { kind: 'markdown', from, to, empty: false },
+            };
+          }
+        }
+        if (rectsIntersect(preview.getBoundingClientRect(), rect)) {
+          return { label: 'Área selecionada', scopeDetail: 'Área sem linhas mapeadas', text: '', zone: { kind: 'markdown', empty: true } };
+        }
+      }
+      return null;
+    },
+    refresh(sel) {
+      const z = sel?.zone;
+      if (!z || z.kind !== 'markdown' || z.empty || !z.from || !z.to) return null;
+      const lines = text.replace(/\r\n?/g, '\n').split('\n');
+      const from = Math.max(1, Math.min(lines.length, z.from));
+      const to = Math.max(from, Math.min(lines.length, z.to));
+      const label = from === to ? `Linha ${from}` : `Linhas ${from}–${to}`;
+      return { label, scopeDetail: `${label} da nota`, text: lines.slice(from - 1, to).join('\n') };
+    },
+  };
   ctx.scrollToHeading = (id) => {
     if (mode === 'edit') { mode = 'read'; modeControl.setValue(mode); applyMode(); }
     preview.querySelector(`#${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -180,48 +232,38 @@ function noteView(body, path, ctx) {
   return loadText();
 }
 
-function applyMarkdownOps(before, operations) {
-  let t = before;
-  const errors = [];
-  let applied = 0;
-  for (const op of operations || []) {
-    try {
-      if (op.op === 'replace_text') {
-        if (!op.find || !t.includes(op.find)) throw new Error(`Trecho não encontrado: "${String(op.find).slice(0, 80)}"`);
-        t = op.all ? t.split(op.find).join(op.replace ?? '') : t.replace(op.find, () => op.replace ?? '');
-      } else if (op.op === 'insert') {
-        const lines = t.split('\n');
-        const at = Math.max(0, Math.min(lines.length, Number(op.after ?? (Number(op.before) - 1)) || 0));
-        lines.splice(at, 0, ...String(op.markdown ?? '').split('\n'));
-        t = lines.join('\n');
-      } else if (op.op === 'delete_lines') {
-        const lines = t.split('\n');
-        lines.splice(Number(op.from) - 1, Number(op.to) - Number(op.from) + 1);
-        t = lines.join('\n');
-      } else throw new Error(`Operação desconhecida: ${op.op}`);
-      applied++;
-    } catch (err) { errors.push(`${op.op || '?'}: ${err.message}`); }
-  }
-  return { after: t, applied, errors };
-}
-
 // API do assistente para notas Markdown (as notas são do usuário/Lumen: editáveis sem confirmação).
 function noteDocApi({ path, getText, setText, getSelection, getPreview }) {
   const undo = new Map();
   let seq = 0;
+  let activeArea = null;
   return {
     kind: 'markdown',
-    info: () => ({ arquivo: path, tipo: 'Nota Markdown', editavel: true, selecao: getSelection() || null }),
+    setZone(sel) { activeArea = sel || null; },
+    info: () => ({
+      arquivo: path,
+      tipo: 'Nota Markdown',
+      editavel: true,
+      selecao: activeArea?.restricted ? null : (getSelection() || null),
+      areaSelecionada: activeArea ? {
+        label: activeArea.label,
+        restrita: Boolean(activeArea.restricted),
+        linhas: activeArea.zone?.empty ? null : [activeArea.zone?.from, activeArea.zone?.to],
+      } : null,
+    }),
     read({ from, to } = {}) {
-      const lines = getText().split('\n');
-      const a = Math.max(1, Number(from) || 1);
-      const b = Math.min(lines.length, Number(to) || lines.length);
-      const sel = getSelection();
-      return `Nota: ${path} — ${lines.length} linhas.${sel ? `\nSeleção do usuário: "${sel.slice(0, 2000)}"` : ''}\n\n${lines.slice(a - 1, b).map((l, i) => `${String(a + i).padStart(4)}| ${l}`).join('\n')}`;
+      return readMarkdownLines(getText(), {
+        from,
+        to,
+        path,
+        selection: activeArea?.restricted ? null : getSelection(),
+        zone: activeArea?.restricted ? activeArea.zone : null,
+      });
     },
+    // Simula a edição sem gravar, com as mesmas regras de zona do edit(), para o diff de aprovação.
     preview({ operations, summary }) {
       const before = getText();
-      const { after, applied, errors } = applyMarkdownOps(before, operations);
+      const { text: after, applied, errors } = applyMarkdownEdit(before, operations, activeArea?.restricted ? activeArea.zone : null);
       return {
         before,
         after,
@@ -233,14 +275,26 @@ function noteDocApi({ path, getText, setText, getSelection, getPreview }) {
     },
     async edit({ operations, summary }) {
       const before = getText();
-      const { after, applied, errors } = applyMarkdownOps(before, operations);
+      const beforeZone = activeArea?.zone ? { ...activeArea.zone } : null;
+      const res = applyMarkdownEdit(before, operations, activeArea?.restricted ? activeArea.zone : null);
+      if (activeArea?.restricted && activeArea.zone && res.zone) {
+        activeArea.zone = { ...res.zone, restricted: true };
+      }
       const token = ++seq;
-      if (applied) { undo.set(token, before); setText(after); }
-      return { applied, errors, token: applied ? token : null, summary: summary || '', result: `${applied} de ${(operations || []).length} operações aplicadas.${errors.length ? `\nErros:\n- ${errors.join('\n- ')}` : ''}` };
+      if (res.applied) { undo.set(token, { text: before, zone: beforeZone }); setText(res.text); }
+      return {
+        applied: res.applied,
+        errors: res.errors,
+        token: res.applied ? token : null,
+        summary: summary || '',
+        result: `${res.applied} de ${(operations || []).length} operações aplicadas.${res.errors.length ? `\nErros:\n- ${res.errors.join('\n- ')}` : ''}`,
+      };
     },
     undo(token) {
-      if (!undo.has(token)) return false;
-      setText(undo.get(token));
+      const entry = undo.get(token);
+      if (!entry) return false;
+      setText(entry.text);
+      if (activeArea && entry.zone) activeArea.zone = { ...entry.zone, restricted: Boolean(activeArea.restricted) };
       undo.delete(token);
       return true;
     },
@@ -641,6 +695,20 @@ function renderInspector(root, path, kind, info, ctx) {
       h('button', { class: 'outline-item', style: { paddingLeft: `${(o.level - 1) * 12 + 6}px` }, onClick: () => ctx.scrollToHeading?.(o.el) }, o.text)))));
   }
 
+  if (kind === 'docx' && ctx.docComments?.length) {
+    const fmtDate = (d) => {
+      if (!d) return '';
+      const dt = new Date(d);
+      return Number.isNaN(dt.getTime()) ? '' : dt.toLocaleDateString('pt-BR');
+    };
+    root.append(section('Comentários', h('div', { class: 'docx-comments' }, ctx.docComments.map((c) =>
+      h('button', { type: 'button', class: 'docx-comment-item', onClick: () => c.scrollTo?.() },
+        h('div', { class: 'docx-comment-meta' },
+          h('strong', null, c.author || 'Comentário'),
+          c.date ? h('span', { class: 'muted' }, fmtDate(c.date)) : ''),
+        h('div', { class: 'docx-comment-text' }, c.text))))));
+  }
+
   if (kind === 'pptx' && ctx.pptxOutline?.length) {
     root.append(section('Slides', h('div', { class: 'outline' }, ctx.pptxOutline.map((o) =>
       h('button', { class: 'outline-item', onClick: () => ctx.scrollToSlide?.(o.index) }, o.text)))));
@@ -721,26 +789,63 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
     i > 0 && ico('chevron-right', 11, 'crumb-sep'),
     h('span', { class: i === parts.length - 1 ? 'crumb current' : 'crumb' }, !isExternalPath(path) && i === 0 && parts.length > 1 ? subject(p).name : p),
   ]));
+  const areaBtn = h('button', {
+    type: 'button',
+    class: 'icon-btn area-select-btn',
+    'aria-pressed': 'false',
+    title: 'Selecionar área com o cursor para a IA (⌥⌘S)',
+    'aria-label': 'Selecionar área para a IA',
+  }, ico('area-select', 15));
   const starBtn = h('button', { class: 'icon-btn', 'aria-label': 'Favorito', title: 'Marcar como favorito' });
   const paintStar = () => { clear(starBtn).append(ico(fileMeta(path).starred ? 'star-filled' : 'star', 15)); starBtn.classList.toggle('on', Boolean(fileMeta(path).starred)); };
   starBtn.addEventListener('click', () => { setFileMeta(path, { starred: !fileMeta(path).starred }); paintStar(); });
   paintStar();
-  ctx.actions = h('div', { class: 'file-actions' }, starBtn,
+  ctx.actions = h('div', { class: 'file-actions' }, areaBtn, starBtn,
     h('button', { class: 'icon-btn', title: 'Abrir no app padrão', 'aria-label': 'Abrir no app padrão', onClick: () => api.shell.open(path) }, ico('external', 15)),
     opts.onSplit && h('button', { class: 'icon-btn split-btn', title: 'Abrir ao lado (⇧⌘\\)', 'aria-label': 'Abrir ao lado', onClick: opts.onSplit }, ico('columns', 15)),
     opts.onClosePane && h('button', { class: 'icon-btn', title: 'Fechar painel (⇧⌘\\)', 'aria-label': 'Fechar painel ao lado', onClick: opts.onClosePane }, ico('x', 15)));
   const body = h('div', { class: 'file-body' });
-  const view = h('div', { class: 'file-view' }, h('div', { class: 'file-bar' }, crumbs, ctx.actions), body);
+  const stage = h('div', { class: 'file-stage' }, body);
+  const view = h('div', { class: 'file-view' }, h('div', { class: 'file-bar' }, crumbs, ctx.actions), stage);
   view.dataset.path = path; // o assistente usa para saber de qual arquivo vem um texto selecionado (Citar)
   container.append(view);
 
   let info = null;
+  let areaSelect = null;
   // O inspetor tem as seções (redesenhadas a cada mudança) e o assistente, que fica sempre o mesmo elemento.
   const inspTop = h('div', { class: 'insp-top' });
-  const assistant = ['image', 'video', 'audio'].includes(kind) ? null
-    : createAssistant({ path, kind, ctx, collapsed: collapsedKeys().has('Assistente'), onToggle: (c) => setCollapsed('Assistente', c) });
-  inspectorRoot.append(inspTop, assistant?.el || '');
-  ctx.cleanup.push(() => assistant?.dispose());
+  const assistant = createAssistant({
+    path,
+    kind,
+    ctx,
+    collapsed: collapsedKeys().has('Assistente'),
+    onToggle: (c) => setCollapsed('Assistente', c),
+    onAreaClear: () => areaSelect?.clear(),
+    onAreaRestrict: (on) => areaSelect?.setRestricted(on),
+    onAreaClick: () => areaSelect?.reveal(),
+    onBeforeSendArea: () => areaSelect?.refreshContext(),
+  });
+  inspectorRoot.append(inspTop, assistant.el);
+  ctx.cleanup.push(() => assistant.dispose());
+
+  areaSelect = createAreaSelector({
+    stage,
+    body,
+    button: areaBtn,
+    path,
+    kind,
+    ctx,
+    onSelect: (sel) => {
+      assistant.setArea(sel);
+      if (sel) showInspector();
+    },
+    onRestrictChange: (on) => assistant.setAreaRestricted(on),
+    onAsk: () => {
+      showInspector();
+      assistant.focus();
+    },
+  });
+  ctx.cleanup.push(() => areaSelect.dispose());
   const paintInspector = () => renderInspector(inspTop, path, kind, info, ctx);
   ctx.repaintInspector = paintInspector;
   ctx.onText = debounce((t) => { ctx.text = t; paintInspector(); }, 250);
@@ -790,10 +895,11 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
     cleanup: () => ctx.cleanup.forEach((fn) => { try { fn(); } catch (err) { console.error(err); } }),
     onExternalChange: () => ctx.onExternalChange?.(),
     toggleEdit: () => ctx.toggleEdit?.(),
+    toggleAreaSelect: () => areaSelect.toggleMode(),
     toggleThumbs: () => (ctx.pdf?.toggleThumbs?.() ?? ctx.toggleThumbs?.()),
     zoom: (dir) => ctx.pdf?.zoom?.(dir),
     find: (kind) => ctx.findBar.command(kind),
-    onHide: () => { position.save(); position.pauseMedia(); ctx.findBar.suspend(); },
-    onShow: () => { ctx.findBar.resume(); },
+    onHide: () => { areaSelect.onHide(); position.save(); position.pauseMedia(); ctx.findBar.suspend(); },
+    onShow: () => { areaSelect.onShow(); ctx.findBar.resume(); },
   };
 }

@@ -321,6 +321,7 @@ function buildMenu() {
         { label: 'Mostrar/ocultar barra lateral', accelerator: 'Cmd+\\', click: cmd('toggle-sidebar') },
         { label: 'Mostrar/ocultar inspetor', accelerator: 'Cmd+Alt+I', click: cmd('toggle-inspector') },
         { label: 'Alternar edição/leitura', accelerator: 'Cmd+E', click: cmd('toggle-edit') },
+        { label: 'Selecionar área para a IA', accelerator: 'Cmd+Alt+S', click: cmd('toggle-area-select') },
         { label: 'Abrir/fechar ao lado', accelerator: 'Cmd+Shift+\\', click: cmd('toggle-split') },
         { label: 'Mostrar/ocultar miniaturas do PDF', accelerator: 'Cmd+Alt+T', click: cmd('toggle-thumbs') },
         { type: 'separator' },
@@ -407,7 +408,10 @@ function registerIpc() {
   handle('docx:write', (rel, model) => docxFiles.writeDocx(vault.resolve(rel), model, { backupDir: path.join(app.getPath('userData'), 'docx-backups') }));
   handle('docx:create', (dir, name) => vault.createDocx(dir, name, (abs) => docxFiles.writeDocx(abs, { blocks: [] })));
   // Grava o .pptx editado; o original é copiado para userData/pptx-backups antes da primeira gravação.
-  handle('pptx:write', (rel, model) => pptxFiles.writePptx(vault.resolve(rel), model, { backupDir: path.join(app.getPath('userData'), 'pptx-backups') }));
+  handle('pptx:write', (rel, model, opts) => pptxFiles.writePptx(vault.resolve(rel), model, {
+    backupDir: path.join(app.getPath('userData'), 'pptx-backups'),
+    sourcePath: opts?.sourcePath ? resolveFile(opts.sourcePath) : undefined,
+  }));
   handle('pptx:create', (dir, name) => vault.createPptx(dir, name, (abs) => pptxFiles.writePptx(abs, pptxFiles.emptyModel())));
   handle('pptx:copyName', (rel) => vault.freeName(rel, ' (editado)'));
   handle('typst:compile', (rel) => {
@@ -430,6 +434,34 @@ function registerIpc() {
   handle('agent:status', () => agent.status());
   handle('agent:new', (opts) => agent.newChat({ ...opts, absPath: opts.path ? resolveFile(opts.path) : null }));
   handle('ui:zoom', (dir) => setZoom(dir === 'in' ? zoomFactor + ZOOM_STEP : dir === 'out' ? zoomFactor - ZOOM_STEP : 1));
+  handle('ui:captureRegion', async (rect) => {
+    if (!win || win.isDestroyed()) throw new Error('Janela indisponível.');
+    const zoom = win.webContents.getZoomFactor() || 1;
+    const bounds = win.getContentBounds();
+    const rx = Number(rect?.x);
+    const ry = Number(rect?.y);
+    const rw = Number(rect?.width);
+    const rh = Number(rect?.height);
+    if (![rx, ry, rw, rh].every(Number.isFinite) || rw < 4 || rh < 4) {
+      throw new Error('Região de seleção inválida.');
+    }
+    const x = Math.max(0, Math.floor(rx * zoom));
+    const y = Math.max(0, Math.floor(ry * zoom));
+    const maxW = Math.max(1, bounds.width - x);
+    const maxH = Math.max(1, bounds.height - y);
+    const width = Math.min(maxW, Math.max(1, Math.ceil(rw * zoom)));
+    const height = Math.min(maxH, Math.max(1, Math.ceil(rh * zoom)));
+    let img = await win.webContents.capturePage({ x, y, width, height });
+    const sz = img.getSize();
+    if (sz.width > 1600) img = img.resize({ width: 1600, quality: 'good' });
+    const outSz = img.getSize();
+    return {
+      data: img.toPNG().toString('base64'),
+      mimeType: 'image/png',
+      width: outSz.width,
+      height: outSz.height,
+    };
+  });
   handle('app:ready', () => {
     rendererReady = true;
     const files = [];

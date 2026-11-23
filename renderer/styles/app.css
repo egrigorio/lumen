@@ -1064,3 +1064,117 @@ button.zip-row:hover { background: var(--hover); }
 @media (prefers-reduced-motion: reduce) {
   .pptx-tr-fade, .pptx-tr-push-l, .pptx-tr-push-r, .pptx-tr-push-u, .pptx-tr-push-d { animation: none !important; }
 }
+
+/* ---------- Seleção de área com o cursor para IA ---------- */
+.file-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.area-select-btn { min-inline-size: 28px; min-block-size: 26px; border-radius: 6px; }
+.area-select-btn[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.area-select-btn:focus-visible, .area-bar-btn:focus-visible, .area-badge button:focus-visible, .ctx-area-main:focus-visible, .ctx-area-lock:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.area-layer { position: absolute; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
+.area-layer[data-mode="on"] { pointer-events: auto; cursor: crosshair; }
+
+.area-hint {
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+  padding: 5px 12px; border-radius: 999px; font-size: 12px; white-space: nowrap; pointer-events: none;
+  background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(18px);
+  color: var(--text); border: 0.5px solid var(--border-strong); box-shadow: var(--shadow-card);
+}
+.area-hint[hidden] { display: none; }
+
+.area-box {
+  position: absolute; pointer-events: none; border-radius: 6px;
+  border: 1.5px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.area-box[hidden] { display: none; }
+.area-box.dragging { border-style: dashed; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.area-box.restricted {
+  border-color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 11%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 28%, transparent);
+}
+
+.area-badge {
+  position: absolute; bottom: calc(100% + 4px); left: 0; pointer-events: auto; z-index: 5;
+  display: inline-flex; align-items: center; gap: 3px; max-width: max(180px, 100%);
+  padding: 2px 4px 2px 8px; border-radius: 999px; font-size: 11px; line-height: 1.3;
+  background: var(--surface); color: var(--accent-text); border: 1px solid var(--accent);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+}
+.area-box.badge-inside .area-badge { bottom: auto; top: 4px; left: 4px; max-width: calc(100% - 8px); }
+.area-badge[hidden] { display: none; }
+.area-box.restricted .area-badge { color: var(--warn-text); border-color: var(--warn); }
+.area-badge-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.area-badge button {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-inline-size: 18px; min-block-size: 18px; border: 0; border-radius: 50%;
+  background: transparent; color: inherit; padding: 1px; cursor: pointer;
+}
+.area-badge-lock[aria-pressed="true"] { background: color-mix(in srgb, var(--warn) 24%, transparent); color: var(--warn-text); }
+
+.area-bar {
+  position: absolute; z-index: 5; pointer-events: auto;
+  display: inline-flex; align-items: center; gap: 4px; padding: 4px;
+  border-radius: 10px; background: color-mix(in srgb, var(--surface) 92%, transparent);
+  backdrop-filter: blur(22px) saturate(1.5); border: 0.5px solid var(--border-strong); box-shadow: var(--shadow);
+}
+.area-bar[hidden] { display: none; }
+.area-bar-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-inline-size: 28px; min-block-size: 28px; padding: 0 9px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--text); font: inherit; font-size: 12px; font-weight: 500;
+  white-space: nowrap; cursor: pointer;
+}
+.area-bar-clear { padding: 0 6px; color: var(--text-2); }
+.area-bar-ask { background: var(--accent); color: var(--on-accent); }
+.area-bar-restrict[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--warn) 22%, transparent);
+  color: var(--warn-text);
+  box-shadow: inset 0 0 0 1.5px var(--warn);
+}
+.area-bar-sep { width: 0; align-self: stretch; margin: 4px 2px; border-left: 1px solid var(--border-strong); }
+
+.ctx-chip.area { padding: 2px 4px; gap: 4px; background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 40%, transparent); color: var(--accent-text); }
+.ctx-chip.area.restricted { background: color-mix(in srgb, var(--warn) 16%, transparent); border-color: color-mix(in srgb, var(--warn) 55%, transparent); color: var(--warn-text); }
+.ctx-area-thumb { width: 18px; height: 14px; object-fit: cover; border-radius: 3px; border: 0.5px solid var(--border-strong); flex: none; }
+.ctx-area-main { display: inline-flex; align-items: center; gap: 4px; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; padding: 0 2px; cursor: pointer; }
+.ctx-area-main > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ctx-area-lock[aria-pressed="true"] { background: color-mix(in srgb, var(--warn) 24%, transparent); color: var(--warn-text); }
+.chat-ctx.restricted { color: var(--warn-text); font-weight: 500; }
+
+.msg-area {
+  display: inline-flex; align-items: center; gap: 6px; max-width: 100%;
+  margin-bottom: 6px; padding: 3px 7px 3px 4px; border-radius: 7px; font-size: 11px;
+  background: color-mix(in srgb, var(--surface) 75%, transparent); color: var(--text-2);
+  border: 0.5px solid var(--border-strong);
+}
+.msg-area.restricted { border-color: var(--warn); color: var(--warn-text); }
+.msg-area-thumb { width: 22px; height: 16px; object-fit: cover; border-radius: 3px; flex: none; }
+.msg-area > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+}
+
+@media (hover: hover) {
+  .area-bar-btn:hover { background: var(--hover); }
+  .area-bar-ask:hover { background: color-mix(in srgb, var(--accent) 88%, #000); }
+  .area-bar-restrict[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--warn) 30%, transparent); }
+  .area-badge button:hover { background: var(--hover); }
+  .ctx-area-main:hover { text-decoration: underline; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .area-box, .area-select-btn, .area-bar-btn { transition: background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease; }
+}
+
+@media (forced-colors: active) {
+  .area-select-btn[aria-pressed="true"], .area-bar-restrict[aria-pressed="true"] {
+    background: Highlight; color: HighlightText; outline: 1px solid ButtonText;
+  }
+  .area-box, .area-bar, .area-badge { border: 1px solid ButtonText; }
+  .area-bar-sep { border-left-color: ButtonText; }
+}

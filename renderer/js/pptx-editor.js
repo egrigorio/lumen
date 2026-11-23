@@ -8,6 +8,7 @@ import DOMPurify from '/node_modules/dompurify/dist/purify.es.mjs';
 import katex from '/node_modules/katex/dist/katex.mjs';
 import { pptxToModel, fontStack } from './lib/pptx-read.js';
 import { deobfuscateFont } from './lib/docx-read.js';
+import { clampRect, rectsIntersect, formatRangeLabel, validatePptxOpInZone } from './lib/area-zone.js';
 
 const loadedPptxFonts = new Set();
 async function registerPptxFonts(path, fonts) {
@@ -740,8 +741,12 @@ function renderSlideElements(elements, { editable = false, filePath = '', select
 function renderSlideContent(slide, opts = {}) {
   const frag = document.createDocumentFragment();
   if (slide.decorations?.length) {
-    frag.append(h('div', { class: 'pptx-decor-layer', 'aria-hidden': 'true' },
-      renderSlideElements(slide.decorations, { editable: false, filePath: opts.filePath })));
+    const decor = h('div', { class: 'pptx-decor-layer', 'aria-hidden': 'true' },
+      renderSlideElements(slide.decorations, { editable: false, filePath: opts.filePath }));
+    // Decorações não são elementos do slide: sem data-el-idx, senão `[data-el-idx="n"]` e a seleção
+    // de área (que mapeia o índice para slide.elements) pegariam a decoração no lugar do elemento.
+    decor.querySelectorAll('[data-el-idx]').forEach((n) => n.removeAttribute('data-el-idx'));
+    frag.append(decor);
   }
   frag.append(renderSlideElements(slide.elements, opts));
   return frag;
@@ -1097,6 +1102,7 @@ export async function pptxView(body, path, ctx) {
     slideEl.style.width = `${sw}px`;
     slideEl.style.height = `${sh}px`;
     slideEl.style.transform = `scale(${stageScale})`;
+    ctx.onAreaLayoutChange?.();
   }
   const ro = new ResizeObserver(() => updateScale());
   ro.observe(stageWrap);
@@ -1142,6 +1148,7 @@ export async function pptxView(body, path, ctx) {
     nextBtn.disabled = activeIdx >= model.slides.length - 1;
     paintNotesPanel();
     updateToolbarState();
+    ctx.onAreaLayoutChange?.();
   }
 
   let dragSlideIdx = -1;
@@ -1852,6 +1859,24 @@ export async function pptxView(body, path, ctx) {
   function createPptxDocApi() {
     const aiUndo = new Map();
     let seq = 0;
+    let activeArea = null;
+
+    function liveZone() {
+      const z = activeArea?.zone;
+      if (!z || z.kind !== 'pptx') return null;
+      const slideNum = model.slides.indexOf(z.slideRef) + 1;
+      if (slideNum <= 0) return { slide: 0, elements: new Set(), slideRect: null, inNotes: false };
+      const elements = new Set();
+      (z.slideRef.elements || []).forEach((el, idx) => {
+        if (z.elementRefs?.has(el)) elements.add(idx + 1);
+      });
+      return {
+        slide: slideNum,
+        elements,
+        slideRect: z.slideRect || null,
+        inNotes: Boolean(z.inNotes),
+      };
+    }
 
     function exportHtml() {
       const { width: sw, height: sh } = model.slideSize;
@@ -1886,16 +1911,50 @@ html, body { margin: 0; padding: 0; background: #fff; }
 
     return {
       kind: 'pptx',
-      info: () => ({
-        arquivo: path,
-        tipo: 'Apresentação do PowerPoint (.pptx)',
-        editavel: true,
-        slideAtual: activeIdx + 1,
-        totalSlides: model.slides.length,
-        selecao: (savedRange && !savedRange.collapsed && slideEl.contains(savedRange.commonAncestorContainer) ? savedRange.toString() : null),
-      }),
+      setZone(sel) { activeArea = sel || null; },
+      info: () => {
+        const lz = liveZone();
+        return {
+          arquivo: path,
+          tipo: 'Apresentação do PowerPoint (.pptx)',
+          editavel: true,
+          slideAtual: activeIdx + 1,
+          totalSlides: model.slides.length,
+          selecao: (savedRange && !savedRange.collapsed && slideEl.contains(savedRange.commonAncestorContainer) ? savedRange.toString() : null),
+          areaSelecionada: activeArea ? {
+            label: activeArea.label,
+            restrita: Boolean(activeArea.restricted),
+            ...(lz ? { slide: lz.slide, elementos: [...lz.elements], notas: lz.inNotes } : {}),
+          } : null,
+        };
+      },
       read({ from, to } = {}) {
         const total = model.slides.length;
+        if (activeArea?.restricted) {
+          const lz = liveZone();
+          if (!lz || !lz.slide) {
+            return `[MODO RESTRITO ATIVO — o slide selecionado não existe mais em ${path}.]`;
+          }
+          const slide = model.slides[lz.slide - 1];
+          const elList = lz.elements.size ? formatRangeLabel([...lz.elements], 'elemento', 'elementos') : 'nenhum elemento';
+          const out = [
+            `[MODO RESTRITO ATIVO — atuação limitada exclusivamente ao Slide ${lz.slide} (${elList}${lz.inNotes ? ', notas' : ''}) de ${path}. O restante da apresentação está oculto e bloqueado para edição.]`,
+            `\n=== Slide ${lz.slide} ===`,
+          ];
+          if (lz.slideRect) {
+            out.push(`Região no slide: x=${lz.slideRect.x}, y=${lz.slideRect.y}, w=${lz.slideRect.w}, h=${lz.slideRect.h}`);
+          }
+          (slide.elements || []).forEach((el, i) => {
+            if (!lz.elements.has(i + 1)) return;
+            const label = el.type === 'table' ? `tabela ${el.rows?.length || 0}×${el.columns?.length || 0}`
+              : el.type === 'image' ? 'imagem'
+              : el.placeholder === 'title' || el.placeholder === 'ctrTitle' ? 'título'
+              : 'texto';
+            out.push(`[${lz.slide}.${i + 1}] (${label}) ${elementPlainText(el).replace(/\s+/g, ' ').trim()}`);
+          });
+          if (lz.inNotes) out.push(`Notas: ${slide.notes?.trim() || '(vazio)'}`);
+          return out.join('\n');
+        }
         const a = Math.max(1, Number(from) || 1);
         const b = Math.min(total, Number(to) || total);
         const out = [`Apresentação: ${path} — ${total} slide(s)${a > 1 || b < total ? ` (mostrando ${a}–${b})` : ''}. Slide atual: ${activeIdx + 1}.`];
@@ -1920,12 +1979,20 @@ html, body { margin: 0; padding: 0; background: #fff; }
         if (!Array.isArray(operations) || !operations.length) throw new Error('Nenhuma operação.');
         if (!(await ensureApproval())) throw new Error('O usuário não autorizou editar esta apresentação.');
         const before = clone(model);
+        const prevZoneSlideIdx = activeArea?.zone?.slideRef ? model.slides.indexOf(activeArea.zone.slideRef) : -1;
+        const prevZoneElIndices = prevZoneSlideIdx >= 0 && activeArea?.zone?.elementRefs
+          ? (model.slides[prevZoneSlideIdx].elements || []).map((el, i) => (activeArea.zone.elementRefs.has(el) ? i : -1)).filter((i) => i >= 0)
+          : null;
         const errors = [];
         let applied = 0;
         let jumpSlide = activeIdx;
 
         for (const op of operations) {
           try {
+            if (activeArea?.restricted) {
+              const check = validatePptxOpInZone(op, liveZone());
+              if (!check.ok) throw new Error(check.error);
+            }
             const sIdx = (Number(op.slide) || 1) - 1;
             switch (op.op) {
               case 'replace_text': {
@@ -2019,14 +2086,24 @@ html, body { margin: 0; padding: 0; background: #fff; }
               case 'add_text_box': {
                 const slide = model.slides[sIdx];
                 if (!slide) throw new Error(`Slide ${op.slide} não existe.`);
-                slide.elements.push({
+                const sr = activeArea?.restricted ? liveZone()?.slideRect : null;
+                const defX = sr ? sr.x : 80;
+                const defY = sr ? sr.y : 120;
+                const defW = sr ? Math.max(80, Math.min(400, sr.w)) : 400;
+                const defH = sr ? Math.max(40, Math.min(120, sr.h)) : 100;
+                const created = {
                   type: 'shape', shape: 'rect', name: 'Caixa de texto',
-                  x: Number(op.x) || 80, y: Number(op.y) || 120, w: Number(op.w) || 400, h: Number(op.h) || 100,
+                  x: op.x != null ? Number(op.x) : defX,
+                  y: op.y != null ? Number(op.y) : defY,
+                  w: op.w != null ? Number(op.w) : defW,
+                  h: op.h != null ? Number(op.h) : defH,
                   valign: 'top',
                   paragraphs: String(op.text ?? '').split('\n').map((line) => ({
                     runs: [{ text: line, size: Number(op.size) || 20, bold: Boolean(op.bold), color: op.color || '#1f2328', font: 'Arial' }],
                   })),
-                });
+                };
+                slide.elements.push(created);
+                if (activeArea?.zone?.elementRefs && slide === activeArea.zone.slideRef) activeArea.zone.elementRefs.add(created);
                 jumpSlide = sIdx;
                 applied++;
                 break;
@@ -2035,7 +2112,8 @@ html, body { margin: 0; padding: 0; background: #fff; }
                 const slide = model.slides[sIdx];
                 const eIdx = (Number(op.element) || 1) - 1;
                 if (!slide?.elements?.[eIdx]) throw new Error(`Elemento ${op.slide}.${op.element} não encontrado.`);
-                slide.elements.splice(eIdx, 1);
+                const [removed] = slide.elements.splice(eIdx, 1);
+                activeArea?.zone?.elementRefs?.delete(removed);
                 jumpSlide = sIdx;
                 applied++;
                 break;
@@ -2057,7 +2135,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
           markDirty();
         }
         const token = ++seq;
-        if (applied) aiUndo.set(token, before);
+        if (applied) aiUndo.set(token, { model: before, slideIdx: prevZoneSlideIdx, elIndices: prevZoneElIndices });
         return {
           applied,
           errors,
@@ -2067,10 +2145,17 @@ html, body { margin: 0; padding: 0; background: #fff; }
         };
       },
       undo(token) {
-        const before = aiUndo.get(token);
-        if (!before) return false;
-        model = before;
+        const entry = aiUndo.get(token);
+        if (!entry) return false;
+        model = entry.model;
         aiUndo.delete(token);
+        if (activeArea?.zone && entry.slideIdx >= 0 && model.slides[entry.slideIdx]) {
+          const slide = model.slides[entry.slideIdx];
+          activeArea.zone.slideRef = slide;
+          if (entry.elIndices) {
+            activeArea.zone.elementRefs = new Set(entry.elIndices.map((i) => slide.elements?.[i]).filter(Boolean));
+          }
+        }
         activeIdx = Math.min(activeIdx, model.slides.length - 1);
         selectedIdx = -1;
         editingIdx = -1;
@@ -2123,6 +2208,88 @@ html, body { margin: 0; padding: 0; background: #fff; }
   };
   ctx.cleanup.push(() => { save.flush(); pop?.close?.(); });
   ctx.docApi = createPptxDocApi();
+  ctx.areaAdapter = {
+    extract(rect) {
+      const slide = currentSlide();
+      if (!slide) return null;
+      const sIdx = activeIdx + 1;
+      const sr = slideEl.getBoundingClientRect();
+      const hitSlide = rectsIntersect(sr, rect);
+      const hitNotes = showNotes && rectsIntersect(notesInput.getBoundingClientRect(), rect);
+      if (!hitSlide && !hitNotes) return null;
+
+      const elementRefs = new Set();
+      const elIndices = [];
+      const textParts = [];
+      const els = slide.elements || [];
+      if (hitSlide) {
+        for (const node of slideEl.querySelectorAll('.pptx-el')) {
+          if (!rectsIntersect(node.getBoundingClientRect(), rect)) continue;
+          const idx = Number(node.dataset.elIdx);
+          const el = els[idx];
+          if (!el) continue;
+          elementRefs.add(el);
+          elIndices.push(idx + 1);
+          const t = elementPlainText(el).replace(/\s+/g, ' ').trim();
+          if (t) textParts.push(`[${sIdx}.${idx + 1}] ${t}`);
+        }
+      }
+      if (hitNotes && slide.notes?.trim()) textParts.push(`Notas: ${slide.notes.trim()}`);
+      let slideRect = null;
+      if (hitSlide && sr.width > 0 && sr.height > 0) {
+        const cl = clampRect(rect, sr);
+        const sc = stageScale || 1;
+        slideRect = {
+          x: Math.round((cl.left - sr.left) / sc),
+          y: Math.round((cl.top - sr.top) / sc),
+          w: Math.round(cl.width / sc),
+          h: Math.round(cl.height / sc),
+        };
+      }
+      const elLabel = formatRangeLabel(elIndices, 'elemento', 'elementos');
+      const label = hitNotes && !elIndices.length
+        ? `Slide ${sIdx} · Notas`
+        : elLabel ? `Slide ${sIdx} · ${elLabel}` : `Slide ${sIdx} · Área`;
+      return {
+        label,
+        scopeDetail: label,
+        text: textParts.join('\n'),
+        zone: { kind: 'pptx', slideRef: slide, elementRefs, slideRect, inNotes: hitNotes },
+      };
+    },
+    isVisible(sel) {
+      const z = sel?.zone;
+      if (!z || z.kind !== 'pptx') return true;
+      return currentSlide() === z.slideRef;
+    },
+    jumpTo(sel) {
+      const z = sel?.zone;
+      if (!z?.slideRef) return;
+      const idx = model.slides.indexOf(z.slideRef);
+      if (idx >= 0) {
+        goToSlide(idx);
+        if (z.inNotes && !showNotes) { showNotes = true; paintNotesPanel(); }
+      }
+    },
+    refresh(sel) {
+      const z = sel?.zone;
+      if (!z || z.kind !== 'pptx' || !z.slideRef) return null;
+      const sIdx = model.slides.indexOf(z.slideRef) + 1;
+      if (sIdx <= 0) return null;
+      const elIndices = [];
+      const textParts = [];
+      (z.slideRef.elements || []).forEach((el, idx) => {
+        if (!z.elementRefs?.has(el)) return;
+        elIndices.push(idx + 1);
+        const t = elementPlainText(el).replace(/\s+/g, ' ').trim();
+        if (t) textParts.push(`[${sIdx}.${idx + 1}] ${t}`);
+      });
+      if (z.inNotes && z.slideRef.notes?.trim()) textParts.push(`Notas: ${z.slideRef.notes.trim()}`);
+      const elLabel = formatRangeLabel(elIndices, 'elemento', 'elementos');
+      const label = z.inNotes && !elIndices.length ? `Slide ${sIdx} · Notas` : elLabel ? `Slide ${sIdx} · ${elLabel}` : `Slide ${sIdx} · Área`;
+      return { label, scopeDetail: label, text: textParts.join('\n') };
+    },
+  };
   if (window.__lumen) (window.__lumen.docApis ||= {})[path] = ctx.docApi;
   return load();
 }

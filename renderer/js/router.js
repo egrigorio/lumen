@@ -154,3 +154,10 @@ export function toggleInspector() {
   saveUi();
   emit('layout');
 }
+
+export function showInspector() {
+  if (!ui.inspectorHidden) return;
+  ui.inspectorHidden = false;
+  saveUi();
+  emit('layout');
+}

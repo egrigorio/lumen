@@ -454,6 +454,7 @@ function handleCommand(id) {
     case 'new-card': { const p = focusedPath(); return openCardEditor({ subjectId: p ? store.subjectOf(p) : null, source: p }); }
     case 'quick-open': return openPalette('files');
     case 'search': return openPalette('search');
+    case 'open-file': return api.app.openDialog().then((files) => files.forEach((f) => openFile(f)));
     case 'import': return importInto(currentDir());
     case 'choose-vault': return chooseVault();
     case 'close-tab': { const p = focusedPath(); return p ? closeTab(p) : null; }
@@ -567,6 +568,9 @@ async function main() {
   paintFocus();
   renderRoute();
   if (ui.split) renderSplit();
+  api.app.onOpenFile((p) => openFile(p));
+  const initialFiles = await api.app.ready();
+  for (const p of initialFiles) openFile(p);
   setInterval(tick, TICK_SECONDS * 1000);
   // Exposto para depuração e testes de fumaça.
   window.__lumen = { store, ui, navigate, openView, openFile, command: handleCommand };

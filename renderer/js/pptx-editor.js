@@ -1,14 +1,13 @@
 // Visualizador e editor de apresentações do PowerPoint (.pptx):
 // faixa de miniaturas, palco escalado com arrastar/redimensionar, edição de texto inline (contenteditable),
 // notas do apresentador, modo apresentação, salvamento automático com proteção ao original e API para o assistente.
-import { h, clear, ico, toast, debounce, modal, promptDialog, contextMenu, baseName } from './dom.js';
+import { h, clear, ico, toast, debounce, modal, promptDialog, contextMenu, baseName, zipUrl, isExternalPath } from './dom.js';
 import { fileMeta, setFileMeta } from './state.js';
 import { openFile } from './router.js';
 import DOMPurify from '/node_modules/dompurify/dist/purify.es.mjs';
 import { pptxToModel, fontStack } from './lib/pptx-read.js';
 
 const api = window.lumen;
-const zipUrl = (path, entry) => `lumen://zip/${path.split('/').map(encodeURIComponent).join('/')}?entry=${encodeURIComponent(entry)}`;
 const THUMBS_KEY = 'lumen.pptxThumbs';
 
 // Gravações em andamento: o rename (app.js) espera por elas para não recriar o nome antigo.
@@ -460,7 +459,9 @@ export async function pptxView(body, path, ctx) {
   const redoStack = [];
   let savedRange = null;
 
-  const approved = () => Boolean(fileMeta(path).pptxEdit);
+  // Arquivos fora do vault (abertos pelo Finder ou por "Abrir arquivo…") são somente leitura.
+  const readOnly = isExternalPath(path);
+  const approved = () => !readOnly && Boolean(fileMeta(path).pptxEdit);
   const currentSlide = () => model.slides[activeIdx] || null;
   const selectedEl = () => currentSlide()?.elements?.[selectedIdx] || null;
 
@@ -473,6 +474,7 @@ export async function pptxView(body, path, ctx) {
 
   // ----- Proteção ao original (igual ao docx-editor.js) -----
   function ensureApproval() {
+    if (readOnly) { toast('Arquivo fora da pasta de estudo: somente leitura.'); return Promise.resolve(false); }
     if (approved()) return Promise.resolve(true);
     if (approvalPrompt) return approvalPrompt;
     approvalPrompt = new Promise((resolve) => {
@@ -738,7 +740,7 @@ export async function pptxView(body, path, ctx) {
     if (!slide) return;
     slideEl.style.background = fillCss(slide.background || { type: 'solid', color: '#ffffff' });
     slideEl.append(renderSlideContent(slide, {
-      editable: true,
+      editable: !readOnly,
       selectedIdx,
       editingIdx,
       onSelect: (idx, isTable) => {

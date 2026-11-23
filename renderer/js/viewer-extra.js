@@ -1,5 +1,5 @@
 // Visualizadores adicionais: conteúdo de arquivos .zip e conjuntos de estudo em JSON (flashcards/quiz).
-import { h, clear, ico, emptyState, baseName, esc } from './dom.js';
+import { h, clear, ico, emptyState, baseName, esc, zipUrl } from './dom.js';
 import { state, subject, subjectOf } from './state.js';
 import { openFile, openView } from './router.js';
 import { kindOf, formatBytes } from './lib/filetypes.js';
@@ -8,8 +8,6 @@ import { renderMarkdown, highlight, sanitize } from './md.js';
 import { parseStudySet } from './studyfiles.js';
 
 const api = window.lumen;
-
-const zipUrl = (path, entry) => `lumen://zip/${path.split('/').map(encodeURIComponent).join('/')}?entry=${encodeURIComponent(entry)}`;
 
 // ---------- ZIP ----------
 export async function zipView(body, path) {

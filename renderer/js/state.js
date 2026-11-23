@@ -50,7 +50,7 @@ export async function refreshIndex() {
 }
 
 // ---------- Cadeiras ----------
-export const subjectOf = (path) => (path && path.includes('/') ? path.slice(0, path.indexOf('/')) : null);
+export const subjectOf = (path) => (path && !path.startsWith('/') && path.includes('/') ? path.slice(0, path.indexOf('/')) : null);
 
 let subjectIds = [];
 export function setSubjectIds(ids) { subjectIds = ids; }
@@ -204,7 +204,7 @@ export function touchFile(path) {
 export function recentFiles(limit = 8) {
   const known = new Set(state.index);
   return Object.entries(state.data.fileMeta)
-    .filter(([p, m]) => m.lastOpened && (known.size === 0 || known.has(p)))
+    .filter(([p, m]) => !p.startsWith('/') && m.lastOpened && (known.size === 0 || known.has(p)))
     .sort((a, b) => b[1].lastOpened - a[1].lastOpened)
     .slice(0, limit)
     .map(([p]) => p);

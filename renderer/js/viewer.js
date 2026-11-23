@@ -1,5 +1,5 @@
 // Vista de arquivo: leitor/editor de notas Markdown, PDF, imagens, vídeo, código, notebooks — e o inspetor lateral.
-import { h, clear, ico, toast, debounce, segmented, modal, emptyState, baseName, dirName, stripExt, vaultUrl, formatDuration, relativeTime, esc } from './dom.js';
+import { h, clear, ico, toast, debounce, segmented, modal, emptyState, baseName, dirName, stripExt, vaultUrl, isExternalPath, formatDuration, relativeTime, esc } from './dom.js';
 import { state, on, subject, subjectOf, fileMeta, setFileMeta, touchFile, syncNoteCards, noteHasSyncedCards, dueCards } from './state.js';
 import { openFile, openView, ui } from './router.js';
 import { kindOf, formatBytes } from './lib/filetypes.js';
@@ -62,7 +62,8 @@ function noteView(body, path, ctx) {
   let text = '';
   let savedText = '';
   let mtime = 0;
-  let mode = localStorage.getItem('lumen.noteMode') || 'read';
+  const readOnly = isExternalPath(path);
+  let mode = readOnly ? 'read' : (localStorage.getItem('lumen.noteMode') || 'read');
   const status = h('span', { class: 'save-state muted' });
   const textarea = h('textarea', { class: 'editor', 'data-scroll': 'editor', spellcheck: true, placeholder: 'Escreva em Markdown…\n\nFlashcards: "Pergunta :: Resposta", blocos "Q: … / A: …" ou ==destaques== para lacunas.' });
   const preview = h('article', { class: 'md preview', 'data-scroll': 'preview' });
@@ -103,13 +104,13 @@ function noteView(body, path, ctx) {
   ctx.findProvider = (report) => (mode === 'edit'
     ? (areaFind ||= textareaProvider(textarea, report))
     : (domFind ||= domProvider(() => preview, report)));
-  const modeControl = segmented([
+  const modeControl = readOnly ? null : segmented([
     { value: 'read', label: 'Ler', icon: 'eye' },
     { value: 'edit', label: 'Editar', icon: 'edit' },
     { value: 'split', label: 'Dividido', icon: 'columns' },
   ], mode, (v) => { mode = v; localStorage.setItem('lumen.noteMode', v); applyMode(); });
-  ctx.actions.prepend(status, modeControl);
-  ctx.toggleEdit = () => { mode = mode === 'read' ? 'edit' : 'read'; modeControl.setValue(mode); localStorage.setItem('lumen.noteMode', mode); applyMode(); };
+  ctx.actions.prepend(status, modeControl || '');
+  if (!readOnly) ctx.toggleEdit = () => { mode = mode === 'read' ? 'edit' : 'read'; modeControl.setValue(mode); localStorage.setItem('lumen.noteMode', mode); applyMode(); };
 
   const replaceSelection = (before, after = before) => {
     const { selectionStart: s, selectionEnd: e, value } = textarea;
@@ -152,8 +153,8 @@ function noteView(body, path, ctx) {
     text = savedText = res.text;
     mtime = res.mtime;
     textarea.value = text;
-    textarea.readOnly = res.truncated;
-    status.textContent = res.truncated ? 'Arquivo grande: somente leitura' : '';
+    textarea.readOnly = readOnly || res.truncated;
+    status.textContent = readOnly ? 'Somente leitura' : res.truncated ? 'Arquivo grande: somente leitura' : '';
     applyMode();
     ctx.onText(text);
     if (noteHasSyncedCards(path)) syncNoteCards(path, parseCards(text));
@@ -271,8 +272,8 @@ async function notebookView(body, path, ctx) {
   const res = await api.vault.readText(path, 64 * 1024 * 1024); // saídas com imagens deixam o .ipynb grande
   let text = res.text;
   let savedText = text;
-  // Editar um arquivo cortado (acima de 64 MB) gravaria só o começo: nesse caso não há edição.
-  const editable = !res.truncated;
+  // Editar um arquivo cortado (acima de 64 MB) ou externo gravaria só o começo/fora do vault: nesse caso não há edição.
+  const editable = !res.truncated && !isExternalPath(path);
   const RAW_MAX = 2 * 1024 * 1024; // realçar dezenas de MB travaria a janela
   const host = h('div', { class: 'nb-host' });
   const textarea = h('textarea', { class: 'editor nb-editor', spellcheck: false, 'aria-label': 'JSON do notebook' });
@@ -634,13 +635,15 @@ function renderInspector(root, path, kind, info, ctx) {
       root.append(section('Índice', h('div', { class: 'outline' }, outline.map((o) =>
         h('button', { class: 'outline-item', style: { paddingLeft: `${(o.level - 1) * 12 + 6}px` }, onClick: () => ctx.scrollToHeading?.(o.id) }, o.text)))));
     }
-    const back = h('div', { class: 'insp-links' }, h('p', { class: 'muted small' }, 'Procurando…'));
-    root.append(section('Referido em', back));
-    api.vault.backlinks(path).then((links) => {
-      clear(back);
-      if (!links.length) back.append(h('p', { class: 'muted small' }, 'Nenhuma nota liga a esta.'));
-      for (const l of links) back.append(h('button', { class: 'link-row', title: l, onClick: () => openFile(l) }, ico('link', 13), h('span', null, stripExt(baseName(l)))));
-    }).catch(() => clear(back));
+    if (!isExternalPath(path)) {
+      const back = h('div', { class: 'insp-links' }, h('p', { class: 'muted small' }, 'Procurando…'));
+      root.append(section('Referido em', back));
+      api.vault.backlinks(path).then((links) => {
+        clear(back);
+        if (!links.length) back.append(h('p', { class: 'muted small' }, 'Nenhuma nota liga a esta.'));
+        for (const l of links) back.append(h('button', { class: 'link-row', title: l, onClick: () => openFile(l) }, ico('link', 13), h('span', null, stripExt(baseName(l)))));
+      }).catch(() => clear(back));
+    }
   }
 }
 
@@ -696,10 +699,10 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
   const name = baseName(path);
   const { kind } = kindOf(name);
   const ctx = { cleanup: [], text: null, actions: null, onText: () => {}, pdf: null, findBar: null, findProvider: null };
-  const parts = path.split('/');
+  const parts = isExternalPath(path) ? [baseName(dirName(path)) || 'Arquivo externo', name] : path.split('/');
   const crumbs = h('div', { class: 'crumbs' }, parts.map((p, i) => [
     i > 0 && ico('chevron-right', 11, 'crumb-sep'),
-    h('span', { class: i === parts.length - 1 ? 'crumb current' : 'crumb' }, i === 0 && parts.length > 1 ? subject(p).name : p),
+    h('span', { class: i === parts.length - 1 ? 'crumb current' : 'crumb' }, !isExternalPath(path) && i === 0 && parts.length > 1 ? subject(p).name : p),
   ]));
   const starBtn = h('button', { class: 'icon-btn', 'aria-label': 'Favorito', title: 'Marcar como favorito' });
   const paintStar = () => { clear(starBtn).append(ico(fileMeta(path).starred ? 'star-filled' : 'star', 15)); starBtn.classList.toggle('on', Boolean(fileMeta(path).starred)); };

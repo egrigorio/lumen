@@ -95,6 +95,11 @@ contextBridge.exposeInMainWorld('lumen', {
     onStatus: (fn) => ipcRenderer.on('update:status', (_e, status) => fn(status)),
   },
   zoomUI: (dir) => invoke('ui:zoom', dir),
+  app: {
+    ready: () => invoke('app:ready'),
+    openDialog: () => invoke('app:openDialog'),
+    onOpenFile: (fn) => ipcRenderer.on('app:open-file', (_e, filePath) => fn(filePath)),
+  },
   onMenu: (fn) => ipcRenderer.on('menu:command', (_e, id) => fn(id)),
   onFullscreen: (fn) => ipcRenderer.on('window:fullscreen', (_e, on) => fn(on)),
 });

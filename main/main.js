@@ -40,6 +40,59 @@ const ai = new AI();
 let agent = null;
 let chats = null;
 
+// Arquivos fora do vault abertos explicitamente pelo usuário (Finder, CLI, diálogo).
+const externalFiles = new Set();
+const pendingOpenFiles = [];
+let rendererReady = false;
+
+function toVaultRel(abs) {
+  if (!vault.root) return null;
+  const resolved = path.resolve(abs);
+  if (resolved !== vault.root && !resolved.startsWith(vault.root + path.sep)) return null;
+  const rel = vault.rel(resolved);
+  if (vault.isIgnored(rel)) return null;
+  return rel;
+}
+
+function resolveFile(relOrAbs) {
+  if (typeof relOrAbs === 'string' && path.isAbsolute(relOrAbs)) {
+    const abs = path.resolve(relOrAbs);
+    if (!externalFiles.has(abs)) throw new Error('Arquivo não autorizado.');
+    return abs;
+  }
+  return vault.resolve(relOrAbs);
+}
+
+function resolveOpenTarget(filePath) {
+  if (!filePath || typeof filePath !== 'string') return null;
+  const abs = path.resolve(filePath);
+  try {
+    if (!fs.statSync(abs).isFile()) return null;
+  } catch { return null; }
+  const rel = toVaultRel(abs);
+  if (rel) return rel;
+  externalFiles.add(abs);
+  return abs;
+}
+
+function queueOrOpenFile(filePath) {
+  if (!filePath || typeof filePath !== 'string') return;
+  const abs = path.resolve(filePath);
+  try {
+    if (!fs.statSync(abs).isFile()) return;
+  } catch { return; }
+  if (rendererReady && win && !win.isDestroyed()) {
+    const target = resolveOpenTarget(abs);
+    if (!target) return;
+    if (win.isMinimized()) win.restore();
+    win.show();
+    win.focus();
+    send('app:open-file', target);
+  } else {
+    pendingOpenFiles.push(abs);
+  }
+}
+
 // Pedidos do main para o renderer que esperam resposta (ferramentas do assistente, permissões).
 const rendererWaits = new Map();
 let rendererSeq = 0;
@@ -115,11 +168,24 @@ function registerProtocol() {
         if (vault.isIgnored(rel)) return new Response('Proibido', { status: 403 });
         return serveFile(vault.resolve(rel), request);
       }
+      if (url.hostname === 'ext') {
+        const abs = path.resolve(`/${rel}`);
+        if (!externalFiles.has(abs)) return new Response('Proibido', { status: 403 });
+        return serveFile(abs, request);
+      }
       if (url.hostname === 'zip') {
-        // lumen://zip/<caminho do .zip no vault>?entry=<nome da entrada>
-        if (vault.isIgnored(rel)) return new Response('Proibido', { status: 403 });
+        // lumen://zip/<caminho do .zip no vault>?entry=<nome da entrada> (ou ?ext=1 para arquivo externo)
+        const isExt = url.searchParams.get('ext') === '1';
+        let zipAbs;
+        if (isExt) {
+          zipAbs = path.resolve(`/${rel}`);
+          if (!externalFiles.has(zipAbs)) return new Response('Proibido', { status: 403 });
+        } else {
+          if (vault.isIgnored(rel)) return new Response('Proibido', { status: 403 });
+          zipAbs = vault.resolve(rel);
+        }
         const entry = url.searchParams.get('entry') || '';
-        const { stream, size } = await zip.openEntry(vault.resolve(rel), entry);
+        const { stream, size } = await zip.openEntry(zipAbs, entry);
         const ext = path.extname(entry).slice(1).toLowerCase();
         return new Response(Readable.toWeb(stream), {
           status: 200,
@@ -176,6 +242,7 @@ function createWindow() {
     },
   });
   // O zoom é por origem e a página é recarregada; reaplica a cada carga.
+  win.webContents.on('did-start-loading', () => { rendererReady = false; });
   win.webContents.on('did-finish-load', () => win?.webContents.setZoomFactor(zoomFactor));
   win.once('ready-to-show', () => win.show());
   win.loadURL(`lumen://app/renderer/index.html${process.env.LUMEN_SMOKE ? '?solid=1' : ''}`);
@@ -192,7 +259,7 @@ function createWindow() {
   });
   win.on('enter-full-screen', () => send('window:fullscreen', true));
   win.on('leave-full-screen', () => send('window:fullscreen', false));
-  win.on('closed', () => { win = null; });
+  win.on('closed', () => { win = null; rendererReady = false; });
 }
 
 function buildMenu() {
@@ -222,6 +289,7 @@ function buildMenu() {
         { label: 'Abrir rapidamente…', accelerator: 'Cmd+P', click: cmd('quick-open') },
         { label: 'Buscar nas notas…', accelerator: 'Cmd+Shift+F', click: cmd('search') },
         { type: 'separator' },
+        { label: 'Abrir arquivo…', accelerator: 'Cmd+O', click: cmd('open-file') },
         { label: 'Adicionar conteúdo…', accelerator: 'Cmd+Shift+O', click: cmd('import') },
         { label: 'Escolher pasta de estudo…', click: cmd('choose-vault') },
         { type: 'separator' },
@@ -305,8 +373,11 @@ function registerIpc() {
     return res.canceled ? null : res.filePaths[0];
   });
   handle('vault:list', (rel) => vault.list(rel));
-  handle('vault:stat', (rel) => vault.stat(rel));
-  handle('vault:readText', (rel, limit) => vault.readText(rel, limit));
+  handle('vault:stat', async (rel) => {
+    const s = await fsp.stat(resolveFile(rel));
+    return { size: s.size, mtime: s.mtimeMs, dir: s.isDirectory() };
+  });
+  handle('vault:readText', (rel, limit) => vault.readTextAbs(resolveFile(rel), limit));
   handle('vault:writeNote', (rel, text) => vault.writeNote(rel, text));
   handle('vault:rename', (rel, newBase) => vault.renameFile(rel, newBase));
   handle('vault:createNote', (dir, name) => vault.createNote(dir, name));
@@ -328,8 +399,8 @@ function registerIpc() {
     return vault.importFiles(dirRel, files);
   });
 
-  handle('shell:open', (rel) => shell.openPath(vault.resolve(rel)));
-  handle('shell:reveal', (rel) => shell.showItemInFolder(vault.resolve(rel)));
+  handle('shell:open', (rel) => shell.openPath(resolveFile(rel)));
+  handle('shell:reveal', (rel) => shell.showItemInFolder(resolveFile(rel)));
   handle('shell:external', (url) => (/^https?:|^mailto:/.test(url) ? shell.openExternal(url) : null));
 
   // Grava o .docx editado; o original é copiado para userData/docx-backups antes da primeira gravação.
@@ -339,7 +410,10 @@ function registerIpc() {
   handle('pptx:write', (rel, model) => pptxFiles.writePptx(vault.resolve(rel), model, { backupDir: path.join(app.getPath('userData'), 'pptx-backups') }));
   handle('pptx:create', (dir, name) => vault.createPptx(dir, name, (abs) => pptxFiles.writePptx(abs, pptxFiles.emptyModel())));
   handle('pptx:copyName', (rel) => vault.freeName(rel, ' (editado)'));
-  handle('typst:compile', (rel) => compileTypst(vault.resolve(rel), vault.root));
+  handle('typst:compile', (rel) => {
+    const abs = resolveFile(rel);
+    return compileTypst(abs, path.isAbsolute(rel) ? path.dirname(abs) : vault.root);
+  });
   handle('typst:upgrade', () => upgradeTypst());
   handle('ipynb:write', (rel, text) => vault.writeIpynb(rel, text, { backupDir: path.join(app.getPath('userData'), 'ipynb-backups') }));
   handle('ipynb:copyName', (rel) => vault.freeName(rel, ' (editado)'));
@@ -354,8 +428,25 @@ function registerIpc() {
   });
 
   handle('agent:status', () => agent.status());
-  handle('agent:new', (opts) => agent.newChat({ ...opts, absPath: opts.path ? vault.resolve(opts.path) : null }));
+  handle('agent:new', (opts) => agent.newChat({ ...opts, absPath: opts.path ? resolveFile(opts.path) : null }));
   handle('ui:zoom', (dir) => setZoom(dir === 'in' ? zoomFactor + ZOOM_STEP : dir === 'out' ? zoomFactor - ZOOM_STEP : 1));
+  handle('app:ready', () => {
+    rendererReady = true;
+    const files = [];
+    while (pendingOpenFiles.length) {
+      const target = resolveOpenTarget(pendingOpenFiles.shift());
+      if (target && !files.includes(target)) files.push(target);
+    }
+    return files;
+  });
+  handle('app:openDialog', async () => {
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Abrir arquivo',
+      properties: ['openFile', 'multiSelections'],
+    });
+    if (res.canceled) return [];
+    return res.filePaths.map((p) => resolveOpenTarget(p)).filter(Boolean);
+  });
   handle('agent:resume', (opts) => agent.resumeChat(opts));
   handle('agent:folder', (rel) => agent.folderContext(rel));
   // Conversas do Início (histórico), em userData/chats.
@@ -374,8 +465,8 @@ function registerIpc() {
     if (error) w.reject(new Error(error)); else w.resolve(result);
   });
 
-  handle('zip:list', (rel) => zip.listEntries(vault.resolve(rel)));
-  handle('zip:readText', (rel, entry) => zip.readEntryText(vault.resolve(rel), entry));
+  handle('zip:list', (rel) => zip.listEntries(resolveFile(rel)));
+  handle('zip:readText', (rel, entry) => zip.readEntryText(resolveFile(rel), entry));
 
   // Dados para ligar um agente de IA ao servidor MCP do Lumen. O próprio binário do app
   // executa o servidor (ELECTRON_RUN_AS_NODE), então não é preciso ter Node instalado.
@@ -391,7 +482,7 @@ function registerIpc() {
   });
 
   handle('ai:status', () => ai.status());
-  handle('ai:generate', (opts) => ai.generate({ ...opts, absPath: vault.resolve(opts.path), model: store.data.settings.aiModel || 'fast' }));
+  handle('ai:generate', (opts) => ai.generate({ ...opts, absPath: resolveFile(opts.path), model: store.data.settings.aiModel || 'fast' }));
   handle('ai:cancel', (id) => ai.cancel(id));
 
   // Usado pelo contador de tempo de estudo: só conta com a janela em foco e o usuário ativo.
@@ -405,25 +496,51 @@ app.setName('Lumen');
 // Ganchos de desenvolvimento: dados isolados e roteiro de teste de fumaça (ver scripts/smoke.js).
 if (process.env.LUMEN_USER_DATA) app.setPath('userData', path.resolve(process.env.LUMEN_USER_DATA));
 
-app.whenReady().then(() => {
-  store = new Store(app.getPath('userData'));
-  store.load();
-  loadZoom();
-  const theme = store.data.settings.theme;
-  nativeTheme.themeSource = theme === 'auto' ? 'system' : theme;
-  vault.onChange = (paths) => send('vault:changed', paths);
-  applyVaultConfig();
-  registerProtocol();
-  updater = new Updater({ onStatus: (status) => send('update:status', status) });
-  chats = new ChatStore(path.join(app.getPath('userData'), 'chats'));
-  agent = new AgentHost({ appRoot: APP_ROOT, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, dataFile: store.file, send, askRenderer, vault });
-  registerIpc();
-  buildMenu();
-  createWindow();
-  updater.start();
-  if (process.env.LUMEN_SMOKE) require(path.resolve(process.env.LUMEN_SMOKE))({ win, app, store });
-  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+// No macOS, open-file pode disparar antes de app.whenReady() quando o usuário abre um arquivo pelo Finder.
+app.on('open-file', (event, filePath) => {
+  event.preventDefault();
+  queueOrOpenFile(filePath);
 });
+
+for (const arg of process.argv.slice(app.isPackaged ? 1 : 2)) {
+  if (arg && !arg.startsWith('-')) pendingOpenFiles.push(path.resolve(arg));
+}
+
+const gotLock = (process.env.LUMEN_SMOKE || process.env.LUMEN_USER_DATA) ? true : app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_e, argv) => {
+    if (win && !win.isDestroyed()) {
+      if (win.isMinimized()) win.restore();
+      win.show();
+      win.focus();
+    }
+    for (const arg of argv.slice(app.isPackaged ? 1 : 2)) {
+      if (arg && !arg.startsWith('-')) queueOrOpenFile(arg);
+    }
+  });
+
+  app.whenReady().then(() => {
+    store = new Store(app.getPath('userData'));
+    store.load();
+    loadZoom();
+    const theme = store.data.settings.theme;
+    nativeTheme.themeSource = theme === 'auto' ? 'system' : theme;
+    vault.onChange = (paths) => send('vault:changed', paths);
+    applyVaultConfig();
+    registerProtocol();
+    updater = new Updater({ onStatus: (status) => send('update:status', status) });
+    chats = new ChatStore(path.join(app.getPath('userData'), 'chats'));
+    agent = new AgentHost({ appRoot: APP_ROOT, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, dataFile: store.file, send, askRenderer, vault });
+    registerIpc();
+    buildMenu();
+    createWindow();
+    updater.start();
+    if (process.env.LUMEN_SMOKE) require(path.resolve(process.env.LUMEN_SMOKE))({ win, app, store });
+    app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+  });
+}
 
 app.on('before-quit', () => { if (store) store.flushSync(); agent?.dispose(); });
 app.on('window-all-closed', () => app.quit());

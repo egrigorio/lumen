@@ -17,6 +17,17 @@ function renderMath(tex, displayMode) {
   try { return katex.renderToString(tex, { displayMode, throwOnError: false, output: 'html' }); } catch { return esc(tex); }
 }
 
+function isLikelyCurrencyMath(tex) {
+  const hasLead = /^\s/.test(tex);
+  const hasTrail = /\s$/.test(tex);
+  if (!hasLead && !hasTrail) return false;
+  // Evita falso positivo em valores como "R$ 5 e R$ 10" (" 5 e R") ou "$5 and $foo".
+  const hasMathOps = /[\\^_=+\-*/(){}[\]<>|]/.test(tex);
+  if (hasLead !== hasTrail && !hasMathOps) return true;
+  if (/^\s*\d/.test(tex) && !hasMathOps) return true;
+  return false;
+}
+
 const extensions = [
   {
     name: 'wikilink',
@@ -45,20 +56,52 @@ const extensions = [
     level: 'block',
     start: (src) => src.indexOf('$$'),
     tokenizer(src) {
-      const m = /^\$\$([\s\S]+?)\$\$(?:\n|$)/.exec(src);
+      const m = /^[ \t]*\$\$([\s\S]+?)\$\$[ \t]*(?:\n|$)/.exec(src);
       if (m) return { type: 'mathBlock', raw: m[0], tex: m[1].trim() };
       return undefined;
     },
     renderer: (t) => `<div class="math-block">${renderMath(t.tex, true)}</div>`,
   },
   {
+    name: 'mathBracketBlock',
+    level: 'block',
+    start: (src) => src.indexOf('\\['),
+    tokenizer(src) {
+      const m = /^[ \t]*\\\[([\s\S]+?)\\\][ \t]*(?:\n|$)/.exec(src);
+      if (m) return { type: 'mathBracketBlock', raw: m[0], tex: m[1].trim() };
+      return undefined;
+    },
+    renderer: (t) => `<div class="math-block">${renderMath(t.tex, true)}</div>`,
+  },
+  {
+    name: 'mathDisplayInline',
+    level: 'inline',
+    start: (src) => src.indexOf('$$'),
+    tokenizer(src) {
+      const m = /^\$\$([\s\S]+?)\$\$/.exec(src);
+      if (m && m[1].trim()) return { type: 'mathDisplayInline', raw: m[0], tex: m[1].trim() };
+      return undefined;
+    },
+    renderer: (t) => renderMath(t.tex, true),
+  },
+  {
+    name: 'mathParenInline',
+    level: 'inline',
+    start: (src) => src.indexOf('\\('),
+    tokenizer(src) {
+      const m = /^\\\(([^\n]+?)\\\)/.exec(src);
+      if (m && m[1].trim()) return { type: 'mathParenInline', raw: m[0], tex: m[1].trim() };
+      return undefined;
+    },
+    renderer: (t) => renderMath(t.tex, false),
+  },
+  {
     name: 'mathInline',
     level: 'inline',
     start: (src) => src.indexOf('$'),
     tokenizer(src) {
-      // Exige conteúdo sem espaços nas pontas para não apanhar valores em dinheiro ("$5 e $10").
-      const m = /^\$([^\s$](?:[^$\n]*[^\s$])?)\$(?!\d)/.exec(src);
-      if (m) return { type: 'mathInline', raw: m[0], tex: m[1] };
+      const m = /^\$(?!\$)((?:\\\$|[^$\n])+?)\$(?!\d)/.exec(src);
+      if (m && !isLikelyCurrencyMath(m[1])) return { type: 'mathInline', raw: m[0], tex: m[1].trim() };
       return undefined;
     },
     renderer: (t) => renderMath(t.tex, false),

@@ -27,6 +27,7 @@ export function renderNotebook(nb, opts = {}) {
     const esc = typeof o.escapeHtml === 'function' ? o.escapeHtml : escapeHtml;
     const md = typeof o.renderMarkdown === 'function' ? o.renderMarkdown : null;
     const hl = typeof o.highlight === 'function' ? o.highlight : null;
+    const sanitize = typeof o.sanitizeHtml === 'function' ? o.sanitizeHtml : null;
 
     if (!nb || typeof nb !== 'object') return EMPTY;
     const cells = Array.isArray(nb.cells)
@@ -37,7 +38,7 @@ export function renderNotebook(nb, opts = {}) {
     const lang = String(
       nb.metadata?.kernelspec?.language || nb.metadata?.language_info?.name || 'python',
     );
-    const ctx = { esc, md, hl, lang };
+    const ctx = { esc, md, hl, sanitize, lang };
 
     const parts = [];
     for (const cell of cells) {
@@ -74,10 +75,11 @@ function renderCell(cell, ctx) {
       return `<pre class="nb-raw">${esc(src)}</pre>`;
     case 'code': {
       const count = cell.execution_count ?? cell.prompt_number;
-      const prompt = `[${count == null ? ' ' : count}]`;
+      // execution_count vem do arquivo: escapado, porque o HTML do notebook não passa mais por um sanitizador no fim.
+      const prompt = `[${count == null ? ' ' : esc(String(count))}]`;
       const code = ctx.hl ? ctx.hl(src, ctx.lang) : esc(src);
       const outs = (Array.isArray(cell.outputs) ? cell.outputs : [])
-        .map((out) => renderOutput(out, esc))
+        .map((out) => renderOutput(out, esc, ctx.sanitize))
         .join('');
       return `<div class="nb-cell nb-code"><div class="nb-in"><span class="nb-prompt">${prompt}</span><pre><code class="hljs">${code}</code></pre></div><div class="nb-out">${outs}</div></div>`;
     }
@@ -86,7 +88,7 @@ function renderCell(cell, ctx) {
   }
 }
 
-function renderOutput(out, esc) {
+function renderOutput(out, esc, sanitize) {
   if (!out || typeof out !== 'object') return '';
   let type = out.output_type;
   if (type === 'pyout') type = 'execute_result';
@@ -112,17 +114,19 @@ function renderOutput(out, esc) {
     const data = out.data && typeof out.data === 'object' ? out.data : legacyData(out);
 
     if (data['image/png'] != null) {
-      return `<img src="data:image/png;base64,${joinText(data['image/png']).replace(/\s+/g, '')}">`;
+      return `<img src="data:image/png;base64,${esc(joinText(data['image/png']).replace(/\s+/g, ''))}">`;
     }
     if (data['image/jpeg'] != null) {
-      return `<img src="data:image/jpeg;base64,${joinText(data['image/jpeg']).replace(/\s+/g, '')}">`;
+      return `<img src="data:image/jpeg;base64,${esc(joinText(data['image/jpeg']).replace(/\s+/g, ''))}">`;
     }
     if (data['image/svg+xml'] != null) {
       const svg = encodeURIComponent(joinText(data['image/svg+xml']));
       return `<img src="data:image/svg+xml;charset=utf-8,${svg}">`;
     }
     if (data['text/html'] != null) {
-      return `<div class="nb-html">${joinText(data['text/html'])}</div>`;
+      const rawHtml = joinText(data['text/html']);
+      // Sem sanitizador, mostra o HTML como texto (nunca insere HTML de arquivo sem sanitizar).
+      return `<div class="nb-html">${sanitize ? sanitize(rawHtml) : `<pre>${esc(clip(rawHtml))}</pre>`}</div>`;
     }
     if (data['text/plain'] != null) {
       return `<pre>${esc(clip(joinText(data['text/plain'])))}</pre>`;

@@ -531,26 +531,74 @@ function readBodyPr(txBody) {
 function phKey(nvPr) {
   const ph = kid(nvPr, 'ph');
   if (!ph) return null;
-  const type = at(ph, 'type') || 'body';
+  const rawType = at(ph, 'type');
+  const type = rawType || 'body';
   const idx = at(ph, 'idx') || '';
-  return { type, idx, key: `${type}:${idx}` };
+  return { type, hasType: Boolean(rawType), idx, key: `${type}:${idx}` };
+}
+
+function findPh(map, ph) {
+  if (!ph || !map?.size) return null;
+  if (ph.hasType) {
+    return map.get(ph.key)
+      || (ph.idx ? map.get(`idx:${ph.idx}`) : null)
+      || map.get(`${ph.type}:`)
+      || (ph.type === 'ctrTitle' ? map.get('title:') : null)
+      || (ph.type === 'title' ? map.get('ctrTitle:') : null)
+      || null;
+  }
+  // Sem `type` explícito no slide: casa por `idx` primeiro (no OOXML, o tipo vem do layout).
+  return (ph.idx ? map.get(`idx:${ph.idx}`) : null)
+    || map.get(ph.key)
+    || map.get(`${ph.type}:`)
+    || null;
 }
 
 function readPlaceholders(root, theme, clrMap) {
   const map = new Map();
   const spTree = descendants(root, 'spTree')[0];
   if (!spTree) return map;
-  for (const sp of kids(spTree, 'sp')) {
-    const nvPr = kid(kid(sp, 'nvSpPr'), 'nvPr');
-    const ph = phKey(nvPr);
-    if (!ph) continue;
-    const xfrm = readXfrm(kid(kid(sp, 'spPr'), 'xfrm'));
-    const txBody = kid(sp, 'txBody');
-    const defaults = readLevelDefaults(kid(txBody, 'lstStyle'), theme, clrMap);
-    const info = { xfrm, defaults, body: readBodyPr(txBody), fill: readFill(kid(sp, 'spPr'), theme, clrMap) };
-    map.set(ph.key, info);
-    if (!map.has(`${ph.type}:`)) map.set(`${ph.type}:`, info);
-  }
+
+  const walk = (container, groupMap = null) => {
+    for (const node of kids(container)) {
+      const tag = node.localName;
+      if (tag === 'grpSp') {
+        const grpSpPr = kid(node, 'grpSpPr');
+        const xfrm = kid(grpSpPr, 'xfrm');
+        const outer = readXfrm(xfrm);
+        const chOff = kid(xfrm, 'chOff');
+        const chExt = kid(xfrm, 'chExt');
+        if (outer && chOff && chExt) {
+          const mappedOuter = transformBox(outer, groupMap);
+          walk(node, {
+            x: mappedOuter.x, y: mappedOuter.y, w: mappedOuter.w, h: mappedOuter.h, rot: mappedOuter.rot,
+            chX: emuPx(at(chOff, 'x')), chY: emuPx(at(chOff, 'y')),
+            chW: emuPx(at(chExt, 'cx')), chH: emuPx(at(chExt, 'cy')),
+          });
+        }
+        continue;
+      }
+      if (tag === 'AlternateContent') {
+        const branch = kid(node, 'Choice') || kid(node, 'Fallback');
+        if (branch) walk(branch, groupMap);
+        continue;
+      }
+      if (tag !== 'sp') continue;
+      const nvPr = kid(kid(node, 'nvSpPr'), 'nvPr');
+      const ph = phKey(nvPr);
+      if (!ph) continue;
+      const rawXfrm = readXfrm(kid(kid(node, 'spPr'), 'xfrm'));
+      const xfrm = rawXfrm ? transformBox(rawXfrm, groupMap) : null;
+      const txBody = kid(node, 'txBody');
+      const defaults = readLevelDefaults(kid(txBody, 'lstStyle'), theme, clrMap);
+      const info = { type: ph.type, xfrm, defaults, body: readBodyPr(txBody), fill: readFill(kid(node, 'spPr'), theme, clrMap) };
+      map.set(ph.key, info);
+      if (ph.idx && !map.has(`idx:${ph.idx}`)) map.set(`idx:${ph.idx}`, info);
+      if (!map.has(`${ph.type}:`)) map.set(`${ph.type}:`, info);
+    }
+  };
+
+  walk(spTree);
   return map;
 }
 
@@ -826,6 +874,12 @@ async function readTree(container, ctx, groupMap = null) {
       continue;
     }
 
+    if (tag === 'AlternateContent') {
+      const branch = kid(node, 'Choice') || kid(node, 'Fallback');
+      if (branch) elements.push(...(await readTree(branch, ctx, groupMap)));
+      continue;
+    }
+
     if (tag === 'sp') {
       const nvSpPr = kid(node, 'nvSpPr');
       const cNvPr = kid(nvSpPr, 'cNvPr');
@@ -833,8 +887,8 @@ async function readTree(container, ctx, groupMap = null) {
       const ph = phKey(nvPr);
       if (skipPlaceholders && ph) continue;
 
-      const layoutPh = ph ? (layoutPhs.get(ph.key) || layoutPhs.get(`${ph.type}:`)) : null;
-      const masterPh = ph ? (masterPhs.get(ph.key) || masterPhs.get(`${ph.type}:`)) : null;
+      const layoutPh = findPh(layoutPhs, ph);
+      const masterPh = findPh(masterPhs, ph);
 
       const spPr = kid(node, 'spPr');
       let box = readXfrm(kid(spPr, 'xfrm')) || layoutPh?.xfrm || masterPh?.xfrm;
@@ -851,7 +905,8 @@ async function readTree(container, ctx, groupMap = null) {
       // Estilos padrão de texto para o placeholder (master txStyles → master ph → layout ph)
       let defaults = masterTxStyles.other || {};
       if (ph) {
-        const isTitle = ph.type === 'title' || ph.type === 'ctrTitle';
+        const phType = ph.hasType ? ph.type : (layoutPh?.type || masterPh?.type || ph.type);
+        const isTitle = phType === 'title' || phType === 'ctrTitle';
         defaults = isTitle ? (masterTxStyles.title || {}) : (masterTxStyles.body || {});
         defaults = mergeDefaults(defaults, masterPh?.defaults);
         defaults = mergeDefaults(defaults, layoutPh?.defaults);
@@ -889,13 +944,16 @@ async function readTree(container, ctx, groupMap = null) {
       const nvPicPr = kid(node, 'nvPicPr');
       const cNvPr = kid(nvPicPr, 'cNvPr');
       const nvPr = kid(nvPicPr, 'nvPr');
-      if (skipPlaceholders && phKey(nvPr)) continue;
+      const ph = phKey(nvPr);
+      if (skipPlaceholders && ph) continue;
 
       const blipFill = kid(node, 'blipFill');
       const blip = kid(blipFill, 'blip');
       const rid = at(blip, 'r:embed') || at(blip, 'embed');
       const spPr = kid(node, 'spPr');
-      let box = readXfrm(kid(spPr, 'xfrm'));
+      const layoutPh = findPh(layoutPhs, ph);
+      const masterPh = findPh(masterPhs, ph);
+      let box = readXfrm(kid(spPr, 'xfrm')) || layoutPh?.xfrm || masterPh?.xfrm;
       if (!box || box.w <= 0 || box.h <= 0) continue;
       box = transformBox(box, groupMap);
       const shadow = readShadow(spPr, theme, clrMap);

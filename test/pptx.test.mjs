@@ -404,3 +404,55 @@ test('lê gráficos de barras horizontais, linhas e pizza', async () => {
   assert.equal(out.slides[1].elements[0].chart.kind, 'line');
   assert.equal(out.slides[2].elements[0].chart.kind, 'pie');
 });
+
+test('resolve placeholders por idx (sem type) e ctrTitle/title priorizando o slideLayout sobre o slideMaster', async () => {
+  const file = path.join(tmp(), 'placeholders.pptx');
+  await writePptx(file, {
+    slideSize: { width: 960, height: 540 },
+    slides: [{ elements: [], notes: '' }],
+  });
+  const zip = await JSZip.loadAsync(fs.readFileSync(file));
+
+  // Master tem title no topo (y=50px = 476250 EMU)
+  zip.file('ppt/slideMasters/slideMaster1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
+    <p:sp><p:nvSpPr><p:cNvPr id="2" name="Master Title"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="476250" y="476250"/><a:ext cx="7620000" cy="666750"/></a:xfrm></p:spPr></p:sp>
+  </p:spTree></p:cSld>
+  <p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/>
+  <p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst>
+</p:sldMaster>`);
+
+  // Layout tem ctrTitle mais abaixo (y=200px = 1905000 EMU) e subTitle com idx="1" dentro de um grpSp (y=300px = 2857500 EMU)
+  zip.file('ppt/slideLayouts/slideLayout1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" type="title">
+  <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
+    <p:sp><p:nvSpPr><p:cNvPr id="2" name="Layout Title"/><p:cNvSpPr/><p:nvPr><p:ph type="ctrTitle"/></p:nvPr></p:nvSpPr>
+      <p:spPr><a:xfrm><a:off x="476250" y="1905000"/><a:ext cx="7620000" cy="762000"/></a:xfrm></p:spPr></p:sp>
+    <p:grpSp><p:nvGrpSpPr><p:cNvPr id="3" name="Grp"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
+      <p:grpSpPr><a:xfrm><a:off x="0" y="2857500"/><a:ext cx="7620000" cy="952500"/><a:chOff x="0" y="0"/><a:chExt cx="7620000" cy="952500"/></a:xfrm></p:grpSpPr>
+      <p:sp><p:nvSpPr><p:cNvPr id="4" name="Subtitle"/><p:cNvSpPr/><p:nvPr><p:ph type="subTitle" idx="1"/></p:nvPr></p:nvSpPr>
+        <p:spPr><a:xfrm><a:off x="476250" y="0"/><a:ext cx="7620000" cy="476250"/></a:xfrm></p:spPr></p:sp>
+    </p:grpSp>
+  </p:spTree></p:cSld>
+</p:sldLayout>`);
+
+  // Slide usa type="title" (diferente de ctrTitle) e idx="1" sem type
+  zip.file('ppt/slides/slide1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
+  <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
+    <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title 1"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>
+      <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Labwork 6</a:t></a:r></a:p></p:txBody></p:sp>
+    <p:sp><p:nvSpPr><p:cNvPr id="3" name="Sub 1"/><p:cNvSpPr/><p:nvPr><p:ph idx="1"/></p:nvPr></p:nvSpPr>
+      <p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Presenting Phishing</a:t></a:r></a:p></p:txBody></p:sp>
+  </p:spTree></p:cSld>
+</p:sld>`);
+
+  fs.writeFileSync(file, await zip.generateAsync({ type: 'nodebuffer' }));
+  const out = await read(file);
+  const els = out.slides[0].elements;
+  assert.equal(els.length, 2);
+  assert.equal(els[0].y, 200);
+  assert.equal(els[1].y, 300);
+});

@@ -1,6 +1,6 @@
 // Vista de arquivo: leitor/editor de notas Markdown, PDF, imagens, vídeo, código, notebooks — e o inspetor lateral.
 import { h, clear, ico, toast, debounce, segmented, modal, emptyState, baseName, dirName, stripExt, vaultUrl, isExternalPath, formatDuration, relativeTime, esc } from './dom.js';
-import { state, on, subject, subjectOf, fileMeta, setFileMeta, touchFile, syncNoteCards, noteHasSyncedCards, dueCards } from './state.js';
+import { state, on, subject, subjectOf, fileMeta, setFileMeta, touchFile, syncNoteCards, noteHasSyncedCards, dueCards, activeMode, hasFeature } from './state.js';
 import { openFile, openView, ui, showInspector } from './router.js';
 import { kindOf, formatBytes } from './lib/filetypes.js';
 import { renderNotebook } from './lib/ipynb.js';
@@ -67,7 +67,9 @@ function noteView(body, path, ctx) {
   const readOnly = isExternalPath(path);
   let mode = readOnly ? 'read' : (localStorage.getItem('lumen.noteMode') || 'read');
   const status = h('span', { class: 'save-state muted' });
-  const textarea = h('textarea', { class: 'editor', 'data-scroll': 'editor', spellcheck: true, placeholder: 'Escreva em Markdown…\n\nFlashcards: "Pergunta :: Resposta", blocos "Q: … / A: …" ou ==destaques== para lacunas.' });
+  const textarea = h('textarea', { class: 'editor', 'data-scroll': 'editor', spellcheck: true, placeholder: hasFeature('review')
+    ? 'Escreva em Markdown…\n\nFlashcards: "Pergunta :: Resposta", blocos "Q: … / A: …" ou ==destaques== para lacunas.'
+    : 'Escreva em Markdown…' });
   const preview = h('article', { class: 'md preview', 'data-scroll': 'preview' });
   const wrap = h('div', { class: 'note-wrap', 'data-scroll': 'wrap' });
   bindContentLinks(preview, path);
@@ -653,40 +655,51 @@ function renderInspector(root, path, kind, info, ctx) {
   clear(root);
   const meta = fileMeta(path);
   const sid = subjectOf(path);
+  const mode = activeMode();
   const cards = state.data.cards.filter((c) => c.source === path);
   const due = cards.filter((c) => dueCards().includes(c)).length;
   const quizzes = state.data.quizzes.filter((q) => q.source === path);
   const detected = kind === 'markdown' && ctx.text != null ? parseCards(ctx.text).length : 0;
   const synced = noteHasSyncedCards(path);
 
-  root.append(section('Estudo',
-    h('div', { class: 'insp-field' }, h('span', { class: 'muted' }, 'Estado'),
-      segmented(STATUS, meta.status || 'none', (v) => setFileMeta(path, { status: v }))),
-    h('div', { class: 'insp-field' }, h('span', { class: 'muted' }, 'Confiança'),
-      stars(meta.confidence, (v) => setFileMeta(path, { confidence: v }))),
-    h('dl', { class: 'insp-list' },
-      h('dt', null, 'Tempo de estudo'), h('dd', null, meta.seconds ? formatDuration(meta.seconds) : '—'),
-      sid && h('dt', null, 'Cadeira'), sid && h('dd', null, `${subject(sid).emoji} ${subject(sid).name}`),
-      info && h('dt', null, 'Tamanho'), info && h('dd', null, formatBytes(info.size)),
-      info && h('dt', null, 'Modificado'), info && h('dd', null, relativeTime(info.mtime)))));
+  if (hasFeature('studyStatus')) {
+    root.append(section('Estudo',
+      h('div', { class: 'insp-field' }, h('span', { class: 'muted' }, 'Estado'),
+        segmented(STATUS, meta.status || 'none', (v) => setFileMeta(path, { status: v }))),
+      h('div', { class: 'insp-field' }, h('span', { class: 'muted' }, 'Confiança'),
+        stars(meta.confidence, (v) => setFileMeta(path, { confidence: v }))),
+      h('dl', { class: 'insp-list' },
+        h('dt', null, 'Tempo de estudo'), h('dd', null, meta.seconds ? formatDuration(meta.seconds) : '—'),
+        sid && h('dt', null, mode.itemLabel), sid && h('dd', null, `${mode.useSubjectEmoji ? `${subject(sid).emoji} ` : ''}${subject(sid).name}`),
+        info && h('dt', null, 'Tamanho'), info && h('dd', null, formatBytes(info.size)),
+        info && h('dt', null, 'Modificado'), info && h('dd', null, relativeTime(info.mtime)))));
+  } else {
+    root.append(section('Detalhes',
+      h('dl', { class: 'insp-list' },
+        sid && h('dt', null, mode.itemLabel), sid && h('dd', null, subject(sid).name),
+        info && h('dt', null, 'Tamanho'), info && h('dd', null, formatBytes(info.size)),
+        info && h('dt', null, 'Modificado'), info && h('dd', null, relativeTime(info.mtime)))));
+  }
 
   const cardBits = [];
-  if (cards.length) {
-    cardBits.push(h('p', null, h('strong', null, cards.length), ` ${cards.length === 1 ? 'cartão' : 'cartões'}`, due ? ` · ${due} para revisar` : ''));
-    cardBits.push(h('button', { class: 'btn small', onClick: () => openView('review', { source: path, cram: due === 0 }) }, ico('play', 12), due ? 'Revisar agora' : 'Praticar'));
+  if (hasFeature('review')) {
+    if (cards.length) {
+      cardBits.push(h('p', null, h('strong', null, cards.length), ` ${cards.length === 1 ? 'cartão' : 'cartões'}`, due ? ` · ${due} para revisar` : ''));
+      cardBits.push(h('button', { class: 'btn small', onClick: () => openView('review', { source: path, cram: due === 0 }) }, ico('play', 12), due ? 'Revisar agora' : 'Praticar'));
+    }
+    if (detected && !synced) {
+      cardBits.push(h('p', { class: 'muted' }, `${detected} ${detected === 1 ? 'cartão detectado' : 'cartões detectados'} nesta nota.`));
+      cardBits.push(h('button', { class: 'btn small', onClick: () => {
+        const r = syncNoteCards(path, parseCards(ctx.text));
+        toast(`${r.added} flashcards importados e sincronizados com a nota`, { kind: 'success' });
+      } }, ico('refresh', 12), 'Importar e sincronizar'));
+    } else if (synced) {
+      cardBits.push(h('p', { class: 'muted small' }, 'Sincronizado com a nota: editar a nota atualiza os cartões.'));
+    }
+    if ((cardBits.length || quizzes.length) && !studyKind(path)) root.append(section('Flashcards e quizzes', h('div', { class: 'insp-actions' }, cardBits),
+      quizzes.length > 0 && h('div', { class: 'insp-links' }, quizzes.map((q) =>
+        h('button', { class: 'link-row', onClick: () => openView('quiz-run', { id: q.id }) }, ico('quiz', 13), h('span', null, q.title))))));
   }
-  if (detected && !synced) {
-    cardBits.push(h('p', { class: 'muted' }, `${detected} ${detected === 1 ? 'cartão detectado' : 'cartões detectados'} nesta nota.`));
-    cardBits.push(h('button', { class: 'btn small', onClick: () => {
-      const r = syncNoteCards(path, parseCards(ctx.text));
-      toast(`${r.added} flashcards importados e sincronizados com a nota`, { kind: 'success' });
-    } }, ico('refresh', 12), 'Importar e sincronizar'));
-  } else if (synced) {
-    cardBits.push(h('p', { class: 'muted small' }, 'Sincronizado com a nota: editar a nota atualiza os cartões.'));
-  }
-  if ((cardBits.length || quizzes.length) && !studyKind(path)) root.append(section('Flashcards e quizzes', h('div', { class: 'insp-actions' }, cardBits),
-    quizzes.length > 0 && h('div', { class: 'insp-links' }, quizzes.map((q) =>
-      h('button', { class: 'link-row', onClick: () => openView('quiz-run', { id: q.id }) }, ico('quiz', 13), h('span', null, q.title))))));
 
   if (ctx.pdf) root.append(...ctx.pdf.inspectorSections(section));
 

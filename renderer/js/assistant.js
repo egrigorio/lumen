@@ -2,7 +2,7 @@
 // O agente lê e edita o documento pelas ferramentas doc_* (executadas aqui, via ctx.docApi) e usa o
 // servidor MCP do Lumen para a pasta de estudo. As edições aparecem no editor na hora e podem ser desfeitas.
 import { h, clear, ico, toast, uid, debounce, modal, contextMenu, baseName, dirName } from './dom.js';
-import { state, updateSettings, recentFiles, getSubjectIds, subject } from './state.js';
+import { state, updateSettings, recentFiles, getSubjectIds, subject, activeMode, hasFeature } from './state.js';
 import { openFile, openView } from './router.js';
 import { renderMarkdown } from './md.js';
 import { openGenerate } from './generate.js';
@@ -157,7 +157,7 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
   const pendingDiffs = new Set(); // revisões de diff abertas (para cancelar no dispose)
 
   const list = h('div', { class: 'chat-list', role: 'log', 'aria-live': 'polite' });
-  const input = h('textarea', { class: 'chat-input', rows: 1, placeholder: vault ? 'Pergunte sobre qualquer cadeira…' : 'Pergunte ou peça uma alteração…', 'aria-label': 'Mensagem para o assistente' });
+  const input = h('textarea', { class: 'chat-input', rows: 1, placeholder: vault ? activeMode().askPlaceholder : 'Pergunte ou peça uma alteração…', 'aria-label': 'Mensagem para o assistente' });
   const sendBtn = h('button', { class: 'chat-send', title: 'Enviar (↩)', 'aria-label': 'Enviar' }, ico('arrow-up', 15));
   const ctxChip = h('span', { class: 'chat-ctx muted' });
   const modelSel = h('select', { class: 'chat-model', 'aria-label': 'Modelo', title: 'Modelo' });
@@ -206,8 +206,9 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
   const paintCtx = () => {
     ctxChip.classList.remove('restricted');
     if (vault) {
-      clear(ctxChip).append(ico('folder', 11), h('span', null, 'Pasta de estudo inteira'));
-      ctxChip.title = 'O assistente pode ler os materiais de todas as cadeiras';
+      const m = activeMode();
+      clear(ctxChip).append(ico('folder', 11), h('span', null, m.vaultChip));
+      ctxChip.title = m.vaultChipTitle;
       return;
     }
     if (area) {
@@ -315,7 +316,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       here && { label: `Pasta deste arquivo (${baseName(here)})`, icon: 'folder', run: () => attachFolder(here) },
       ...recent.map((f) => ({ label: baseName(f), icon: kindOf(f).icon, run: () => attachFile(f) })),
       recent.length && top.length && '-',
-      ...top.map((d) => ({ label: `Cadeira: ${subject(d.path).name || baseName(d.path)}`, icon: 'folder', run: () => attachFolder(d.path) })),
+      ...top.map((d) => ({ label: `${activeMode().itemLabel}: ${subject(d.path).name || baseName(d.path)}`, icon: 'folder', run: () => attachFolder(d.path) })),
       !here && !top.length && !recent.length && { label: 'Nenhuma pasta disponível', icon: 'folder', run: () => {} },
     ]);
     e.stopPropagation();
@@ -359,12 +360,12 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       : ctx.docApi?.kind === 'pptx'
         ? ['Resuma os slides em tópicos', 'Revise a ortografia dos slides', 'Adicione um slide de conclusão', 'Exporte para PDF']
         : ctx.docApi?.kind === 'markdown'
-          ? ['Organize esta nota com títulos', 'Explique a parte selecionada', 'Crie flashcards desta nota']
+          ? ['Organize esta nota com títulos', 'Explique a parte selecionada', hasFeature('aiGenerateStudy') && 'Crie flashcards desta nota'].filter(Boolean)
           : kind === 'image'
-            ? ['Descreva esta imagem em detalhes', 'Explique a área selecionada', 'Crie flashcards sobre o conteúdo visual']
+            ? ['Descreva esta imagem em detalhes', 'Explique a área selecionada', hasFeature('aiGenerateStudy') && 'Crie flashcards sobre o conteúdo visual'].filter(Boolean)
             : kind === 'video' || kind === 'audio'
-              ? ['Explique a área selecionada', 'Resuma os conceitos principais', 'Crie perguntas de revisão sobre este tópico']
-              : ['Explique este material', 'Quais são os conceitos principais?', 'Crie flashcards sobre isto'];
+              ? ['Explique a área selecionada', 'Resuma os conceitos principais', hasFeature('aiGenerateStudy') && 'Crie perguntas de revisão sobre este tópico'].filter(Boolean)
+              : ['Explique este material', 'Quais são os conceitos principais?', hasFeature('aiGenerateStudy') && 'Crie flashcards sobre isto'].filter(Boolean);
     clear(list).append(h('div', { class: 'chat-empty' },
       h('p', { class: 'muted' }, ctx.docApi?.kind ? 'Peça para explicar, revisar ou alterar o documento. O assistente edita direto no editor e você pode desfazer.' : 'Pergunte sobre este material.'),
       h('div', { class: 'chat-suggestions' }, suggestions.map((s) => h('button', { class: 'chip', onClick: () => send(s) }, s)))));
@@ -712,10 +713,11 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     chatId = uid();
     chats.set(chatId, instance);
     const initial = folders.slice();
-    const fresh = () => api.agent.newChat({ chatId, path, model: modelSel.value, folders: initial, scope });
+    const modeId = activeMode().id;
+    const fresh = () => api.agent.newChat({ chatId, path, model: modelSel.value, folders: initial, scope, mode: modeId });
     // Conversa antiga: tenta retomar a sessão do agy; se não der, começa outra e manda o histórico uma vez.
     const resume = savedSession
-      ? api.agent.resume({ chatId, sessionId: savedSession, model: modelSel.value, scope }).catch(() => {
+      ? api.agent.resume({ chatId, sessionId: savedSession, model: modelSel.value, scope, mode: modeId }).catch(() => {
         replay = formatReplay(history);
         return fresh();
       })
@@ -836,8 +838,8 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     contextMenu({ preventDefault() {}, clientX: r.left, clientY: r.bottom + 4 }, [
       { label: 'Nova conversa', icon: 'plus', run: reset },
       '-',
-      canGenerate && { label: 'Gerar flashcards…', icon: 'sparkles', run: () => openGenerate({ path, kind: 'cards' }) },
-      canGenerate && { label: 'Gerar quiz…', icon: 'quiz', run: () => openGenerate({ path, kind: 'quiz' }) },
+      canGenerate && hasFeature('aiGenerateStudy') && { label: 'Gerar flashcards…', icon: 'sparkles', run: () => openGenerate({ path, kind: 'cards' }) },
+      canGenerate && hasFeature('aiGenerateStudy') && { label: 'Gerar quiz…', icon: 'quiz', run: () => openGenerate({ path, kind: 'quiz' }) },
       canGenerate && { label: 'Gerar resumo…', icon: 'file-text', run: () => openGenerate({ path, kind: 'summary' }) },
       canGenerate && '-',
       { label: 'Copiar contexto para outro agente', icon: 'copy', run: copyContext },

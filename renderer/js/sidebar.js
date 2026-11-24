@@ -1,6 +1,7 @@
 // Barra lateral: navegação principal e árvore de arquivos (carregada pasta a pasta).
 import { h, clear, ico, contextMenu, promptDialog, toast, baseName, dirName } from './dom.js';
-import { state, on, subject, subjectOf, setSubjectIds, cardCounts, streak, levelInfo, today, refreshIndex, fileMeta } from './state.js';
+import { state, on, subject, subjectOf, setSubjectIds, cardCounts, streak, levelInfo, today, refreshIndex, fileMeta, spaces, activeSpace, activeMode, hasFeature } from './state.js';
+import { getMode } from './lib/modes.js';
 import { isDue } from './lib/srs.js';
 import { ui, openView, openFile } from './router.js';
 import { kindOf } from './lib/filetypes.js';
@@ -19,11 +20,22 @@ const NAV = [
 const REVIEW_MAX = 8; // itens por linha da seção Revisão antes de "Ver todos"
 const reviewOpen = new Set((() => { try { return JSON.parse(localStorage.getItem('lumen.reviewOpen') || '["cards","quiz"]'); } catch { return ['cards', 'quiz']; } })());
 
-const expanded = new Set((() => { try { return JSON.parse(localStorage.getItem('lumen.expanded') || '[]'); } catch { return []; } })());
+let expandedKey = 'lumen.expanded';
+const readExpanded = (key) => {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) return new Set(JSON.parse(raw));
+    if (key === 'lumen.expanded.study-default') return new Set(JSON.parse(localStorage.getItem('lumen.expanded') || '[]'));
+  } catch {}
+  return new Set();
+};
+let expanded = readExpanded(expandedKey);
 const children = new Map(); // dir -> entries
-let navEl; let treeEl; let footerEl; let reviewEl;
+let navEl; let treeEl; let footerEl; let reviewEl; let reviewLabelEl; let treeHeadLabelEl; let spaceBtnEl;
+let openHubCb = () => {};
+let switchSpaceCb = () => {};
 
-const saveExpanded = () => localStorage.setItem('lumen.expanded', JSON.stringify([...expanded]));
+const saveExpanded = () => localStorage.setItem(expandedKey, JSON.stringify([...expanded]));
 
 const GEN_KINDS = ['markdown', 'pdf', 'text', 'code', 'notebook', 'docx', 'pptx'];
 
@@ -33,7 +45,7 @@ async function load(dir) {
 }
 
 export async function createNoteIn(dir) {
-  const name = await promptDialog({ title: 'Nova nota', label: `Em ${dir || 'pasta de estudo'}`, placeholder: 'Título da nota' });
+  const name = await promptDialog({ title: 'Nova nota', label: `Em ${dir || activeMode().rootLabel}`, placeholder: 'Título da nota' });
   if (!name) return;
   try {
     const rel = await api.vault.createNote(dir, name);
@@ -70,30 +82,31 @@ function rowMenu(event, entry) {
     { label: 'Novo documento do Word aqui', icon: 'file-doc', run: () => createDocxIn(dir) },
     { label: 'Nova apresentação aqui', icon: 'file-slides', run: () => createPptxIn(dir) },
     { label: 'Nova pasta…', icon: 'folder', run: async () => {
-      const name = await promptDialog({ title: 'Nova pasta', label: `Em ${dir || 'pasta de estudo'}`, placeholder: 'Nome da pasta' });
+      const name = await promptDialog({ title: 'Nova pasta', label: `Em ${dir || activeMode().rootLabel}`, placeholder: 'Nome da pasta' });
       if (!name) return;
       try { await api.vault.createFolder(dir, name); expanded.add(dir); await load(dir); renderTree(); } catch (err) { toast(err.message, { kind: 'error' }); }
     } },
     { label: 'Adicionar conteúdo…', icon: 'plus', run: () => importInto(dir) },
     !entry.dir && GEN_KINDS.includes(kind) && '-',
-    !entry.dir && GEN_KINDS.includes(kind) && { label: 'Gerar flashcards…', icon: 'sparkles', run: () => openGenerate({ path: entry.path, kind: 'cards' }) },
-    !entry.dir && GEN_KINDS.includes(kind) && { label: 'Gerar quiz…', icon: 'quiz', run: () => openGenerate({ path: entry.path, kind: 'quiz' }) },
+    !entry.dir && GEN_KINDS.includes(kind) && hasFeature('aiGenerateStudy') && { label: 'Gerar flashcards…', icon: 'sparkles', run: () => openGenerate({ path: entry.path, kind: 'cards' }) },
+    !entry.dir && GEN_KINDS.includes(kind) && hasFeature('aiGenerateStudy') && { label: 'Gerar quiz…', icon: 'quiz', run: () => openGenerate({ path: entry.path, kind: 'quiz' }) },
     !entry.dir && GEN_KINDS.includes(kind) && { label: 'Gerar resumo…', icon: 'file-text', run: () => openGenerate({ path: entry.path, kind: 'summary' }) },
     !entry.dir && GEN_KINDS.includes(kind) && { label: 'Perguntar ao agy…', icon: 'brain', run: () => openGenerate({ path: entry.path, kind: 'ask' }) },
   ]);
 }
 
 function row(entry, depth) {
+  const mode = activeMode();
   const isSubject = depth === 0 && entry.dir;
   const open = expanded.has(entry.path);
   const active = ui.route.type === 'file' && ui.route.path === entry.path;
   const meta = entry.dir ? null : fileMeta(entry.path);
   let leading;
-  if (isSubject) leading = h('span', { class: 'tree-emoji' }, subject(entry.path).emoji);
+  if (isSubject && mode.useSubjectEmoji) leading = h('span', { class: 'tree-emoji' }, subject(entry.path).emoji);
   else if (entry.dir) leading = ico(open ? 'folder-open' : 'folder', 15, 'tree-ico');
   else leading = ico(kindOf(entry.name).icon, 15, 'tree-ico');
 
-  const due = isSubject ? cardCounts(entry.path).due : 0;
+  const due = isSubject && hasFeature('review') ? cardCounts(entry.path).due : 0;
   const el = h('div', {
     class: `tree-row ${entry.dir ? 'dir' : 'file'} ${active ? 'active' : ''} ${isSubject ? 'subject' : ''}`,
     style: { paddingLeft: `${8 + depth * 14}px` },
@@ -122,7 +135,7 @@ function row(entry, depth) {
   entry.dir ? ico(open ? 'chevron-down' : 'chevron-right', 12, 'twisty') : h('span', { class: 'twisty' }),
   leading,
   h('span', { class: 'tree-name' }, isSubject ? subject(entry.path).name : entry.name),
-  meta?.status === 'done' && ico('check', 12, 'tree-done'),
+  hasFeature('studyStatus') && meta?.status === 'done' && ico('check', 12, 'tree-done'),
   meta?.starred && ico('star-filled', 11, 'tree-star'),
   due > 0 && h('span', { class: 'badge' }, due));
 
@@ -220,9 +233,25 @@ function reviewRow({ key, label, icon, badge, items, empty, view }) {
   return [head, box];
 }
 
+function renderSpaceHeader() {
+  if (!spaceBtnEl) return;
+  const sp = activeSpace();
+  const mode = activeMode();
+  clear(spaceBtnEl).append(
+    ico(mode.icon, 15),
+    h('span', { class: 'side-space-name' }, sp ? sp.name : mode.label),
+    ico('grid', 13, 'side-space-switch'),
+  );
+  spaceBtnEl.title = `${sp ? `${sp.name} · ` : ''}${mode.label} (clique para ver todos os espaços)`;
+}
+
 function renderReview() {
-  if (!reviewEl) return;
+  if (!reviewEl || !reviewLabelEl) return;
+  const show = hasFeature('review');
+  reviewLabelEl.hidden = !show;
+  reviewEl.hidden = !show;
   clear(reviewEl);
+  if (!show) return;
   const sets = flashcardSets();
   const cardItems = sets.map((set) => h('button', {
     class: 'tree-row review-item', title: set.due ? `${set.label}: ${set.due} para revisar` : `${set.label}: ${set.total} cartões em dia (praticar)`,
@@ -242,6 +271,13 @@ function renderReview() {
 
 function renderFooter() {
   clear(footerEl);
+  if (!hasFeature('gamification')) {
+    footerEl.append(
+      h('button', { class: 'side-footer-simple', title: 'Configurações (⌘,)', onClick: () => openView('settings') },
+        ico('settings', 15), h('span', null, 'Configurações')),
+    );
+    return;
+  }
   const s = streak();
   const lvl = levelInfo();
   const goal = state.data.settings.dailyGoalXp;
@@ -280,16 +316,44 @@ export async function reloadTree() {
   renderNav();
 }
 
-export async function initSidebar(root) {
+export async function switchSidebarSpace(spaceId) {
+  expandedKey = spaceId ? `lumen.expanded.${spaceId}` : 'lumen.expanded';
+  expanded = readExpanded(expandedKey);
+  renderSpaceHeader();
+  if (treeHeadLabelEl) treeHeadLabelEl.textContent = activeMode().folderLabel;
+  renderReview();
+  renderFooter();
+  await reloadTree();
+}
+
+export async function initSidebar(root, { onOpenHub, onSwitchSpace } = {}) {
+  openHubCb = onOpenHub || (() => {});
+  switchSpaceCb = onSwitchSpace || (() => {});
+  spaceBtnEl = h('button', {
+    class: 'side-space-btn',
+    type: 'button',
+    onClick: () => openHubCb(),
+    onContextmenu: (e) => {
+      const cur = activeSpace();
+      const others = spaces().filter((s) => s.id !== cur?.id);
+      contextMenu(e, [
+        ...others.map((s) => ({ label: `${s.name} (${getMode(s.mode).label})`, icon: getMode(s.mode).icon, run: () => switchSpaceCb(s.id) })),
+        others.length && '-',
+        { label: 'Todos os espaços…', icon: 'grid', run: () => openHubCb() },
+      ]);
+    },
+  });
   navEl = h('nav', { class: 'nav' });
   treeEl = h('div', { class: 'tree', role: 'tree' });
   footerEl = h('div', { class: 'side-footer' });
-  const head = h('div', { class: 'section-label' }, h('span', null, 'Cadeiras'),
+  treeHeadLabelEl = h('span', null, activeMode().folderLabel);
+  const head = h('div', { class: 'section-label' }, treeHeadLabelEl,
     h('span', { class: 'section-actions' },
       h('button', { class: 'icon-btn tiny', title: 'Nova nota (⌘N)', 'aria-label': 'Nova nota', onClick: () => createNoteIn(currentDir()) }, ico('edit', 13)),
       h('button', { class: 'icon-btn tiny', title: 'Adicionar conteúdo', 'aria-label': 'Adicionar conteúdo', onClick: () => importInto(currentDir()) }, ico('plus', 14))));
+  reviewLabelEl = h('div', { class: 'section-label' }, h('span', null, 'Revisão'));
   reviewEl = h('div', { class: 'review-section' });
-  root.append(h('div', { class: 'side-drag' }), navEl, h('div', { class: 'section-label' }, h('span', null, 'Revisão')), reviewEl, head, treeEl, footerEl);
+  root.append(h('div', { class: 'side-drag' }), h('div', { class: 'side-space-wrap' }, spaceBtnEl), navEl, reviewLabelEl, reviewEl, head, treeEl, footerEl);
 
   // Soltar arquivos no espaço vazio da árvore importa para a pasta atual.
   treeEl.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); });
@@ -302,6 +366,8 @@ export async function initSidebar(root) {
 
   on('route', () => { renderNav(); renderReview(); renderTree(); if (ui.route.type === 'file') revealPath(ui.route.path); });
   on('change', (what) => {
+    renderSpaceHeader();
+    if (treeHeadLabelEl) treeHeadLabelEl.textContent = activeMode().folderLabel;
     renderFooter();
     if (what !== 'time') { renderNav(); renderReview(); renderTree(); }
   });
@@ -315,6 +381,7 @@ export async function initSidebar(root) {
     await refreshIndex();
   });
 
+  renderSpaceHeader();
   await reloadTree();
   renderReview();
   renderFooter();

@@ -1,10 +1,10 @@
 // Inicialização do renderer: shell (barra lateral, barra de ferramentas, abas), rotas, atalhos e contador de estudo.
 import { h, clear, ico, toast, baseName, stripExt, contextMenu } from './dom.js';
 import * as store from './state.js';
-import { ui, openView, openFile, openSide, closeTab, closeSplit, toggleSplit, setFocus, focusedPath, goBack, goForward, toggleSidebar, toggleInspector, navigate, renamePath, moveTab } from './router.js';
+import { ui, openView, openFile, openSide, closeTab, closeSplit, toggleSplit, setFocus, focusedPath, goBack, goForward, toggleSidebar, toggleInspector, navigate, renamePath, moveTab, loadSpaceUi } from './router.js';
 import { startRename } from './rename.js';
 import { movePosition } from './positions.js';
-import { initSidebar, createNoteIn, importInto, currentDir } from './sidebar.js';
+import { initSidebar, switchSidebarSpace, createNoteIn, importInto, currentDir } from './sidebar.js';
 import { renderFile } from './viewer.js';
 import { openPalette } from './palette.js';
 import { renderHome } from './views/home.js';
@@ -13,6 +13,8 @@ import { renderQuizList, renderQuizRun } from './views/quiz.js';
 import { renderStats } from './views/stats.js';
 import { renderSettings, chooseVault } from './views/settings.js';
 import { renderAgent } from './views/agent.js';
+import { renderSpacesHub } from './views/spaces.js';
+import { resetHomeChats } from './home-chat.js';
 import { initStudyFiles, withStudySyncHeld } from './studyfiles.js';
 import { pendingDocxSaves } from './docx-editor.js';
 import { pendingPptxSaves } from './pptx-editor.js';
@@ -36,6 +38,8 @@ const IDLE_LIMIT = 120;
 const MAX_CACHED_VIEWS = 10;
 
 let els = {};
+let inHub = true;
+let hubCleanup = null;
 
 // ---------- Painéis ----------
 // Cada arquivo aberto vira uma vista viva (DOM, PDF carregado, posição de rolagem) guardada em `cache`.
@@ -401,6 +405,7 @@ function setFocusLength(minutes) {
 
 // ---------- Contador automático de tempo de estudo ----------
 async function tick() {
+  if (inHub || !store.hasFeature('studyTimer')) return;
   const route = ui.route;
   const studying = Boolean(focusedPath()) || (route.type === 'view' && ['review', 'quiz-run'].includes(route.name));
   if (!studying) return;
@@ -453,21 +458,39 @@ function celebrate(event) {
 }
 
 function handleCommand(id) {
+  if (id === 'go-spaces') return enterHub();
+  if (id === 'check-updates') return checkUpdates();
+  if (inHub) {
+    if (id === 'open-file') {
+      return api.app.openDialog().then(async (files) => {
+        if (!files.length) return;
+        const first = store.spaces()[0];
+        if (first) { await enterSpace(first.id); files.forEach((f) => openFile(f)); }
+      });
+    }
+    if (['zoom-in', 'zoom-out', 'zoom-reset'].includes(id)) {
+      return api.zoomUI(id === 'zoom-in' ? 'in' : id === 'zoom-out' ? 'out' : 'reset');
+    }
+    return null;
+  }
   switch (id) {
     case 'settings': return openView('settings');
-    case 'check-updates': return checkUpdates();
     case 'new-note': return createNoteIn(currentDir());
-    case 'new-card': { const p = focusedPath(); return openCardEditor({ subjectId: p ? store.subjectOf(p) : null, source: p }); }
-    case 'quick-open': return openPalette('files');
-    case 'search': return openPalette('search');
+    case 'new-card': {
+      if (!store.hasFeature('review')) return null;
+      const p = focusedPath();
+      return openCardEditor({ subjectId: p ? store.subjectOf(p) : null, source: p });
+    }
+    case 'quick-open': return openPalette('files', { onSpaces: enterHub });
+    case 'search': return openPalette('search', { onSpaces: enterHub });
     case 'open-file': return api.app.openDialog().then((files) => files.forEach((f) => openFile(f)));
     case 'import': return importInto(currentDir());
     case 'choose-vault': return chooseVault();
     case 'close-tab': { const p = focusedPath(); return p ? closeTab(p) : null; }
     case 'go-home': return openView('home');
-    case 'go-cards': return openView('cards');
-    case 'go-quiz': return openView('quiz');
-    case 'go-stats': return openView('stats');
+    case 'go-cards': return store.hasFeature('review') ? openView('cards') : null;
+    case 'go-quiz': return store.hasFeature('review') ? openView('quiz') : null;
+    case 'go-stats': return store.hasFeature('gamification') ? openView('stats') : null;
     case 'go-agent': return openView('agent');
     case 'toggle-sidebar': return toggleSidebar();
     case 'toggle-inspector': return toggleInspector();
@@ -484,28 +507,52 @@ function handleCommand(id) {
     case 'find-prev': return focusedEntry()?.handle.find?.('prev');
     case 'toggle-split': return toggleSplit();
     case 'toggle-thumbs': return focusedEntry()?.handle.toggleThumbs?.();
-    case 'review-due': return openView('review', {});
+    case 'review-due': return store.hasFeature('review') ? openView('review', {}) : null;
     default: return null;
   }
 }
 
-function onboarding(root) {
-  root.append(h('div', { class: 'onboarding' },
-    h('div', { class: 'side-drag full' }),
-    h('div', { class: 'onboarding-card' },
-      h('div', { class: 'app-mark' }, ico('graduation', 40)),
-      h('h1', null, 'Bem-vindo ao Lumen'),
-      h('p', { class: 'muted' }, 'Escolha a pasta onde estão os materiais das suas cadeiras. Cada subpasta vira uma cadeira, e tudo o que você adicionar lá aparece aqui automaticamente.'),
-      h('button', { class: 'btn primary large', onClick: chooseVault }, 'Escolher pasta de estudo…'),
-      h('p', { class: 'muted small' }, 'O Lumen nunca altera os seus arquivos originais — só cria e edita notas Markdown.'))));
+function clearAllViews() {
+  for (const entry of [...cache.values()]) destroyEntry(entry);
+  for (const p of Object.values(panes)) {
+    if (p.current && !p.current.path) destroyEntry(p.current);
+    p.current = null;
+  }
+}
+
+function enterHub() {
+  inHub = true;
+  clearAllViews();
+  document.body.classList.add('in-hub');
+  hubCleanup?.();
+  hubCleanup = renderSpacesHub(els.hub, { onEnterSpace: enterSpace });
+}
+
+async function enterSpace(spaceId) {
+  const target = store.spaces().find((s) => s.id === spaceId);
+  if (!target) { enterHub(); return; }
+  hubCleanup?.();
+  hubCleanup = null;
+  clearAllViews();
+  await store.setActiveSpace(spaceId);
+  loadSpaceUi(spaceId);
+  resetHomeChats();
+  await withStudySyncHeld(() => store.refreshIndex());
+  await switchSidebarSpace(spaceId);
+  if (store.state.index.length) ui.tabs = ui.tabs.filter((p) => store.state.index.includes(p));
+  inHub = false;
+  document.body.classList.remove('in-hub');
+  paintFocus();
+  renderRoute();
+  if (ui.split) renderSplit();
 }
 
 async function main() {
   if (new URLSearchParams(location.search).has('solid')) document.body.classList.add('solid');
   await store.init();
   const root = document.getElementById('app');
-  if (!store.state.data.settings.vaultPath) { onboarding(root); api.onMenu((id) => { if (id === 'choose-vault') chooseVault(); }); return; }
 
+  els.hub = h('div', { id: 'hub' });
   els.sidebar = h('aside', { id: 'sidebar', 'aria-label': 'Navegação' });
   els.tabs = h('div', { class: 'tabs', role: 'tablist' });
   els.title = h('div', { class: 'toolbar-title' });
@@ -530,16 +577,14 @@ async function main() {
     h('div', { class: 'toolbar-right' },
       els.update,
       els.focus,
-      h('button', { class: 'search-chip', title: 'Abrir rapidamente (⌘P)', onClick: () => openPalette('files') }, ico('search', 14), h('span', null, 'Buscar'), h('kbd', null, '⌘P')),
+      h('button', { class: 'search-chip', title: 'Abrir rapidamente (⌘P)', onClick: () => openPalette('files', { onSpaces: enterHub }) }, ico('search', 14), h('span', null, 'Buscar'), h('kbd', null, '⌘P')),
       els.inspectorToggle));
-  root.append(els.sidebar, h('main', { id: 'main' }, toolbar, h('div', { id: 'stage' }, setupPanes(), inspectorResizer(), els.inspector)));
+  root.append(els.hub, els.sidebar, h('main', { id: 'main' }, toolbar, h('div', { id: 'stage' }, setupPanes(), inspectorResizer(), els.inspector)));
 
   setupTabDnd();
-  await initSidebar(els.sidebar);
+  await initSidebar(els.sidebar, { onOpenHub: enterHub, onSwitchSpace: enterSpace });
   applyLayout();
   await initStudyFiles();
-  // Abas de arquivos que deixaram de existir são descartadas.
-  if (store.state.index.length) ui.tabs = ui.tabs.filter((p) => store.state.index.includes(p));
 
   store.on('route', renderRoute);
   store.on('tabs', () => { evictViews(); renderTabs(); });
@@ -548,6 +593,7 @@ async function main() {
   store.on('layout', applyLayout);
   store.on('celebrate', celebrate);
   api.onMenu(handleCommand);
+  window.addEventListener('lumen:open-hub', enterHub);
   api.update.onStatus(onUpdateStatus);
   api.update.status().then(paintUpdate).catch(() => {});
   api.onFullscreen((on) => document.body.classList.toggle('fullscreen', on));
@@ -556,7 +602,8 @@ async function main() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.metaKey && e.key === 'k') { e.preventDefault(); openPalette('files'); }
+    if (inHub) return;
+    if (e.metaKey && e.key === 'k') { e.preventDefault(); openPalette('files', { onSpaces: enterHub }); }
     else if (e.metaKey && e.key === '[') { e.preventDefault(); goBack(); }
     else if (e.metaKey && e.key === ']') { e.preventDefault(); goForward(); }
     else if (e.metaKey && e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && ui.tabs.length) {
@@ -574,15 +621,22 @@ async function main() {
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => e.preventDefault());
 
-  paintFocus();
-  renderRoute();
-  if (ui.split) renderSplit();
-  api.app.onOpenFile((p) => openFile(p));
+  enterHub();
+
+  const openExternalOrVaultFile = async (p) => {
+    if (inHub) {
+      const target = store.activeSpace() || store.spaces()[0];
+      if (target) await enterSpace(target.id);
+      else return;
+    }
+    openFile(p);
+  };
+  api.app.onOpenFile((p) => openExternalOrVaultFile(p));
   const initialFiles = await api.app.ready();
-  for (const p of initialFiles) openFile(p);
+  for (const p of initialFiles) await openExternalOrVaultFile(p);
   setInterval(tick, TICK_SECONDS * 1000);
   // Exposto para depuração e testes de fumaça.
-  window.__lumen = { store, ui, navigate, openView, openFile, command: handleCommand };
+  window.__lumen = { store, ui, navigate, openView, openFile, enterHub, enterSpace, command: handleCommand };
 }
 
 main().catch((err) => {

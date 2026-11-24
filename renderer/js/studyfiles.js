@@ -1,7 +1,7 @@
 // Conjuntos de estudo em JSON (<cadeira>/lumen/*.flashcards.json e *.quiz.json), escritos por agentes
 // de IA (via servidor MCP ou diretamente) e importados automaticamente pelo app.
 // A validação espelha mcp/format.js — mantenha os dois em sincronia.
-import { state, on, subjectOf, syncFileCards, syncFileQuiz, pruneStudyFiles } from './state.js';
+import { state, on, subjectOf, hasFeature, syncFileCards, syncFileQuiz, pruneStudyFiles } from './state.js';
 import { toast, baseName } from './dom.js';
 
 const api = window.lumen;
@@ -70,9 +70,12 @@ async function syncOne(path, { announce }) {
 export const studyFiles = () => state.index.filter((p) => studyKind(p));
 
 export async function syncAllStudyFiles({ announce = false } = {}) {
-  if (!state.index.length) return; // vault indisponível: não apaga nada
+  // Sem espaço ativo (tela de Espaços depois de remover o ativo) não há a quem atribuir os conjuntos: sincronizar
+  // com o índice de outra pasta apagaria os cartões de um espaço de estudo. Vault indisponível ou modo sem
+  // conjuntos também não apaga nada.
+  if (!state.data.activeSpaceId || !hasFeature('studyFiles') || !state.index.length) return;
   const files = studyFiles();
-  pruneStudyFiles(files);
+  pruneStudyFiles(files, state.data.activeSpaceId);
   for (const f of files) await syncOne(f, { announce });
 }
 

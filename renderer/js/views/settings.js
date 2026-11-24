@@ -1,14 +1,17 @@
-// Configurações: pasta de estudo, meta diária, aparência, cadeiras, geração com IA e atualizações.
+// Configurações: pasta do espaço, meta diária (no modo estudo), aparência, pastas, geração com IA e atualizações.
 import { h, clear, ico, segmented, toast, debounce } from '../dom.js';
-import { state, on, subject, getSubjectIds, updateSettings, updateSubject, SUBJECT_COLORS } from '../state.js';
+import { state, on, subject, getSubjectIds, updateSettings, updateSubject, SUBJECT_COLORS, activeSpace, activeMode, hasFeature, updateSpace } from '../state.js';
 import { openView } from '../router.js';
 
 const api = window.lumen;
 
 export async function chooseVault() {
-  const dir = await api.vault.choose();
+  const mode = activeMode();
+  const dir = await api.vault.choose({ title: mode.chooseTitle, message: mode.chooseMessage });
   if (!dir) return false;
-  updateSettings({ vaultPath: dir });
+  const sp = activeSpace();
+  if (sp) updateSpace(sp.id, { path: dir });
+  else updateSettings({ vaultPath: dir });
   // O processo principal reconfigura o vault ao salvar; recarregar garante um estado limpo.
   await api.data.save(state.data);
   location.reload();
@@ -23,26 +26,30 @@ export function renderSettings(container) {
   const paint = () => {
     clear(page);
     const s = state.data.settings;
+    const mode = activeMode();
+    const sp = activeSpace();
     page.append(h('header', { class: 'page-header' }, h('div', null, h('h1', null, 'Configurações'))));
 
-    page.append(h('section', { class: 'card form' }, h('h2', { class: 'card-title' }, 'Pasta de estudo'),
+    page.append(h('section', { class: 'card form' }, h('h2', { class: 'card-title' }, sp ? `Espaço · ${sp.name} (${mode.label})` : `Pasta de ${mode.singular}`),
       h('div', { class: 'form-row' }, h('div', null, h('strong', null, s.vaultPath || 'Nenhuma pasta escolhida'),
-        h('p', { class: 'muted small' }, 'Cada subpasta de primeiro nível é uma cadeira. O Lumen só cria e edita notas Markdown; os outros arquivos nunca são alterados.')),
-      h('button', { class: 'btn', onClick: chooseVault }, 'Alterar…')),
+        h('p', { class: 'muted small' }, `Cada subpasta de primeiro nível é ${mode.id === 'study' ? 'uma cadeira' : 'um projeto'}. O Lumen nunca altera os seus arquivos originais sem pedir.`)),
+      h('div', { class: 'row' },
+        h('button', { class: 'btn', onClick: () => window.dispatchEvent(new CustomEvent('lumen:open-hub')) }, 'Trocar espaço…'),
+        h('button', { class: 'btn', onClick: chooseVault }, 'Alterar…'))),
       h('label', { class: 'field' }, h('span', null, 'Pastas e arquivos ocultos (nomes separados por vírgula)'),
         h('textarea', { class: 'textarea', rows: 2, value: s.ignoreNames.join(', '), onChange: (e) => {
           updateSettings({ ignoreNames: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) });
           toast('Lista atualizada. Reabra o app para recarregar a árvore.', { kind: 'success' });
         } })),
-      h('label', { class: 'field' }, h('span', null, 'Caminhos ocultos (relativos à pasta de estudo, separados por vírgula)'),
+      h('label', { class: 'field' }, h('span', null, `Caminhos ocultos (relativos à ${mode.rootLabel}, separados por vírgula)`),
         h('input', { class: 'input', value: s.ignorePaths.join(', '), onChange: (e) => {
           updateSettings({ ignorePaths: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) });
           toast('Lista atualizada. Reabra o app para recarregar a árvore.', { kind: 'success' });
         } }))));
 
-    page.append(h('section', { class: 'card form' }, h('h2', { class: 'card-title' }, 'Estudo'),
-      h('div', { class: 'form-row' }, h('div', null, h('strong', null, 'Meta diária'), h('p', { class: 'muted small' }, 'Uma revisão vale até 10 XP, uma resposta certa em um quiz 12 XP e cada minuto de estudo 1 XP.')),
-        segmented([30, 60, 100, 150].map((n) => ({ value: n, label: `${n} XP` })), s.dailyGoalXp, (v) => updateSettings({ dailyGoalXp: v }))),
+    page.append(h('section', { class: 'card form' }, h('h2', { class: 'card-title' }, mode.label),
+      hasFeature('gamification') ? h('div', { class: 'form-row' }, h('div', null, h('strong', null, 'Meta diária'), h('p', { class: 'muted small' }, 'Uma revisão vale até 10 XP, uma resposta certa em um quiz 12 XP e cada minuto de estudo 1 XP.')),
+        segmented([30, 60, 100, 150].map((n) => ({ value: n, label: `${n} XP` })), s.dailyGoalXp, (v) => updateSettings({ dailyGoalXp: v }))) : '',
       h('div', { class: 'form-row' }, h('div', null, h('strong', null, 'Aparência')),
         segmented([{ value: 'auto', label: 'Automática' }, { value: 'light', label: 'Clara', icon: 'sun' }, { value: 'dark', label: 'Escura', icon: 'moon' }], s.theme, (v) => updateSettings({ theme: v })))));
 
@@ -51,7 +58,7 @@ export function renderSettings(container) {
       const sub = subject(id);
       const save = debounce((patch) => updateSubject(id, patch), 300);
       subjects.append(h('div', { class: 'subject-edit' },
-        h('input', { class: 'input emoji', value: sub.emoji, maxLength: 4, 'aria-label': `Emoji de ${id}`, onInput: (e) => save({ emoji: e.target.value.trim() }) }),
+        mode.useSubjectEmoji ? h('input', { class: 'input emoji', value: sub.emoji, maxLength: 4, 'aria-label': `Emoji de ${id}`, onInput: (e) => save({ emoji: e.target.value.trim() }) }) : '',
         h('div', { class: 'grow' },
           h('input', { class: 'input', value: sub.name, 'aria-label': `Nome de ${id}`, onInput: (e) => save({ name: e.target.value.trim() }) }),
           h('span', { class: 'muted small' }, `Pasta: ${id}`)),
@@ -59,8 +66,8 @@ export function renderSettings(container) {
           h('button', { class: `swatch ${sub.color === c ? 'on' : ''}`, style: { background: c }, role: 'radio', 'aria-checked': String(sub.color === c), 'aria-label': `Cor ${i + 1}`,
             onClick: () => { updateSubject(id, { color: c }); paint(); } })))));
     }
-    page.append(h('section', { class: 'card form' }, h('h2', { class: 'card-title' }, 'Cadeiras'),
-      getSubjectIds().length ? subjects : h('p', { class: 'muted' }, 'As cadeiras aparecem aqui quando a pasta de estudo tiver subpastas.')));
+    page.append(h('section', { class: 'card form' }, h('h2', { class: 'card-title' }, mode.folderLabel),
+      getSubjectIds().length ? subjects : h('p', { class: 'muted' }, `As subpastas aparecem aqui quando a ${mode.rootLabel} tiver pastas.`)));
 
     page.append(h('section', { class: 'card form' }, h('h2', { class: 'card-title' }, 'Geração com IA (agy)'),
       h('div', { class: 'form-row' }, h('div', null,

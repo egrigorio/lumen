@@ -1205,3 +1205,59 @@ button.zip-row:hover { background: var(--hover); }
   .area-box, .area-bar, .area-badge { border: 1px solid ButtonText; }
   .area-bar-sep { border-left-color: ButtonText; }
 }
+
+/* ---------- Hub inicial: modos e espaços ---------- */
+#hub { display: none; flex: 1; min-width: 0; height: 100vh; overflow-y: auto; background: var(--bg); }
+body.in-hub #hub { display: block; }
+body.in-hub #sidebar, body.in-hub #main { display: none; }
+.hub-wrap { position: relative; min-height: 100%; padding: 56px 36px 72px; }
+.hub-page { max-width: 1040px; margin: 0 auto; }
+.hub-header { margin-bottom: 30px; }
+.hub-header h1 { font-size: 28px; font-weight: 700; letter-spacing: -0.015em; margin-bottom: 4px; }
+.hub-rows { display: flex; flex-direction: column; gap: 30px; }
+.mode-row { display: flex; flex-direction: column; gap: 12px; }
+.mode-row-head { display: flex; flex-direction: column; gap: 2px; }
+.mode-row-title { display: flex; align-items: center; gap: 8px; color: var(--text); }
+.mode-row-title h2 { font-size: 16px; font-weight: 600; }
+.mode-row-title .badge { margin-left: 2px; }
+.space-row-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.space-card {
+  display: flex; flex-direction: column; justify-content: space-between; gap: 14px; min-height: 112px;
+  padding: 14px 16px; border-radius: 12px; cursor: pointer; transition: background 0.12s ease;
+}
+.space-card:hover { background: var(--surface-2); }
+.space-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.space-card-ico {
+  width: 34px; height: 34px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent-soft); color: var(--accent-text);
+}
+.space-card-more { opacity: 0; transition: opacity 0.12s ease; }
+.space-card:hover .space-card-more, .space-card:focus-within .space-card-more { opacity: 1; }
+.space-card-body { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.space-card-name { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space-card-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space-card.space-add {
+  background: transparent; border: 1.5px dashed var(--border-strong); box-shadow: none;
+  align-items: center; justify-content: center; gap: 6px; color: var(--text-2);
+}
+.space-card.space-add:hover { background: var(--hover); color: var(--text); border-color: var(--text-3); }
+.space-add-ico {
+  width: 32px; height: 32px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--hover);
+}
+.space-add-label { font-size: 13px; font-weight: 500; }
+
+/* Botão do espaço ativo na barra lateral e rodapé simplificado */
+.side-space-wrap { padding: 4px 10px 2px; }
+.side-space-btn {
+  display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; padding: 0 10px;
+  border: 0; border-radius: 10px; background: var(--hover); color: var(--text); font-weight: 500; text-align: left;
+}
+.side-space-btn:hover { background: var(--active); }
+.side-space-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-space-switch { color: var(--text-2); flex: none; }
+.side-footer-simple {
+  flex: 1; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px;
+  border: 0; background: none; border-radius: 10px; color: var(--text-2); text-align: left;
+}
+.side-footer-simple:hover { background: var(--hover); color: var(--text); }

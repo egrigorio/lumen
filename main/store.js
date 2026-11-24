@@ -6,6 +6,8 @@ const path = require('node:path');
 
 const DEFAULTS = () => ({
   version: 1,
+  spaces: [], // [{ id, mode, name, path, createdAt, lastOpenedAt }]
+  activeSpaceId: null,
   settings: {
     vaultPath: null,
     dailyGoalXp: 60,
@@ -29,6 +31,30 @@ const DEFAULTS = () => ({
   achievements: {}, // id -> timestamp
 });
 
+function migrateSpaces(data, raw) {
+  if (Array.isArray(raw?.spaces)) {
+    data.spaces = raw.spaces.filter((s) => s && typeof s.id === 'string' && typeof s.path === 'string' && s.path.trim());
+  } else if (typeof data.settings.vaultPath === 'string' && data.settings.vaultPath.trim()) {
+    const now = Date.now();
+    data.spaces = [{
+      id: 'study-default',
+      mode: 'study',
+      name: path.basename(data.settings.vaultPath) || 'Estudos',
+      path: data.settings.vaultPath,
+      createdAt: now,
+      lastOpenedAt: now,
+    }];
+    data.activeSpaceId = 'study-default';
+  } else {
+    data.spaces = [];
+    data.activeSpaceId = null;
+  }
+
+  const active = data.activeSpaceId ? data.spaces.find((s) => s.id === data.activeSpaceId) || null : null;
+  if (!active) data.activeSpaceId = null;
+  else data.settings.vaultPath = active.path;
+}
+
 class Store {
   constructor(dir) {
     this.file = path.join(dir, 'lumen-data.json');
@@ -42,6 +68,7 @@ class Store {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       const d = DEFAULTS();
       this.data = { ...d, ...raw, settings: { ...d.settings, ...(raw.settings || {}) } };
+      migrateSpaces(this.data, raw);
     } catch (err) {
       if (err.code !== 'ENOENT') {
         // Arquivo corrompido: salva uma cópia antes de recomeçar, para não perder histórico.

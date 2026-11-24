@@ -60,8 +60,8 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 | `renderer/js/viewer-extra.js` | Visualizador de .zip e pré-visualização de conjuntos JSON |
 | `renderer/js/studyfiles.js` | Importa e sincroniza `*.flashcards.json` / `*.quiz.json` do vault |
 | `renderer/js/agent-prompts.js` | Prompts prontos para colar em agentes (onboarding e geração) |
-| `renderer/js/views/*` | Início (chat), Flashcards/Revisão, Quizzes, Progresso, Agente de IA, Configurações |
-| `renderer/js/lib/*` | Módulos puros e testados: `srs.js`, `cards-parser.js`, `filetypes.js`, `icons.js`, `ipynb.js`, `docx-read.js` (.docx → HTML), `pptx-read.js` (.pptx → modelo), `omml.js` (OMML → LaTeX + XML) |
+| `renderer/js/views/*` | Espaços (`spaces.js`), Início (chat), Flashcards/Revisão, Quizzes, Progresso, Agente de IA, Configurações |
+| `renderer/js/lib/*` | Módulos puros e testados: `modes.js`, `srs.js`, `cards-parser.js`, `filetypes.js`, `icons.js`, `ipynb.js`, `docx-read.js` (.docx → HTML), `pptx-read.js` (.pptx → modelo), `omml.js` (OMML → LaTeX + XML) |
 | `renderer/styles/app.css` | Todo o CSS; tokens em `:root`, tema escuro via `prefers-color-scheme` |
 
 ### Fluxo de dados
@@ -79,6 +79,11 @@ Sem bundler e sem framework: o renderer é feito de ES modules servidos direto d
 
 ## Regras e decisões
 
+- **Modos e múltiplos espaços** (`renderer/js/lib/modes.js`, `renderer/js/views/spaces.js`):
+  - O Lumen é estruturado por **modos** registrados em `MODES`/`MODE_LIST` (`study` = Estudo, `work` = Trabalho, extensível a novos modos). Cada modo declara rótulos e flags `features` (`review`, `gamification`, `studyStatus`, `studyTimer`, `studyFiles`, `aiGenerateStudy`). A UI consulta `hasFeature(...)` / `activeMode()` em vez de checar nomes de modo espalhados.
+  - Ao abrir o app, exibe-se o Hub inicial (`#hub`, `renderSpacesHub`) com uma linha por modo listando seus espaços (`spaces[]` em `lumen-data.json`) e um cartão `+` para adicionar novas pastas. `Store.load()` migra automaticamente `settings.vaultPath` legado para `spaces: [{ id: 'study-default', mode: 'study', ... }]`.
+  - Trocar de espaço atualiza `activeSpaceId` e `settings.vaultPath` no main (`store.flush()` imediato), troca abas (`lumen.ui.<spaceId>`), estado expandido (`lumen.expanded.<spaceId>`) e filtra conversas do Início por `spaceId`. `pruneStudyFiles` só remove conjuntos do `spaceId` ativo para não apagar cartões/quizzes de outros espaços.
+  - No modo **Trabalho**, recursos de estudo ficam ocultos: seção Revisão na barra lateral, rodapé de sequência/nível/XP, contador de tempo de estudo, estado "Estudando" e confiança no inspetor, meta diária em Configurações e geração de flashcards/quizzes.
 - **O app nunca altera materiais originais sem pedir.** As escritas no vault são notas `.md` (`vault.writeNote`), a cópia de arquivos importados e documentos `.docx` editados (ver abaixo), estes só depois de o usuário escolher "Editar o original" ou "Editar uma cópia". Dados de estudo ficam em `userData`, não no vault.
 - Todo caminho vindo do renderer é relativo ao vault e validado em `Vault.resolve` (bloqueia `..`). Itens ocultos (`ignoreNames`, `ignorePaths`, dotfiles) também são bloqueados no protocolo. Arquivos fora do vault só são acessíveis se estiverem em `externalFiles` (autorizados apenas no main pelo usuário via `open-file`, CLI ou `app:openDialog`) e abrem em modo somente leitura.
 - **Associações de arquivos no macOS**: `build.fileAssociations` em `package.json` registra os tipos suportados pelo Lumen com `rank: "Alternate"`, para aparecer em "Abrir com" e poder ser escolhido como padrão no Finder sem roubar associações existentes. `main.js` trata `open-file` (inclusive antes de `app.whenReady()`), `second-instance` e `process.argv`, entregando ao renderer após `app:ready`.

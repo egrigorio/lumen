@@ -291,7 +291,8 @@ function buildMenu() {
         { type: 'separator' },
         { label: 'Abrir arquivo…', accelerator: 'Cmd+O', click: cmd('open-file') },
         { label: 'Adicionar conteúdo…', accelerator: 'Cmd+Shift+O', click: cmd('import') },
-        { label: 'Escolher pasta de estudo…', click: cmd('choose-vault') },
+        { label: 'Alterar pasta do espaço…', click: cmd('choose-vault') },
+        { label: 'Todos os espaços…', accelerator: 'Cmd+Shift+H', click: cmd('go-spaces') },
         { type: 'separator' },
         { label: 'Fechar aba', accelerator: 'Cmd+W', click: cmd('close-tab') },
       ],
@@ -347,11 +348,14 @@ function registerIpc() {
   });
 
   handle('data:load', () => store.data);
-  handle('data:save', (data) => {
+  handle('data:save', async (data) => {
     const before = JSON.stringify([store.data.settings.vaultPath, store.data.settings.ignoreNames, store.data.settings.ignorePaths]);
     store.replace(data);
     const after = JSON.stringify([data.settings.vaultPath, data.settings.ignoreNames, data.settings.ignorePaths]);
-    if (before !== after) applyVaultConfig();
+    if (before !== after) {
+      applyVaultConfig();
+      await store.flush();
+    }
     if (data.settings.theme !== nativeTheme.themeSource) nativeTheme.themeSource = data.settings.theme === 'auto' ? 'system' : data.settings.theme;
   });
   ipcMain.on('data:save-sync', (event, data) => {
@@ -364,14 +368,21 @@ function registerIpc() {
   handle('update:check', () => updater.check({ manual: true }));
   handle('update:apply', () => updater.apply());
 
-  handle('vault:choose', async () => {
+  handle('vault:choose', async (opts = {}) => {
     const res = await dialog.showOpenDialog(win, {
-      title: 'Escolher pasta de estudo',
-      message: 'Escolha a pasta onde estão as suas cadeiras (cada subpasta é uma cadeira).',
+      title: opts?.title || 'Escolher pasta de estudo',
+      message: opts?.message || 'Escolha a pasta onde estão as suas cadeiras (cada subpasta é uma cadeira).',
       properties: ['openDirectory', 'createDirectory'],
       defaultPath: path.join(app.getPath('documents')),
     });
     return res.canceled ? null : res.filePaths[0];
+  });
+  handle('space:reveal', (spacePath) => {
+    if (typeof spacePath !== 'string' || !spacePath) throw new Error('Espaço inválido.');
+    const resolved = path.resolve(spacePath);
+    const ok = Array.isArray(store.data.spaces) && store.data.spaces.some((s) => s?.path && path.resolve(s.path) === resolved);
+    if (!ok) throw new Error('Espaço não encontrado.');
+    shell.showItemInFolder(resolved);
   });
   handle('vault:list', (rel) => vault.list(rel));
   handle('vault:stat', async (rel) => {

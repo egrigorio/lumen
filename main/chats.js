@@ -23,7 +23,7 @@ class ChatStore {
       if (!n.endsWith('.json')) continue;
       try {
         const c = JSON.parse(await fsp.readFile(path.join(this.dir, n), 'utf8'));
-        if (validId(c.id)) out.push({ id: c.id, title: c.title || 'Conversa', createdAt: c.createdAt || 0, updatedAt: c.updatedAt || 0, count: (c.messages || []).length });
+        if (validId(c.id)) out.push({ id: c.id, spaceId: c.spaceId || null, title: c.title || 'Conversa', createdAt: c.createdAt || 0, updatedAt: c.updatedAt || 0, count: (c.messages || []).length });
       } catch {}
     }
     return out.sort((a, b) => b.updatedAt - a.updatedAt);

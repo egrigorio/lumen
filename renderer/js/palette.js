@@ -1,20 +1,23 @@
 // Paleta de comandos: abrir arquivos rapidamente (⌘P) e buscar texto dentro das notas (⌘⇧F).
 import { h, clear, ico, baseName, dirName, debounce } from './dom.js';
-import { state, subject, subjectOf, recentFiles } from './state.js';
+import { state, subject, subjectOf, recentFiles, hasFeature } from './state.js';
 import { openFile, openView } from './router.js';
 import { kindOf } from './lib/filetypes.js';
 
 const api = window.lumen;
 let open = null;
 
-const COMMANDS = [
-  { label: 'Início', icon: 'home', run: () => openView('home') },
-  { label: 'Flashcards', icon: 'cards', run: () => openView('cards') },
-  { label: 'Revisar cartões de hoje', icon: 'play', run: () => openView('review', {}) },
-  { label: 'Quizzes', icon: 'quiz', run: () => openView('quiz') },
-  { label: 'Progresso', icon: 'chart', run: () => openView('stats') },
-  { label: 'Configurações', icon: 'settings', run: () => openView('settings') },
-];
+function buildCommands(onSpaces) {
+  return [
+    onSpaces && { label: 'Todos os espaços', icon: 'grid', run: onSpaces },
+    { label: 'Início', icon: 'home', run: () => openView('home') },
+    hasFeature('review') && { label: 'Flashcards', icon: 'cards', run: () => openView('cards') },
+    hasFeature('review') && { label: 'Revisar cartões de hoje', icon: 'play', run: () => openView('review', {}) },
+    hasFeature('review') && { label: 'Quizzes', icon: 'quiz', run: () => openView('quiz') },
+    hasFeature('gamification') && { label: 'Progresso', icon: 'chart', run: () => openView('stats') },
+    { label: 'Configurações', icon: 'settings', run: () => openView('settings') },
+  ].filter(Boolean);
+}
 
 function scoreFile(path, tokens) {
   const lower = path.toLowerCase();
@@ -29,8 +32,9 @@ function scoreFile(path, tokens) {
   return score - path.length / 200;
 }
 
-export function openPalette(mode = 'files') {
+export function openPalette(mode = 'files', { onSpaces = null } = {}) {
   if (open) { open.setMode(mode); return; }
+  const COMMANDS = buildCommands(onSpaces);
   let items = [];
   let selected = 0;
   let currentMode = mode;

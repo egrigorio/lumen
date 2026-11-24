@@ -5,6 +5,7 @@ import { uid, debounce, toast } from './dom.js';
 import { createAssistant } from './assistant.js';
 import { chatTitle } from './lib/chat-context.js';
 import { openView } from './router.js';
+import { activeSpace } from './state.js';
 
 const api = window.lumen;
 const MAX_LIVE = 5; // conversas com sessão aberta no agy ao mesmo tempo
@@ -21,9 +22,26 @@ export const conversations = () => summaries;
 export const activeConversation = () => live.get(activeId) || null;
 
 export async function loadConversations() {
-  try { summaries = await api.chats.list(); } catch { summaries = []; }
+  const sid = activeSpace()?.id || null;
+  try {
+    const all = await api.chats.list();
+    summaries = sid ? all.filter((c) => (c.spaceId || 'study-default') === sid) : all;
+  } catch { summaries = []; }
   emit();
   return summaries;
+}
+
+export function resetHomeChats() {
+  for (const e of live.values()) {
+    try { e.assistant.dispose(); } catch {}
+    e.assistant.el.remove();
+  }
+  live.clear();
+  for (const fn of savers.values()) fn.cancel?.();
+  savers.clear();
+  activeId = null;
+  summaries = [];
+  emit();
 }
 
 const savers = new Map();
@@ -35,7 +53,7 @@ function save(entry) {
     savers.set(entry.data.id, fn);
   }
   fn();
-  const meta = { id: entry.data.id, title: entry.data.title, createdAt: entry.data.createdAt, updatedAt: entry.data.updatedAt, count: entry.data.messages.length };
+  const meta = { id: entry.data.id, spaceId: entry.data.spaceId || null, title: entry.data.title, createdAt: entry.data.createdAt, updatedAt: entry.data.updatedAt, count: entry.data.messages.length };
   summaries = [meta, ...summaries.filter((s) => s.id !== meta.id)].sort((a, b) => b.updatedAt - a.updatedAt);
   emit();
 }
@@ -76,7 +94,7 @@ export function newConversation() {
   const cur = activeConversation();
   if (cur && !cur.data.messages.length) { emit(); return cur; }
   const now = Date.now();
-  const entry = mount({ id: uid(), title: 'Nova conversa', createdAt: now, updatedAt: now, sessionId: null, context: { files: [], folders: [] }, messages: [] });
+  const entry = mount({ id: uid(), spaceId: activeSpace()?.id || null, title: 'Nova conversa', createdAt: now, updatedAt: now, sessionId: null, context: { files: [], folders: [] }, messages: [] });
   activeId = entry.data.id;
   emit();
   return entry;

@@ -13,7 +13,7 @@ contextBridge.exposeInMainWorld('lumen', {
     saveSync: (data) => ipcRenderer.sendSync('data:save-sync', data),
   },
   vault: {
-    choose: () => invoke('vault:choose'),
+    choose: (opts) => invoke('vault:choose', opts),
     list: (rel) => invoke('vault:list', rel),
     stat: (rel) => invoke('vault:stat', rel),
     readText: (rel, limit) => invoke('vault:readText', rel, limit),
@@ -31,6 +31,9 @@ contextBridge.exposeInMainWorld('lumen', {
     open: (rel) => invoke('shell:open', rel),
     reveal: (rel) => invoke('shell:reveal', rel),
     external: (url) => invoke('shell:external', url),
+  },
+  spaces: {
+    reveal: (spacePath) => invoke('space:reveal', spacePath),
   },
   typst: {
     compile: (rel) => invoke('typst:compile', rel),

@@ -1,7 +1,19 @@
 // Navegação: vistas fixas (início, flashcards, quizzes, progresso…), abas de arquivos e painel lateral (abas lado a lado).
 import { emit } from './state.js';
 
-const saved = (() => { try { return JSON.parse(localStorage.getItem('lumen.ui') || '{}'); } catch { return {}; } })();
+let currentSpaceKey = 'lumen.ui';
+const readSaved = (spaceId) => {
+  const key = spaceId ? `lumen.ui.${spaceId}` : 'lumen.ui';
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) return JSON.parse(raw);
+    if (spaceId === 'study-default') return JSON.parse(localStorage.getItem('lumen.ui') || '{}');
+    // Layout global (barra lateral/inspetor) permanece se ainda não houver entrada para este espaço.
+    const fallback = JSON.parse(localStorage.getItem('lumen.ui') || '{}');
+    return { sidebarHidden: fallback.sidebarHidden, inspectorHidden: fallback.inspectorHidden };
+  } catch { return {}; }
+};
+const saved = readSaved(null);
 
 export const ui = {
   route: { type: 'view', name: 'home', params: {} },
@@ -19,10 +31,25 @@ if (ui.split && !ui.tabs.includes(ui.split)) ui.split = null;
 
 export function saveUi() {
   try {
-    localStorage.setItem('lumen.ui', JSON.stringify({
+    localStorage.setItem(currentSpaceKey, JSON.stringify({
       tabs: ui.tabs, sidebarHidden: ui.sidebarHidden, inspectorHidden: ui.inspectorHidden, split: ui.split,
     }));
   } catch {}
+}
+
+export function loadSpaceUi(spaceId) {
+  currentSpaceKey = spaceId ? `lumen.ui.${spaceId}` : 'lumen.ui';
+  const s = readSaved(spaceId);
+  leaveGuard = null;
+  ui.route = { type: 'view', name: 'home', params: {} };
+  ui.tabs = Array.isArray(s.tabs) ? s.tabs : [];
+  ui.split = typeof s.split === 'string' && ui.tabs.includes(s.split) ? s.split : null;
+  if (typeof s.sidebarHidden === 'boolean') ui.sidebarHidden = s.sidebarHidden;
+  if (typeof s.inspectorHidden === 'boolean') ui.inspectorHidden = s.inspectorHidden;
+  ui.focus = 'main';
+  ui.history = [];
+  ui.future = [];
+  saveUi();
 }
 
 const sameRoute = (a, b) => a.type === b.type && a.name === b.name && a.path === b.path

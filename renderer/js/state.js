@@ -3,6 +3,7 @@
 import { dayKey, uid, debounce, baseName, stripExt } from './dom.js';
 import { newSrs, schedule, isDue } from './lib/srs.js';
 import { hashKey } from './lib/cards-parser.js';
+import { getMode, modeHasFeature } from './lib/modes.js';
 
 const api = window.lumen;
 const listeners = new Map();
@@ -44,9 +45,80 @@ export async function init() {
 }
 
 export async function refreshIndex() {
-  if (!state.data.settings.vaultPath) { state.index = []; return; }
+  if (!state.data.settings.vaultPath) { state.index = []; emit('index'); return; }
   try { state.index = await api.vault.index(); } catch { state.index = []; }
   emit('index');
+}
+
+// ---------- Modos e Espaços ----------
+export function spaces(modeId = null) {
+  const list = Array.isArray(state.data?.spaces) ? state.data.spaces : [];
+  return modeId ? list.filter((s) => s.mode === modeId) : list;
+}
+
+export function activeSpace() {
+  const id = state.data?.activeSpaceId;
+  if (!id) return null;
+  return spaces().find((s) => s.id === id) || null;
+}
+
+export function activeMode() {
+  return getMode(activeSpace()?.mode || 'study');
+}
+
+export function hasFeature(name) {
+  return modeHasFeature(activeMode(), name);
+}
+
+export function addSpace({ mode = 'study', name, path }) {
+  const now = Date.now();
+  const m = getMode(mode);
+  const space = {
+    id: uid(),
+    mode: m.id,
+    name: (name && name.trim()) || baseName(path) || m.label,
+    path,
+    createdAt: now,
+    lastOpenedAt: now,
+  };
+  if (!Array.isArray(state.data.spaces)) state.data.spaces = [];
+  state.data.spaces.push(space);
+  commit('spaces');
+  return space;
+}
+
+export function updateSpace(id, patch) {
+  const s = spaces().find((x) => x.id === id);
+  if (!s) return null;
+  Object.assign(s, patch);
+  if (state.data.activeSpaceId === id && patch.path) {
+    state.data.settings.vaultPath = patch.path;
+  }
+  commit('spaces');
+  return s;
+}
+
+export function removeSpace(id) {
+  state.data.spaces = spaces().filter((s) => s.id !== id);
+  if (state.data.activeSpaceId === id) {
+    // Sem espaço ativo, sem pasta: o índice e o watcher não ficam numa pasta que não é o espaço aberto.
+    state.data.activeSpaceId = null;
+    state.data.settings.vaultPath = null;
+  }
+  commit('spaces');
+}
+
+export async function setActiveSpace(id) {
+  const s = id ? spaces().find((x) => x.id === id) || null : null;
+  state.data.activeSpaceId = s ? s.id : null;
+  if (s) {
+    s.lastOpenedAt = Date.now();
+    state.data.settings.vaultPath = s.path;
+  }
+  persist.cancel();
+  await api.data.save(state.data);
+  emit('change', 'spaces');
+  return s;
 }
 
 // ---------- Cadeiras ----------
@@ -293,9 +365,10 @@ export function syncNoteCards(path, parsed) {
 // Cartões vindos de um conjunto JSON (<cadeira>/lumen/*.flashcards.json). O arquivo é o dono:
 // o que sai do arquivo sai do baralho; o agendamento dos que continuam é preservado.
 export function syncFileCards(file, { subjectId, source = null, cards }) {
-  const mine = state.data.cards.filter((c) => c.origin === 'file' && c.file === file);
+  const spaceId = state.data.activeSpaceId || 'study-default';
+  const mine = state.data.cards.filter((c) => c.origin === 'file' && c.file === file && (c.spaceId || 'study-default') === spaceId);
   const byKey = new Map(mine.map((c) => [c.key, c]));
-  const foreign = new Set(state.data.cards.filter((c) => c.subject === subjectId && !(c.origin === 'file' && c.file === file)).map((c) => c.key));
+  const foreign = new Set(state.data.cards.filter((c) => c.subject === subjectId && (c.spaceId || 'study-default') === spaceId && !(c.origin === 'file' && c.file === file)).map((c) => c.key));
   const keep = new Set();
   const now = Date.now();
   let added = 0;
@@ -306,12 +379,12 @@ export function syncFileCards(file, { subjectId, source = null, cards }) {
     keep.add(key);
     const current = byKey.get(key);
     if (current) {
-      if (current.back !== p.back || current.topic !== p.topic || current.source !== (source || file) || current.subject !== subjectId) {
-        Object.assign(current, { back: p.back, topic: p.topic, source: source || file, subject: subjectId });
+      if (current.back !== p.back || current.topic !== p.topic || current.source !== (source || file) || current.subject !== subjectId || current.spaceId !== spaceId) {
+        Object.assign(current, { back: p.back, topic: p.topic, source: source || file, subject: subjectId, spaceId });
         changed = true;
       }
     } else if (!foreign.has(key)) {
-      state.data.cards.push({ id: uid(), key, subject: subjectId, source: source || file, file, origin: 'file', type: 'basic',
+      state.data.cards.push({ id: uid(), key, spaceId, subject: subjectId, source: source || file, file, origin: 'file', type: 'basic',
         front: p.front, back: p.back, topic: p.topic, created: now, srs: newSrs(now) });
       added++;
     }
@@ -323,27 +396,29 @@ export function syncFileCards(file, { subjectId, source = null, cards }) {
 }
 
 export function syncFileQuiz(file, { subjectId, source = null, title, questions }) {
-  const existing = state.data.quizzes.find((q) => q.origin === 'file' && q.file === file);
+  const spaceId = state.data.activeSpaceId || 'study-default';
+  const existing = state.data.quizzes.find((q) => q.origin === 'file' && q.file === file && (q.spaceId || 'study-default') === spaceId);
   const signature = JSON.stringify([title, source, subjectId, questions]);
   if (existing) {
-    if (existing.signature === signature) return { added: 0, updated: false };
-    Object.assign(existing, { title, subject: subjectId, source: source || file, signature, questions: questions.map((q) => ({ id: uid(), ...q })) });
+    if (existing.signature === signature && existing.spaceId === spaceId) return { added: 0, updated: false };
+    Object.assign(existing, { title, spaceId, subject: subjectId, source: source || file, signature, questions: questions.map((q) => ({ id: uid(), ...q })) });
     commit('quizzes');
     return { added: 0, updated: true };
   }
-  state.data.quizzes.unshift({ id: uid(), title, subject: subjectId, source: source || file, file, origin: 'file', created: Date.now(), signature,
+  state.data.quizzes.unshift({ id: uid(), title, spaceId, subject: subjectId, source: source || file, file, origin: 'file', created: Date.now(), signature,
     questions: questions.map((q) => ({ id: uid(), ...q })) });
   commit('quizzes');
   return { added: 1, updated: false };
 }
 
 // Conjuntos cujo arquivo JSON deixou de existir saem do app (o histórico de revisões fica).
-export function pruneStudyFiles(existingFiles) {
+// Só remove itens do espaço atual para não apagar conjuntos de outros espaços de estudo.
+export function pruneStudyFiles(existingFiles, spaceId = state.data.activeSpaceId || 'study-default') {
   const alive = new Set(existingFiles);
   const cardsBefore = state.data.cards.length;
   const quizzesBefore = state.data.quizzes.length;
-  state.data.cards = state.data.cards.filter((c) => c.origin !== 'file' || alive.has(c.file));
-  state.data.quizzes = state.data.quizzes.filter((q) => q.origin !== 'file' || alive.has(q.file));
+  state.data.cards = state.data.cards.filter((c) => c.origin !== 'file' || (c.spaceId || 'study-default') !== spaceId || alive.has(c.file));
+  state.data.quizzes = state.data.quizzes.filter((q) => q.origin !== 'file' || (q.spaceId || 'study-default') !== spaceId || alive.has(q.file));
   if (state.data.cards.length !== cardsBefore) commit('cards');
   if (state.data.quizzes.length !== quizzesBefore) commit('quizzes');
 }

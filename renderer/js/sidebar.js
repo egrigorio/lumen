@@ -18,6 +18,10 @@ const NAV = [
   { name: 'home', label: 'Início', icon: 'home' },
 ];
 const REVIEW_MAX = 8; // itens por linha da seção Revisão antes de "Ver todos"
+const SUBJECT_ROW_H = 34;
+const TREE_ROW_H = 32;
+const MAX_STICKY_DEPTH = 4;
+const stickyTopFor = (depth) => (depth === 0 ? 0 : SUBJECT_ROW_H + (depth - 1) * TREE_ROW_H);
 const reviewOpen = new Set((() => { try { return JSON.parse(localStorage.getItem('lumen.reviewOpen') || '["cards","quiz"]'); } catch { return ['cards', 'quiz']; } })());
 
 let expandedKey = 'lumen.expanded';
@@ -106,10 +110,16 @@ function row(entry, depth) {
   else if (entry.dir) leading = ico(open ? 'folder-open' : 'folder', 15, 'tree-ico');
   else leading = ico(kindOf(entry.name).icon, 15, 'tree-ico');
 
+  const sticky = entry.dir && open && depth < MAX_STICKY_DEPTH;
+  const stickyTop = stickyTopFor(Math.min(depth, MAX_STICKY_DEPTH));
   const due = isSubject && hasFeature('review') ? cardCounts(entry.path).due : 0;
   const el = h('div', {
-    class: `tree-row ${entry.dir ? 'dir' : 'file'} ${active ? 'active' : ''} ${isSubject ? 'subject' : ''}`,
-    style: { paddingLeft: `${8 + depth * 14}px` },
+    class: `tree-row ${entry.dir ? 'dir' : 'file'} ${active ? 'active' : ''} ${isSubject ? 'subject' : ''} ${sticky ? 'sticky' : ''}`,
+    style: {
+      paddingLeft: `${8 + depth * 14}px`,
+      scrollMarginTop: `${stickyTop}px`,
+      ...(sticky ? { '--sticky-top': `${stickyTop}px`, '--sticky-z': String(20 - depth) } : {}),
+    },
     role: 'treeitem',
     tabIndex: 0,
     title: entry.path,
@@ -117,9 +127,20 @@ function row(entry, depth) {
     dataset: { path: entry.path },
     onClick: async (e) => {
       if (entry.dir) {
+        const treeRect = treeEl?.getBoundingClientRect();
+        const elRect = el.getBoundingClientRect();
+        const wasSticky = sticky && treeRect && elRect.top <= treeRect.top + stickyTop + 1;
+        const prevOffset = treeRect ? elRect.top - treeRect.top : 0;
         if (open) expanded.delete(entry.path); else { expanded.add(entry.path); await load(entry.path); }
         saveExpanded();
         renderTree();
+        if (wasSticky) {
+          const nextEl = treeEl.querySelector(`[data-path="${CSS.escape(entry.path)}"]`);
+          if (nextEl) {
+            const nextOffset = nextEl.getBoundingClientRect().top - treeEl.getBoundingClientRect().top;
+            treeEl.scrollTop = Math.max(0, treeEl.scrollTop + nextOffset - prevOffset);
+          }
+        }
       } else openFile(entry.path, { side: e.altKey });
     },
     onKeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); } },
@@ -154,10 +175,13 @@ function row(entry, depth) {
 
 function renderLevel(dir, depth, container) {
   for (const entry of children.get(dir) || []) {
-    container.append(row(entry, depth));
     if (entry.dir && expanded.has(entry.path)) {
+      const group = h('div', { class: 'tree-group', role: 'group' }, row(entry, depth));
+      container.append(group);
       if (!children.has(entry.path)) { load(entry.path).then(renderTree); continue; }
-      renderLevel(entry.path, depth + 1, container);
+      renderLevel(entry.path, depth + 1, group);
+    } else {
+      container.append(row(entry, depth));
     }
   }
 }

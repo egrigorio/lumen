@@ -39,9 +39,16 @@ fs.writeFileSync(dataFile, JSON.stringify({
     ignorePaths: [],
     subjects: { redes: { name: 'Redes de Computadores' } },
   },
-  cards: [],
+  // Um cartão do espaço migrado (sem spaceId) e um de outro espaço: só o primeiro conta (espaço ativo = padrão).
+  cards: [
+    { id: 'a', key: 'a', subject: 'redes', front: 'F', back: 'B', srs: { due: 0 } },
+    { id: 'b', key: 'b', spaceId: 'outro', subject: 'redes', front: 'F2', back: 'B2', srs: { due: 0 } },
+  ],
   quizzes: [],
-  reviews: Array.from({ length: 5 }, () => ({ t: Date.now(), c: 'x', s: 'redes', tp: 'Handshake', g: 1 })),
+  reviews: [
+    ...Array.from({ length: 5 }, () => ({ t: Date.now(), c: 'x', s: 'redes', tp: 'Handshake', g: 1 })),
+    ...Array.from({ length: 5 }, () => ({ t: Date.now(), c: 'y', spaceId: 'outro', s: 'redes', tp: 'Outro espaço', g: 1 })),
+  ],
   quizAttempts: [],
 }));
 
@@ -206,6 +213,9 @@ test('lumen_overview lists courses and weak topics', () => withServer(async (chi
   assert.ok(handshake, 'Handshake weak topic missing');
   assert.equal(handshake.course, 'redes');
   assert.equal(handshake.accuracy, 0);
+  // Dados de outro espaço não aparecem.
+  assert.ok(!data.weakTopics.some((t) => t.topic === 'Outro espaço'), 'weak topic from another space leaked');
+  assert.equal(redes.flashcards, 1);
 }));
 
 test('lumen_list_files hides ignored entries and lists recursively', () => withServer(async (child) => {

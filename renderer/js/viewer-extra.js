@@ -1,6 +1,6 @@
 // Visualizadores adicionais: conteúdo de arquivos .zip e conjuntos de estudo em JSON (flashcards/quiz).
 import { h, clear, ico, emptyState, baseName, esc, zipUrl } from './dom.js';
-import { state, subject, subjectOf } from './state.js';
+import { state, subject, subjectOf, spaceCards, spaceQuizzes } from './state.js';
 import { openFile, openView } from './router.js';
 import { kindOf, formatBytes } from './lib/filetypes.js';
 import { renderNotebook } from './lib/ipynb.js';
@@ -98,8 +98,8 @@ export async function studySetView(body, path, kind) {
   }
   const isCards = kind === 'flashcards';
   const count = isCards ? set.cards.length : set.questions.length;
-  const quiz = !isCards && state.data.quizzes.find((q) => q.file === path);
-  const imported = isCards ? state.data.cards.filter((c) => c.file === path).length : Boolean(quiz);
+  const quiz = !isCards && spaceQuizzes().find((q) => q.file === path);
+  const imported = isCards ? spaceCards().filter((c) => c.file === path).length : Boolean(quiz);
   page.append(h('header', { class: 'set-head card', style: { '--subject': sid ? subject(sid).color : 'var(--accent)' } },
     h('span', { class: 'deck-emoji' }, ico(isCards ? 'cards' : 'quiz', 20)),
     h('div', { class: 'grow' }, h('h1', null, set.title),

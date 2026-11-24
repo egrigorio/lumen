@@ -1,6 +1,6 @@
 // Barra lateral: navegação principal e árvore de arquivos (carregada pasta a pasta).
 import { h, clear, ico, contextMenu, promptDialog, toast, baseName, dirName } from './dom.js';
-import { state, on, subject, subjectOf, setSubjectIds, cardCounts, streak, levelInfo, today, refreshIndex, fileMeta, spaces, activeSpace, activeMode, hasFeature } from './state.js';
+import { state, on, subject, subjectOf, setSubjectIds, cardCounts, streak, levelInfo, today, refreshIndex, fileMeta, spaces, activeSpace, activeMode, hasFeature, spaceCards, spaceQuizzes } from './state.js';
 import { getMode } from './lib/modes.js';
 import { isDue } from './lib/srs.js';
 import { ui, openView, openFile } from './router.js';
@@ -188,7 +188,7 @@ function renderNav() {
 function flashcardSets() {
   const now = Date.now();
   const sets = new Map();
-  for (const c of state.data.cards) {
+  for (const c of spaceCards()) {
     let key; let label; let params;
     if (c.file) { key = `f:${c.file}`; label = baseName(c.file).replace(/\.flashcards\.json$/i, ''); params = { file: c.file }; }
     else if (c.source) { key = `s:${c.source}`; label = baseName(c.source).replace(/\.[^.]+$/, ''); params = { source: c.source }; }
@@ -258,7 +258,7 @@ function renderReview() {
     onClick: () => openView('review', set.due ? set.params : { ...set.params, cram: true }),
   }, h('span', { class: 'dot', style: { background: subject(set.subject).color } }), h('span', { class: 'tree-name' }, set.label),
   set.due ? h('span', { class: 'badge' }, set.due) : h('span', { class: 'review-count muted' }, set.total)));
-  const quizItems = state.data.quizzes.map((q) => h('button', {
+  const quizItems = spaceQuizzes().map((q) => h('button', {
     class: 'tree-row review-item', title: `${q.title} · ${q.questions.length} perguntas`,
     onClick: () => openView('quiz-run', { id: q.id }),
   }, h('span', { class: 'dot', style: { background: subject(q.subject).color } }), h('span', { class: 'tree-name' }, q.title),

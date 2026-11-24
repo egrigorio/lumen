@@ -1,6 +1,6 @@
 // "Conecte o seu agente": onboarding do servidor MCP do Lumen e dos conjuntos de estudo em JSON.
 import { h, clear, ico, toast, segmented, baseName } from '../dom.js';
-import { state, on, subject, subjectOf, getSubjectIds } from '../state.js';
+import { state, on, subject, subjectOf, getSubjectIds, spaceCards, spaceQuizzes } from '../state.js';
 import { openFile } from '../router.js';
 import { onboardingPrompt, copyText } from '../agent-prompts.js';
 import { studyFiles, studyKind } from '../studyfiles.js';
@@ -99,8 +99,8 @@ export function renderAgent(container) {
           const kind = studyKind(p);
           const sid = subjectOf(p);
           const n = kind === 'quiz'
-            ? (state.data.quizzes.find((q) => q.file === p)?.questions.length || 0)
-            : state.data.cards.filter((c) => c.file === p).length;
+            ? (spaceQuizzes().find((q) => q.file === p)?.questions.length || 0)
+            : spaceCards().filter((c) => c.file === p).length;
           return h('button', { class: 'list-row', onClick: () => openFile(p) },
             ico(kind === 'quiz' ? 'quiz' : 'cards', 15),
             h('div', { class: 'weak-main' }, h('strong', null, baseName(p).replace(/\.(flashcards|quiz)\.json$/i, '')), h('span', { class: 'muted small' }, sid ? subject(sid).name : p)),

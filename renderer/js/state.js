@@ -121,6 +121,36 @@ export async function setActiveSpace(id) {
   return s;
 }
 
+// ---------- Dados de estudo por espaço ----------
+// Cartões, quizzes, revisões, tentativas e metadados de arquivo pertencem a um espaço. Os antigos
+// (sem spaceId, de antes dos espaços) são do espaço migrado da pasta de estudo única ('study-default').
+// XP, sequência, conquistas e tempo por dia continuam globais: são do usuário, não da pasta.
+export const DEFAULT_SPACE = 'study-default';
+export const currentSpaceId = () => state.data?.activeSpaceId || DEFAULT_SPACE;
+export const inSpace = (item, spaceId = currentSpaceId()) => (item?.spaceId || DEFAULT_SPACE) === spaceId;
+export const spaceCards = () => state.data.cards.filter((c) => inSpace(c));
+export const spaceQuizzes = () => state.data.quizzes.filter((q) => inSpace(q));
+export const spaceReviews = () => state.data.reviews.filter((r) => inSpace(r));
+export const spaceQuizAttempts = () => state.data.quizAttempts.filter((a) => inSpace(a));
+
+// fileMeta é indexado por caminho relativo; caminhos iguais em espaços diferentes não podem se misturar
+// (estado de estudo, tempo e, principalmente, a aprovação "Editar o original"). O espaço migrado e os
+// arquivos externos (caminho absoluto) usam o caminho puro, compatível com os dados de antes dos espaços.
+const META_SEP = '::';
+function metaKey(path, spaceId = currentSpaceId()) {
+  return spaceId === DEFAULT_SPACE || String(path).startsWith('/') ? path : `${spaceId}${META_SEP}${path}`;
+}
+function metaEntries(spaceId = currentSpaceId()) {
+  const prefix = `${spaceId}${META_SEP}`;
+  const out = [];
+  for (const [k, m] of Object.entries(state.data.fileMeta)) {
+    if (k.startsWith('/')) continue;
+    if (spaceId === DEFAULT_SPACE) { if (!k.includes(META_SEP)) out.push([k, m]); }
+    else if (k.startsWith(prefix)) out.push([k.slice(prefix.length), m]);
+  }
+  return out;
+}
+
 // ---------- Cadeiras ----------
 export const subjectOf = (path) => (path && !path.startsWith('/') && path.includes('/') ? path.slice(0, path.indexOf('/')) : null);
 
@@ -259,8 +289,9 @@ export function addStudySeconds(seconds, { path = null, subjectId = null } = {})
 // ---------- Metadados de arquivos ----------
 export function fileMeta(path, create = false) {
   const all = state.data.fileMeta;
-  if (!all[path] && create) all[path] = {};
-  return all[path] || {};
+  const key = metaKey(path);
+  if (!all[key] && create) all[key] = {};
+  return all[key] || {};
 }
 
 export function setFileMeta(path, patch) {
@@ -275,8 +306,8 @@ export function touchFile(path) {
 
 export function recentFiles(limit = 8) {
   const known = new Set(state.index);
-  return Object.entries(state.data.fileMeta)
-    .filter(([p, m]) => !p.startsWith('/') && m.lastOpened && (known.size === 0 || known.has(p)))
+  return metaEntries()
+    .filter(([p, m]) => m.lastOpened && (known.size === 0 || known.has(p)))
     .sort((a, b) => b[1].lastOpened - a[1].lastOpened)
     .slice(0, limit)
     .map(([p]) => p);
@@ -285,8 +316,10 @@ export function recentFiles(limit = 8) {
 // Arquivo renomeado: move tudo o que é indexado por caminho (metadados, cartões, quizzes) para o novo.
 export function movePath(from, to) {
   const meta = state.data.fileMeta;
-  if (meta[from]) { meta[to] = { ...meta[from], ...(meta[to] || {}) }; delete meta[from]; }
-  for (const list of [state.data.cards, state.data.quizzes]) {
+  const kFrom = metaKey(from);
+  const kTo = metaKey(to);
+  if (meta[kFrom]) { meta[kTo] = { ...meta[kFrom], ...(meta[kTo] || {}) }; delete meta[kFrom]; }
+  for (const list of [spaceCards(), spaceQuizzes()]) {
     for (const item of list) {
       if (item.source === from) item.source = to;
       if (item.file === from) item.file = to;
@@ -302,7 +335,7 @@ export const topicOf = (card) => card.topic || (card.source ? stripExt(baseName(
 
 export function addCards(cards, { subjectId, source = null, origin = 'manual' }) {
   const now = Date.now();
-  const existing = new Set(state.data.cards.filter((c) => c.subject === subjectId).map((c) => c.key));
+  const existing = new Set(spaceCards().filter((c) => c.subject === subjectId).map((c) => c.key));
   let added = 0;
   for (const c of cards) {
     const type = c.type || 'basic';
@@ -310,7 +343,7 @@ export function addCards(cards, { subjectId, source = null, origin = 'manual' })
     if (existing.has(key)) continue;
     existing.add(key);
     state.data.cards.push({
-      id: uid(), key, subject: subjectId, source, origin, type,
+      id: uid(), key, spaceId: currentSpaceId(), subject: subjectId, source, origin, type,
       front: c.front, back: c.back, topic: c.topic || '', created: now, srs: newSrs(now),
     });
     added++;
@@ -336,7 +369,7 @@ export function deleteCards(ids) {
 // Sincroniza os cartões escritos em uma nota (Q:/A:, ::, ==cloze==) preservando o agendamento dos que já existiam.
 export function syncNoteCards(path, parsed) {
   const subjectId = subjectOf(path) || '_';
-  const mine = state.data.cards.filter((c) => c.origin === 'note' && c.source === path);
+  const mine = spaceCards().filter((c) => c.origin === 'note' && c.source === path);
   const byKey = new Map(mine.map((c) => [c.key, c]));
   const keep = new Set();
   let added = 0;
@@ -348,7 +381,7 @@ export function syncNoteCards(path, parsed) {
     if (current) {
       if (current.back !== p.back || current.topic !== p.topic) { current.back = p.back; current.topic = p.topic; changed = true; }
     } else {
-      state.data.cards.push({ id: uid(), key: p.key, subject: subjectId, source: path, origin: 'note', type: p.type,
+      state.data.cards.push({ id: uid(), key: p.key, spaceId: currentSpaceId(), subject: subjectId, source: path, origin: 'note', type: p.type,
         front: p.front, back: p.back, topic: p.topic, created: now, srs: newSrs(now) });
       added++;
     }
@@ -365,10 +398,10 @@ export function syncNoteCards(path, parsed) {
 // Cartões vindos de um conjunto JSON (<cadeira>/lumen/*.flashcards.json). O arquivo é o dono:
 // o que sai do arquivo sai do baralho; o agendamento dos que continuam é preservado.
 export function syncFileCards(file, { subjectId, source = null, cards }) {
-  const spaceId = state.data.activeSpaceId || 'study-default';
-  const mine = state.data.cards.filter((c) => c.origin === 'file' && c.file === file && (c.spaceId || 'study-default') === spaceId);
+  const spaceId = currentSpaceId();
+  const mine = state.data.cards.filter((c) => c.origin === 'file' && c.file === file && inSpace(c, spaceId));
   const byKey = new Map(mine.map((c) => [c.key, c]));
-  const foreign = new Set(state.data.cards.filter((c) => c.subject === subjectId && (c.spaceId || 'study-default') === spaceId && !(c.origin === 'file' && c.file === file)).map((c) => c.key));
+  const foreign = new Set(state.data.cards.filter((c) => c.subject === subjectId && inSpace(c, spaceId) && !(c.origin === 'file' && c.file === file)).map((c) => c.key));
   const keep = new Set();
   const now = Date.now();
   let added = 0;
@@ -396,8 +429,8 @@ export function syncFileCards(file, { subjectId, source = null, cards }) {
 }
 
 export function syncFileQuiz(file, { subjectId, source = null, title, questions }) {
-  const spaceId = state.data.activeSpaceId || 'study-default';
-  const existing = state.data.quizzes.find((q) => q.origin === 'file' && q.file === file && (q.spaceId || 'study-default') === spaceId);
+  const spaceId = currentSpaceId();
+  const existing = state.data.quizzes.find((q) => q.origin === 'file' && q.file === file && inSpace(q, spaceId));
   const signature = JSON.stringify([title, source, subjectId, questions]);
   if (existing) {
     if (existing.signature === signature && existing.spaceId === spaceId) return { added: 0, updated: false };
@@ -413,25 +446,25 @@ export function syncFileQuiz(file, { subjectId, source = null, title, questions 
 
 // Conjuntos cujo arquivo JSON deixou de existir saem do app (o histórico de revisões fica).
 // Só remove itens do espaço atual para não apagar conjuntos de outros espaços de estudo.
-export function pruneStudyFiles(existingFiles, spaceId = state.data.activeSpaceId || 'study-default') {
+export function pruneStudyFiles(existingFiles, spaceId = currentSpaceId()) {
   const alive = new Set(existingFiles);
   const cardsBefore = state.data.cards.length;
   const quizzesBefore = state.data.quizzes.length;
-  state.data.cards = state.data.cards.filter((c) => c.origin !== 'file' || (c.spaceId || 'study-default') !== spaceId || alive.has(c.file));
-  state.data.quizzes = state.data.quizzes.filter((q) => q.origin !== 'file' || (q.spaceId || 'study-default') !== spaceId || alive.has(q.file));
+  state.data.cards = state.data.cards.filter((c) => c.origin !== 'file' || !inSpace(c, spaceId) || alive.has(c.file));
+  state.data.quizzes = state.data.quizzes.filter((q) => q.origin !== 'file' || !inSpace(q, spaceId) || alive.has(q.file));
   if (state.data.cards.length !== cardsBefore) commit('cards');
   if (state.data.quizzes.length !== quizzesBefore) commit('quizzes');
 }
 
-export const noteHasSyncedCards = (path) => state.data.cards.some((c) => c.origin === 'note' && c.source === path);
+export const noteHasSyncedCards = (path) => spaceCards().some((c) => c.origin === 'note' && c.source === path);
 
 export function dueCards({ subjectId = null, now = Date.now() } = {}) {
-  return state.data.cards.filter((c) => (!subjectId || c.subject === subjectId) && isDue(c.srs, now));
+  return spaceCards().filter((c) => (!subjectId || c.subject === subjectId) && isDue(c.srs, now));
 }
 
 export function cardCounts(subjectId = null, now = Date.now()) {
   const counts = { total: 0, due: 0, fresh: 0, learning: 0, mature: 0 };
-  for (const c of state.data.cards) {
+  for (const c of spaceCards()) {
     if (subjectId && c.subject !== subjectId) continue;
     counts.total++;
     if (isDue(c.srs, now)) counts.due++;
@@ -451,7 +484,7 @@ export function reviewCard(id, grade, { cram = false } = {}) {
   if (!card) return null;
   const now = Date.now();
   if (!cram || grade === 1) card.srs = schedule(card.srs, grade, now);
-  state.data.reviews.push({ t: now, c: id, s: card.subject, tp: topicOf(card), g: grade });
+  state.data.reviews.push({ t: now, c: id, spaceId: card.spaceId || DEFAULT_SPACE, s: card.subject, tp: topicOf(card), g: grade });
   const d = day();
   d.reviews++;
   if (grade > 1) d.correct++;
@@ -463,7 +496,7 @@ export function reviewCard(id, grade, { cram = false } = {}) {
 // ---------- Quizzes ----------
 export function addQuiz({ title, subjectId, source = null, questions, origin = 'ai' }) {
   const quiz = {
-    id: uid(), title: title || 'Quiz', subject: subjectId, source, origin, created: Date.now(),
+    id: uid(), title: title || 'Quiz', spaceId: currentSpaceId(), subject: subjectId, source, origin, created: Date.now(),
     questions: questions.map((q) => ({ id: uid(), ...q })),
   };
   state.data.quizzes.unshift(quiz);
@@ -487,7 +520,7 @@ export function recordQuizAnswer(quiz, question, correct) {
 export function recordQuizAttempt(quiz, answers) {
   const score = answers.filter((a) => a.correct).length;
   state.data.quizAttempts.push({
-    t: Date.now(), quizId: quiz.id, title: quiz.title, subject: quiz.subject, score, total: answers.length,
+    t: Date.now(), quizId: quiz.id, spaceId: quiz.spaceId || currentSpaceId(), title: quiz.title, subject: quiz.subject, score, total: answers.length,
     answers: answers.map((a) => ({ topic: a.topic || quiz.title, correct: a.correct })),
   });
   checkAchievements();
@@ -497,7 +530,7 @@ export function recordQuizAttempt(quiz, answers) {
 
 // Quiz local a partir de flashcards: as respostas de outros cartões servem de distratores.
 export function buildQuizFromCards(subjectId, count = 10) {
-  const pool = state.data.cards.filter((c) => c.subject === subjectId && c.type === 'basic' && c.back.length <= 220);
+  const pool = spaceCards().filter((c) => c.subject === subjectId && c.type === 'basic' && c.back.length <= 220);
   if (pool.length < 4) return null;
   const shuffled = shuffle([...pool]);
   // Dá prioridade aos cartões com mais falhas.
@@ -531,14 +564,14 @@ export function topicStats({ subjectId = null, sinceDays = 60 } = {}) {
     if (!map.has(key)) map.set(key, { subject: s, topic: tp, total: 0, correct: 0, lapses: 0, cards: 0, last: 0 });
     return map.get(key);
   };
-  for (const r of state.data.reviews) {
+  for (const r of spaceReviews()) {
     if (r.t < since || (subjectId && r.s !== subjectId)) continue;
     const e = get(r.s, r.tp);
     e.total++;
     if (r.g > 1) e.correct++;
     e.last = Math.max(e.last, r.t);
   }
-  for (const a of state.data.quizAttempts) {
+  for (const a of spaceQuizAttempts()) {
     if (a.t < since || (subjectId && a.subject !== subjectId)) continue;
     for (const ans of a.answers) {
       const e = get(a.subject, ans.topic);
@@ -547,7 +580,7 @@ export function topicStats({ subjectId = null, sinceDays = 60 } = {}) {
       e.last = Math.max(e.last, a.t);
     }
   }
-  for (const c of state.data.cards) {
+  for (const c of spaceCards()) {
     if (subjectId && c.subject !== subjectId) continue;
     const key = `${c.subject}\u0000${topicOf(c)}`;
     if (!map.has(key)) continue;
@@ -569,9 +602,9 @@ export function weakTopics({ subjectId = null, limit = 6, minAttempts = 3 } = {}
 // Domínio de uma cadeira (0..1) ou null se ainda não há dados:
 // maturidade dos cartões (intervalo até 21 dias) e acerto recente em quizzes.
 export function mastery(subjectId) {
-  const cards = state.data.cards.filter((c) => c.subject === subjectId);
+  const cards = spaceCards().filter((c) => c.subject === subjectId);
   const seen = cards.filter((c) => c.srs.state !== 'new');
-  const attempts = state.data.quizAttempts.filter((a) => a.subject === subjectId).slice(-8);
+  const attempts = spaceQuizAttempts().filter((a) => a.subject === subjectId).slice(-8);
   let cardScore = null;
   if (seen.length) {
     const maturity = seen.reduce((n, c) => n + Math.min(1, (c.srs.interval || 0) / 21), 0) / seen.length;
@@ -592,7 +625,7 @@ export function retention(days = 30) {
   const since = Date.now() - days * 86400000;
   let total = 0;
   let ok = 0;
-  for (const r of state.data.reviews) {
+  for (const r of spaceReviews()) {
     if (r.t < since) continue;
     total++;
     if (r.g > 1) ok++;

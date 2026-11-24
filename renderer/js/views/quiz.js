@@ -1,6 +1,6 @@
 // Quizzes: lista por cadeira, prática gerada a partir dos flashcards e execução pergunta por pergunta.
 import { h, clear, ico, toast, confirmDialog, emptyState, relativeTime, baseName, contextMenu } from '../dom.js';
-import { state, on, subject, getSubjectIds, buildQuizFromCards, deleteQuiz, recordQuizAnswer, recordQuizAttempt, levelInfo, shuffle } from '../state.js';
+import { state, on, subject, getSubjectIds, buildQuizFromCards, deleteQuiz, spaceCards, spaceQuizzes, recordQuizAnswer, recordQuizAttempt, levelInfo, shuffle } from '../state.js';
 import { openView, openFile } from '../router.js';
 import { renderMarkdown } from '../md.js';
 
@@ -17,7 +17,7 @@ export function renderQuizList(container) {
   container.append(page);
   const paint = () => {
     clear(page);
-    const practiceable = getSubjectIds().filter((id) => state.data.cards.filter((c) => c.subject === id && c.type === 'basic').length >= 4);
+    const practiceable = getSubjectIds().filter((id) => spaceCards().filter((c) => c.subject === id && c.type === 'basic').length >= 4);
     page.append(h('header', { class: 'page-header' },
       h('div', null, h('h1', null, 'Quizzes'), h('p', { class: 'muted' }, 'Teste-se com perguntas de múltipla escolha no estilo de prova'))));
 
@@ -35,7 +35,8 @@ export function renderQuizList(container) {
     }
 
     page.append(h('div', { class: 'section-head' }, h('h2', null, 'Quizzes salvos')));
-    if (!state.data.quizzes.length) {
+    const quizzes = spaceQuizzes();
+    if (!quizzes.length) {
       page.append(emptyState('quiz', 'Nenhum quiz salvo',
         state.ai.available
           ? 'Abra um PDF de slides, uma prova antiga ou uma nota e escolha "Gerar quiz" no inspetor: o agy cria perguntas a partir do material.'
@@ -43,7 +44,7 @@ export function renderQuizList(container) {
       return;
     }
     const list = h('div', { class: 'list' });
-    for (const q of state.data.quizzes) {
+    for (const q of quizzes) {
       const s = subject(q.subject);
       const a = lastAttempt(q.id);
       const row = h('div', { class: 'list-row quiz-row', onContextmenu: (e) => contextMenu(e, [

@@ -1,6 +1,6 @@
 // Flashcards: baralhos por cadeira, navegador de cartões, editor e sessão de revisão espaçada.
 import { h, clear, ico, modal, toast, confirmDialog, emptyState, debounce, baseName } from '../dom.js';
-import { state, on, subject, getSubjectIds, cardCounts, dueCards, addCards, updateCard, deleteCards, reviewCard, topicOf, mastery, levelInfo } from '../state.js';
+import { state, on, subject, getSubjectIds, cardCounts, dueCards, addCards, updateCard, deleteCards, reviewCard, topicOf, mastery, levelInfo, spaceCards } from '../state.js';
 import { openView, openFile, setLeaveGuard } from '../router.js';
 import { previewIntervals, isDue, formatInterval } from '../lib/srs.js';
 import { renderMarkdown } from '../md.js';
@@ -100,7 +100,7 @@ export function renderCards(container, params = {}) {
     const paintList = () => {
       clear(list);
       const q = query.toLowerCase();
-      const rows = state.data.cards
+      const rows = spaceCards()
         .filter((c) => (!filterSubject || c.subject === filterSubject) && (!q || `${c.front}\n${c.back}\n${c.topic}`.toLowerCase().includes(q)))
         .sort((a, b) => a.srs.due - b.srs.due);
       for (const c of rows.slice(0, 300)) {
@@ -129,7 +129,7 @@ export function renderCards(container, params = {}) {
 // ---------- Sessão de revisão ----------
 function buildQueue(params) {
   const now = Date.now();
-  let pool = state.data.cards.filter((c) => (!params.subject || c.subject === params.subject)
+  let pool = spaceCards().filter((c) => (!params.subject || c.subject === params.subject)
     && (!params.source || c.source === params.source)
     && (!params.file || c.file === params.file)
     && (!params.loose || (!c.file && !c.source))

@@ -101,8 +101,9 @@ export function updateSpace(id, patch) {
 export function removeSpace(id) {
   state.data.spaces = spaces().filter((s) => s.id !== id);
   if (state.data.activeSpaceId === id) {
+    // Sem espaço ativo, sem pasta: o índice e o watcher não ficam numa pasta que não é o espaço aberto.
     state.data.activeSpaceId = null;
-    state.data.settings.vaultPath = state.data.spaces[0]?.path || null;
+    state.data.settings.vaultPath = null;
   }
   commit('spaces');
 }

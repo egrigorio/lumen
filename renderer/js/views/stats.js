@@ -1,6 +1,6 @@
 // Progresso: sequência, XP, tempo de estudo, domínio por cadeira, pontos fracos e conquistas.
 import { h, clear, ico, dayKey, formatDuration, emptyState } from '../dom.js';
-import { state, on, subject, getSubjectIds, streak, levelInfo, today, retention, secondsInLastDays, mastery, weakTopics, topicStats, cardCounts, ACHIEVEMENTS } from '../state.js';
+import { state, on, subject, getSubjectIds, streak, levelInfo, today, retention, secondsInLastDays, mastery, weakTopics, topicStats, cardCounts, ACHIEVEMENTS, spaceCards, spaceReviews } from '../state.js';
 import { openView } from '../router.js';
 
 // ---------- Tooltip compartilhado pelos gráficos ----------
@@ -118,7 +118,7 @@ function forecast(days = 14) {
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
   const counts = new Array(days).fill(0);
-  for (const c of state.data.cards) {
+  for (const c of spaceCards()) {
     if (c.srs.state === 'new') continue;
     const idx = Math.max(0, Math.floor((c.srs.due - startOfToday) / 86400000));
     if (idx < days) counts[idx]++;
@@ -141,7 +141,7 @@ export function weakList({ subjectId = null, limit = 6 } = {}) {
   return h('div', { class: 'list flat' }, weak.map((w) => {
     const s = subject(w.subject);
     const pct = Math.round(w.accuracy * 100);
-    const hasCards = state.data.cards.some((c) => c.subject === w.subject && (c.topic || '') && c.topic === w.topic) || w.cards > 0;
+    const hasCards = spaceCards().some((c) => c.subject === w.subject && (c.topic || '') && c.topic === w.topic) || w.cards > 0;
     return h('div', { class: 'list-row weak-row' },
       h('span', { class: 'dot', style: { background: s.color } }),
       h('div', { class: 'weak-main' }, h('strong', null, w.topic), h('span', { class: 'muted small' }, `${s.name} · ${w.total} tentativas${w.lapses ? ` · esquecido ${w.lapses}×` : ''}`)),
@@ -188,7 +188,7 @@ export function renderStats(container) {
         h('span', { class: 'tile-sub' }, `${lvl.into} / ${lvl.span} XP`)),
       tile('Hoje', `${today().xp} XP`, `Meta: ${state.data.settings.dailyGoalXp} XP`, 'target'),
       tile('Esta semana', formatDuration(secondsInLastDays(7)), `Total: ${formatDuration(totalSeconds)}`, 'clock'),
-      tile('Retenção (30 dias)', ret == null ? '—' : `${Math.round(ret * 100)}%`, `${state.data.reviews.length} revisões no total`, 'brain')));
+      tile('Retenção (30 dias)', ret == null ? '—' : `${Math.round(ret * 100)}%`, `${spaceReviews().length} revisões no total`, 'brain')));
 
     const weak = weakList({ limit: 8 });
     page.append(

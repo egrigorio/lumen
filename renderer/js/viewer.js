@@ -1,6 +1,6 @@
 // Vista de arquivo: leitor/editor de notas Markdown, PDF, imagens, vídeo, código, notebooks — e o inspetor lateral.
 import { h, clear, ico, toast, debounce, segmented, modal, emptyState, baseName, dirName, stripExt, vaultUrl, isExternalPath, formatDuration, relativeTime, esc } from './dom.js';
-import { state, on, subject, subjectOf, fileMeta, setFileMeta, touchFile, syncNoteCards, noteHasSyncedCards, dueCards, activeMode, hasFeature } from './state.js';
+import { state, on, subject, subjectOf, fileMeta, setFileMeta, touchFile, syncNoteCards, noteHasSyncedCards, dueCards, activeMode, hasFeature, spaceCards, spaceQuizzes } from './state.js';
 import { openFile, openView, ui, showInspector } from './router.js';
 import { kindOf, formatBytes } from './lib/filetypes.js';
 import { renderNotebook } from './lib/ipynb.js';
@@ -656,9 +656,9 @@ function renderInspector(root, path, kind, info, ctx) {
   const meta = fileMeta(path);
   const sid = subjectOf(path);
   const mode = activeMode();
-  const cards = state.data.cards.filter((c) => c.source === path);
+  const cards = spaceCards().filter((c) => c.source === path);
   const due = cards.filter((c) => dueCards().includes(c)).length;
-  const quizzes = state.data.quizzes.filter((q) => q.source === path);
+  const quizzes = spaceQuizzes().filter((q) => q.source === path);
   const detected = kind === 'markdown' && ctx.text != null ? parseCards(ctx.text).length : 0;
   const synced = noteHasSyncedCards(path);
 

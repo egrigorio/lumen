@@ -2,6 +2,7 @@
 import { h, clear, ico, baseName, dirName, debounce } from './dom.js';
 import { state, subject, subjectOf, recentFiles, hasFeature } from './state.js';
 import { openFile, openView } from './router.js';
+import { openSettings } from './views/settings.js';
 import { kindOf } from './lib/filetypes.js';
 
 const api = window.lumen;
@@ -15,7 +16,7 @@ function buildCommands(onSpaces) {
     hasFeature('review') && { label: 'Revisar cartões de hoje', icon: 'play', run: () => openView('review', {}) },
     hasFeature('review') && { label: 'Quizzes', icon: 'quiz', run: () => openView('quiz') },
     hasFeature('gamification') && { label: 'Progresso', icon: 'chart', run: () => openView('stats') },
-    { label: 'Configurações', icon: 'settings', run: () => openView('settings') },
+    { label: 'Configurações', icon: 'settings', run: () => openSettings() },
   ].filter(Boolean);
 }
 

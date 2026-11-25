@@ -180,6 +180,10 @@ Uma frase com ==lacuna== vira cartão de omissão.
 
 O tema do cartão é o título Markdown mais próximo acima dele.
 
+## Fluxo de entrega (Git e PR)
+
+- **Sempre que uma alteração for concluída**, faça o commit em um branch dedicado, envie para o `origin` e **abra um Pull Request automaticamente** (não é preciso esperar o usuário pedir).
+
 ## Pendências e ideias
 
 - Geração com agy validada de ponta a ponta (cartões, quiz e resumo, com `.md` e PDF) no agy 1.5.9. A lista de modelos é fixa; poderia vir de `agy models`.

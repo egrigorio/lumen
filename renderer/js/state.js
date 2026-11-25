@@ -4,6 +4,7 @@ import { dayKey, uid, debounce, baseName, stripExt } from './dom.js';
 import { newSrs, schedule, isDue } from './lib/srs.js';
 import { hashKey } from './lib/cards-parser.js';
 import { getMode, modeHasFeature } from './lib/modes.js';
+import { getAccentPreset, getFontSizePreset, getReadingSizePreset, isViewFlagEnabled, DEFAULT_VIEWS } from './lib/preferences.js';
 
 const api = window.lumen;
 const listeners = new Map();
@@ -40,6 +41,7 @@ export function commit(what = 'data') {
 export async function init() {
   state.data = await api.data.load();
   state.ai = await api.ai.status().catch(() => ({ available: false }));
+  applyAppearance(state.data.settings);
   window.addEventListener('beforeunload', () => { persist.cancel(); api.data.saveSync(state.data); });
   await refreshIndex();
 }
@@ -175,8 +177,38 @@ export function updateSubject(id, patch) {
   commit('settings');
 }
 
+export function applyAppearance(settings = state.data?.settings) {
+  if (!settings || typeof document === 'undefined') return;
+  const root = document.documentElement;
+  const accent = getAccentPreset(settings.accentColor);
+  const uiFont = getFontSizePreset(settings.fontSize);
+  const mdFont = getReadingSizePreset(settings.readingFontSize);
+
+  if (accent.id === 'blue') root.removeAttribute('data-accent');
+  else root.setAttribute('data-accent', accent.id);
+
+  root.style.setProperty('--ui-font-size', `${uiFont.px}px`);
+  root.style.setProperty('--md-font-size', `${mdFont.px}px`);
+
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  if (meta) {
+    meta.content = settings.theme === 'dark' ? 'dark' : settings.theme === 'light' ? 'light' : 'light dark';
+  }
+}
+
+export function isViewEnabled(key) {
+  return isViewFlagEnabled(state.data?.settings, key);
+}
+
+export function updateViewSetting(key, enabled) {
+  const cur = state.data.settings.views || { ...DEFAULT_VIEWS };
+  state.data.settings.views = { ...DEFAULT_VIEWS, ...cur, [key]: Boolean(enabled) };
+  commit('settings');
+}
+
 export function updateSettings(patch) {
   Object.assign(state.data.settings, patch);
+  applyAppearance(state.data.settings);
   commit('settings');
 }
 

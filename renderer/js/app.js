@@ -4,14 +4,14 @@ import * as store from './state.js';
 import { ui, openView, openFile, openSide, closeTab, closeSplit, toggleSplit, setFocus, focusedPath, goBack, goForward, toggleSidebar, toggleInspector, navigate, renamePath, moveTab, loadSpaceUi } from './router.js';
 import { startRename } from './rename.js';
 import { movePosition } from './positions.js';
-import { initSidebar, switchSidebarSpace, createNoteIn, importInto, currentDir } from './sidebar.js';
+import { initSidebar, switchSidebarSpace, createNoteIn, importInto, currentDir, reloadTree } from './sidebar.js';
 import { renderFile } from './viewer.js';
 import { openPalette } from './palette.js';
 import { renderHome } from './views/home.js';
 import { renderCards, renderReview, openCardEditor } from './views/cards.js';
 import { renderQuizList, renderQuizRun } from './views/quiz.js';
 import { renderStats } from './views/stats.js';
-import { renderSettings, chooseVault } from './views/settings.js';
+import { openSettings, closeSettings, chooseVault } from './views/settings.js';
 import { renderAgent } from './views/agent.js';
 import { renderSpacesHub } from './views/spaces.js';
 import { resetHomeChats } from './home-chat.js';
@@ -28,10 +28,9 @@ const VIEWS = {
   quiz: renderQuizList,
   'quiz-run': renderQuizRun,
   stats: renderStats,
-  settings: renderSettings,
   agent: renderAgent,
 };
-const VIEW_TITLES = { home: 'Início', cards: 'Flashcards', review: 'Revisão', quiz: 'Quizzes', 'quiz-run': 'Quiz', stats: 'Progresso', settings: 'Configurações', agent: 'Agente de IA' };
+const VIEW_TITLES = { home: 'Início', cards: 'Flashcards', review: 'Revisão', quiz: 'Quizzes', 'quiz-run': 'Quiz', stats: 'Progresso', agent: 'Agente de IA' };
 const TICK_SECONDS = 15;
 const IDLE_LIMIT = 120;
 
@@ -267,6 +266,7 @@ function applyLayout() {
   document.body.classList.toggle('inspector-hidden', ui.inspectorHidden || !hasFile);
   document.body.classList.toggle('split', Boolean(ui.split));
   els.inspectorToggle.hidden = !hasFile;
+  els.focus.hidden = !store.isViewEnabled('focusTimer');
   panes.main.el.classList.toggle('focused', Boolean(ui.split) && ui.focus === 'main');
   panes.side.el.classList.toggle('focused', Boolean(ui.split) && ui.focus === 'side');
 }
@@ -405,7 +405,7 @@ function setFocusLength(minutes) {
 
 // ---------- Contador automático de tempo de estudo ----------
 async function tick() {
-  if (inHub || !store.hasFeature('studyTimer')) return;
+  if (inHub || !store.hasFeature('studyTimer') || !store.isViewEnabled('studyTimer')) return;
   const route = ui.route;
   const studying = Boolean(focusedPath()) || (route.type === 'view' && ['review', 'quiz-run'].includes(route.name));
   if (!studying) return;
@@ -452,12 +452,14 @@ async function checkUpdates() {
 }
 
 function celebrate(event) {
+  if (!store.isViewEnabled('celebrations')) return;
   if (event.kind === 'goal') toast('Meta diária cumprida!', { kind: 'celebrate', timeout: 5000 });
   else if (event.kind === 'level') toast(`Você subiu para o nível ${event.level}!`, { kind: 'celebrate', timeout: 5000 });
   else if (event.kind === 'achievement') toast(`Conquista desbloqueada: ${event.achievement.name}`, { kind: 'celebrate', timeout: 5000 });
 }
 
 function handleCommand(id) {
+  if (id === 'settings') return openSettings();
   if (id === 'go-spaces') return enterHub();
   if (id === 'check-updates') return checkUpdates();
   if (inHub) {
@@ -474,7 +476,6 @@ function handleCommand(id) {
     return null;
   }
   switch (id) {
-    case 'settings': return openView('settings');
     case 'new-note': return createNoteIn(currentDir());
     case 'new-card': {
       if (!store.hasFeature('review')) return null;
@@ -582,6 +583,7 @@ async function main() {
   root.append(els.hub, els.sidebar, h('main', { id: 'main' }, toolbar, h('div', { id: 'stage' }, setupPanes(), inspectorResizer(), els.inspector)));
 
   setupTabDnd();
+  setFocusLength(store.state.data.settings.focusMinutes || 25);
   await initSidebar(els.sidebar, { onOpenHub: enterHub, onSwitchSpace: enterSpace });
   applyLayout();
   await initStudyFiles();
@@ -591,9 +593,16 @@ async function main() {
   store.on('split', renderSplit);
   store.on('focus', onFocusChange);
   store.on('layout', applyLayout);
+  store.on('change', (what) => {
+    if (what !== 'settings') return;
+    applyLayout();
+    const mins = store.state.data.settings.focusMinutes || 25;
+    if (!focus.running && focus.total !== mins * 60) setFocusLength(mins);
+  });
   store.on('celebrate', celebrate);
   api.onMenu(handleCommand);
   window.addEventListener('lumen:open-hub', enterHub);
+  window.addEventListener('lumen:reload-tree', () => reloadTree());
   api.update.onStatus(onUpdateStatus);
   api.update.status().then(paintUpdate).catch(() => {});
   api.onFullscreen((on) => document.body.classList.toggle('fullscreen', on));
@@ -636,7 +645,7 @@ async function main() {
   for (const p of initialFiles) await openExternalOrVaultFile(p);
   setInterval(tick, TICK_SECONDS * 1000);
   // Exposto para depuração e testes de fumaça.
-  window.__lumen = { store, ui, navigate, openView, openFile, enterHub, enterSpace, command: handleCommand };
+  window.__lumen = { store, ui, navigate, openView, openFile, enterHub, enterSpace, openSettings, closeSettings, command: handleCommand };
 }
 
 main().catch((err) => {

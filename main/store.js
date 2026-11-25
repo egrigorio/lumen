@@ -12,6 +12,19 @@ const DEFAULTS = () => ({
     vaultPath: null,
     dailyGoalXp: 60,
     theme: 'auto',
+    accentColor: 'blue', // 'blue' | 'purple' | 'pink' | 'red' | 'orange' | 'green' | 'graphite'
+    fontSize: 'default', // 'small' | 'default' | 'large' | 'xlarge'
+    readingFontSize: 'default', // 'small' | 'default' | 'large' | 'xlarge'
+    focusMinutes: 25,
+    views: {
+      streak: true,
+      review: true,
+      focusTimer: true,
+      studyStatus: true,
+      subjectEmojis: true,
+      celebrations: true,
+      studyTimer: true,
+    },
     aiConsent: false,
     aiModel: 'fast', // 'fast' (Gemini Flash) | 'quality' (Claude Sonnet) via agy
     subjects: {}, // id -> { name, emoji, color }
@@ -67,7 +80,15 @@ class Store {
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8'));
       const d = DEFAULTS();
-      this.data = { ...d, ...raw, settings: { ...d.settings, ...(raw.settings || {}) } };
+      this.data = {
+        ...d,
+        ...raw,
+        settings: {
+          ...d.settings,
+          ...(raw.settings || {}),
+          views: { ...d.settings.views, ...(raw.settings?.views || {}) },
+        },
+      };
       migrateSpaces(this.data, raw);
     } catch (err) {
       if (err.code !== 'ENOENT') {

@@ -1,9 +1,10 @@
 // Barra lateral: navegação principal e árvore de arquivos (carregada pasta a pasta).
 import { h, clear, ico, contextMenu, promptDialog, toast, baseName, dirName } from './dom.js';
-import { state, on, subject, subjectOf, setSubjectIds, cardCounts, streak, levelInfo, today, refreshIndex, fileMeta, spaces, activeSpace, activeMode, hasFeature, spaceCards, spaceQuizzes } from './state.js';
+import { state, on, subject, subjectOf, setSubjectIds, cardCounts, streak, levelInfo, today, refreshIndex, fileMeta, spaces, activeSpace, activeMode, hasFeature, isViewEnabled, spaceCards, spaceQuizzes } from './state.js';
 import { getMode } from './lib/modes.js';
 import { isDue } from './lib/srs.js';
 import { ui, openView, openFile } from './router.js';
+import { openSettings } from './views/settings.js';
 import { kindOf } from './lib/filetypes.js';
 import { openGenerate } from './generate.js';
 import { createDocxIn } from './docx-editor.js';
@@ -106,7 +107,7 @@ function row(entry, depth) {
   const active = ui.route.type === 'file' && ui.route.path === entry.path;
   const meta = entry.dir ? null : fileMeta(entry.path);
   let leading;
-  if (isSubject && mode.useSubjectEmoji) leading = h('span', { class: 'tree-emoji' }, subject(entry.path).emoji);
+  if (isSubject && mode.useSubjectEmoji && isViewEnabled('subjectEmojis')) leading = h('span', { class: 'tree-emoji' }, subject(entry.path).emoji);
   else if (entry.dir) leading = ico(open ? 'folder-open' : 'folder', 15, 'tree-ico');
   else leading = ico(kindOf(entry.name).icon, 15, 'tree-ico');
 
@@ -156,7 +157,7 @@ function row(entry, depth) {
   entry.dir ? ico(open ? 'chevron-down' : 'chevron-right', 12, 'twisty') : h('span', { class: 'twisty' }),
   leading,
   h('span', { class: 'tree-name' }, isSubject ? subject(entry.path).name : entry.name),
-  hasFeature('studyStatus') && meta?.status === 'done' && ico('check', 12, 'tree-done'),
+  hasFeature('studyStatus') && isViewEnabled('studyStatus') && meta?.status === 'done' && ico('check', 12, 'tree-done'),
   meta?.starred && ico('star-filled', 11, 'tree-star'),
   due > 0 && h('span', { class: 'badge' }, due));
 
@@ -271,7 +272,7 @@ function renderSpaceHeader() {
 
 function renderReview() {
   if (!reviewEl || !reviewLabelEl) return;
-  const show = hasFeature('review');
+  const show = hasFeature('review') && isViewEnabled('review');
   reviewLabelEl.hidden = !show;
   reviewEl.hidden = !show;
   clear(reviewEl);
@@ -295,9 +296,9 @@ function renderReview() {
 
 function renderFooter() {
   clear(footerEl);
-  if (!hasFeature('gamification')) {
+  if (!hasFeature('gamification') || !isViewEnabled('streak')) {
     footerEl.append(
-      h('button', { class: 'side-footer-simple', title: 'Configurações (⌘,)', onClick: () => openView('settings') },
+      h('button', { class: 'side-footer-simple', title: 'Configurações (⌘,)', onClick: () => openSettings() },
         ico('settings', 15), h('span', null, 'Configurações')),
     );
     return;
@@ -312,7 +313,7 @@ function renderFooter() {
       h('span', { class: 'side-level' },
         h('span', { class: 'side-level-row' }, h('strong', null, `Nível ${lvl.level}`), h('span', { class: 'muted' }, `${today().xp}/${goal} XP hoje`)),
         h('span', { class: 'progress thin' }, h('span', { style: { width: `${pct * 100}%` } })))),
-    h('button', { class: 'icon-btn', title: 'Configurações (⌘,)', 'aria-label': 'Configurações', onClick: () => openView('settings') }, ico('settings', 16)),
+    h('button', { class: 'icon-btn', title: 'Configurações (⌘,)', 'aria-label': 'Configurações', onClick: () => openSettings() }, ico('settings', 16)),
   );
 }
 

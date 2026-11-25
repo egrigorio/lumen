@@ -2,6 +2,7 @@
 import { h, clear, ico, toast, contextMenu, promptDialog, confirmDialog, baseName } from '../dom.js';
 import { state, on, spaces, addSpace, updateSpace, removeSpace } from '../state.js';
 import { MODE_LIST, shortenHomePath } from '../lib/modes.js';
+import { openSettings } from './settings.js';
 
 const api = window.lumen;
 
@@ -114,7 +115,13 @@ export function renderSpacesHub(container, { onEnterSpace }) {
       h('header', { class: 'hub-header' },
         h('div', { class: 'hub-brand' },
           h('h1', null, 'Lumen'),
-          h('p', { class: 'muted' }, 'Escolha um espaço para abrir ou adicione uma nova pasta em cada modo.'))),
+          h('p', { class: 'muted' }, 'Escolha um espaço para abrir ou adicione uma nova pasta em cada modo.')),
+        h('button', {
+          type: 'button',
+          class: 'btn',
+          title: 'Configurações (⌘,)',
+          onClick: () => openSettings(),
+        }, ico('settings', 15), 'Configurações')),
     );
 
     const rows = h('div', { class: 'hub-rows' });

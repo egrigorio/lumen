@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { authRequiredError } = require('./agy-auth');
 
 const INLINE_EXT = new Set(['md', 'markdown', 'txt', 'rst', 'tex', 'csv', 'c', 'h', 'cpp', 'py', 'js', 'ts', 'java', 'l', 'y']);
 const MAX_INLINE_CHARS = 120000;
@@ -223,10 +224,11 @@ function extractJson(text) {
 }
 
 class AI {
-  constructor({ agyBin, opencodeBin } = {}) {
+  constructor({ agyBin, opencodeBin, getApiKey } = {}) {
     this.running = new Map();
     this.agyBin = agyBin || null;
     this.opencodeBin = opencodeBin || null;
+    this.getApiKey = typeof getApiKey === 'function' ? getApiKey : () => null;
   }
 
   #bins() {
@@ -308,9 +310,14 @@ class AI {
 
   #run(id, bin, args, cwd, label = 'agy') {
     return new Promise((resolve, reject) => {
+      const env = { ...process.env, PATH: buildCliPath(bin) };
+      if (label === 'agy') {
+        const key = this.getApiKey?.();
+        if (key) env.GEMINI_API_KEY = key;
+      }
       const child = spawnCli(bin, args, {
         cwd,
-        env: { ...process.env, PATH: buildCliPath(bin) },
+        env,
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       this.running.set(id, child);
@@ -361,9 +368,10 @@ function parseOpenCodeOutput(stdout) {
 function parseResult(kind, stdout, provider = 'agy') {
   const cliName = provider === 'opencode' ? 'OpenCode' : 'agy';
   if (/not (logged|signed) in|please (log|sign) in|authenticat/i.test(stdout) && !/"status":"SUCCESS"/.test(stdout)) {
-    throw new Error(provider === 'opencode'
-      ? 'O OpenCode CLI não está autenticado. Abra o Terminal, rode "opencode auth login" e tente de novo.'
-      : 'O Antigravity CLI não está autenticado. Abra o Terminal, rode "agy", entre na sua conta e tente de novo.');
+    if (provider === 'opencode') {
+      throw new Error('O OpenCode CLI não está autenticado. Abra o Terminal, rode "opencode auth login" e tente de novo.');
+    }
+    throw authRequiredError('Conecte o Antigravity para continuar.');
   }
   let envelope;
   try { envelope = JSON.parse(stdout); } catch { envelope = extractJson(stdout) || { response: stdout }; }

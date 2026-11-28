@@ -5,6 +5,7 @@ import { state, subjectOf, subject, addCards, addQuiz, updateSettings } from './
 import { openView, openFile } from './router.js';
 import { renderMarkdown } from './md.js';
 import { generatePrompt, copyText, summaryNotePath, askNotePath } from './agent-prompts.js';
+import { openAgyAuthModal, isAuthRequiredError } from './views/agy-auth-modal.js';
 
 const api = window.lumen;
 
@@ -103,8 +104,19 @@ export function openGenerate({ path, kind = 'cards' }) {
     } catch (err) {
       jobId = null;
       if (!m.el.isConnected) return;
-      clear(body).append(h('div', { class: 'notice error' }, ico('alert', 16), h('p', null, err.message)));
-      clear(footer).append(h('button', { class: 'btn', onClick: () => m.close() }, 'Fechar'), h('button', { class: 'btn primary', onClick: form }, 'Tentar de novo'));
+      if (isAuthRequiredError(err) && state.ai.provider !== 'opencode') {
+        const connect = () => openAgyAuthModal({ onSuccess: () => { if (m.el.isConnected) run(); } });
+        clear(body).append(h('div', { class: 'notice' }, ico('lock', 16), h('div', null,
+          h('strong', null, 'Conecte o Antigravity para continuar'),
+          h('p', { class: 'muted small' }, 'Entre com sua conta Google ou insira uma chave de API para gerar o material.'))));
+        clear(footer).append(
+          h('button', { class: 'btn', onClick: () => m.close() }, 'Fechar'),
+          h('button', { class: 'btn primary', onClick: connect }, 'Conectar Antigravity'));
+        connect();
+      } else {
+        clear(body).append(h('div', { class: 'notice error' }, ico('alert', 16), h('p', null, err.message)));
+        clear(footer).append(h('button', { class: 'btn', onClick: () => m.close() }, 'Fechar'), h('button', { class: 'btn primary', onClick: form }, 'Tentar de novo'));
+      }
     }
   };
 

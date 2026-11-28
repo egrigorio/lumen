@@ -2,7 +2,11 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const invoke = async (channel, ...args) => {
   const res = await ipcRenderer.invoke(channel, ...args);
-  if (!res.ok) throw new Error(res.error);
+  if (!res.ok) {
+    const err = new Error(res.error);
+    if (res.code) err.code = res.code;
+    throw err;
+  }
   return res.value;
 };
 
@@ -65,6 +69,10 @@ contextBridge.exposeInMainWorld('lumen', {
   },
   agent: {
     status: () => invoke('agent:status'),
+    authStatus: () => invoke('agent:authStatus'),
+    authenticate: (opts) => invoke('agent:authenticate', opts),
+    cancelAuth: () => invoke('agent:cancelAuth'),
+    logout: () => invoke('agent:logout'),
     newChat: (opts) => invoke('agent:new', opts),
     resume: (opts) => invoke('agent:resume', opts),
     folder: (rel) => invoke('agent:folder', rel),

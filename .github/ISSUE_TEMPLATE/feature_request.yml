@@ -1,0 +1,37 @@
+name: Feature Request
+description: Suggest a new feature or improvement for Lumen
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to make Lumen better? Share the problem you're trying to solve and how you envision it working.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or motivation
+      description: What study workflow problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: Describe the feature or behavior you'd like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Any workarounds or alternative designs you thought about?
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Add mockups, references, or links if helpful.
+    validations:
+      required: false

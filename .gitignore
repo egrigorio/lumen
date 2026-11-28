@@ -1,5 +1,30 @@
+# Dependencies
 node_modules/
+
+# Build outputs
 dist/
-npm-install.log
-.DS_Store
 main/build-info.json
+
+# Logs
+*.log
+npm-debug.log*
+npm-install.log
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Editors & IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Test coverage & temp files
+coverage/
+tmp/

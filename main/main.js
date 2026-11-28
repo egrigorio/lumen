@@ -5,7 +5,7 @@ const path = require('node:path');
 const { Readable } = require('node:stream');
 const { Store } = require('./store');
 const { Vault } = require('./vault');
-const { AI } = require('./ai');
+const { AI, listOpenCodeModels } = require('./ai');
 const zip = require('./zip');
 const { compileTypst, upgradeTypst } = require('./typst');
 const docxFiles = require('./docx');
@@ -350,12 +350,14 @@ function registerIpc() {
   handle('data:load', () => store.data);
   handle('data:save', async (data) => {
     const before = JSON.stringify([store.data.settings.vaultPath, store.data.settings.ignoreNames, store.data.settings.ignorePaths]);
+    const prevProvider = store.data.settings.aiProvider;
     store.replace(data);
     const after = JSON.stringify([data.settings.vaultPath, data.settings.ignoreNames, data.settings.ignorePaths]);
     if (before !== after) {
       applyVaultConfig();
       await store.flush();
     }
+    if (prevProvider !== data.settings.aiProvider) agent?.setProvider(data.settings.aiProvider || 'auto');
     if (data.settings.theme !== nativeTheme.themeSource) nativeTheme.themeSource = data.settings.theme === 'auto' ? 'system' : data.settings.theme;
   });
   ipcMain.on('data:save-sync', (event, data) => {
@@ -524,8 +526,16 @@ function registerIpc() {
     };
   });
 
-  handle('ai:status', () => ai.status());
-  handle('ai:generate', (opts) => ai.generate({ ...opts, absPath: resolveFile(opts.path), model: store.data.settings.aiModel || 'fast' }));
+  handle('ai:status', () => ai.status(store.data.settings.aiProvider || 'auto'));
+  handle('ai:models', () => listOpenCodeModels());
+  handle('ai:generate', (opts) => {
+    const provider = store.data.settings.aiProvider || 'auto';
+    const effective = ai.status(provider).provider;
+    const model = effective === 'opencode'
+      ? (store.data.settings.opencodeModel || '')
+      : (store.data.settings.aiModel || 'fast');
+    return ai.generate({ ...opts, absPath: resolveFile(opts.path), provider, model });
+  });
   handle('ai:cancel', (id) => ai.cancel(id));
 
   // Usado pelo contador de tempo de estudo: só conta com a janela em foco e o usuário ativo.
@@ -575,7 +585,16 @@ if (!gotLock) {
     registerProtocol();
     updater = new Updater({ onStatus: (status) => send('update:status', status) });
     chats = new ChatStore(path.join(app.getPath('userData'), 'chats'));
-    agent = new AgentHost({ appRoot: APP_ROOT, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, dataFile: store.file, send, askRenderer, vault });
+    agent = new AgentHost({
+      appRoot: APP_ROOT,
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      dataFile: store.file,
+      send,
+      askRenderer,
+      vault,
+      getProvider: () => store.data.settings.aiProvider || 'auto',
+    });
     registerIpc();
     buildMenu();
     createWindow();

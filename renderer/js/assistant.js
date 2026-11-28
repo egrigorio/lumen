@@ -73,9 +73,17 @@ function wireQuote() {
   document.addEventListener('scroll', hideQuoteBtn, true);
 }
 
-// Modelos padrão por configuração (antes da sessão existir, quando ainda não sabemos a lista do agy).
+// Modelos padrão por configuração (antes da sessão existir, quando ainda não sabemos a lista do agente).
 const DEFAULT_MODEL = { fast: 'gemini-3.8-flash', quality: 'claude-sonnet-4-6' };
-const knownModels = () => { try { return JSON.parse(localStorage.getItem('lumen.agentModels')) || null; } catch { return null; } };
+const currentProvider = () => (state.ai?.provider === 'opencode' ? 'opencode' : 'agy');
+const modelsStorageKey = (provider = currentProvider()) => `lumen.agentModels.${provider}`;
+const knownModels = (provider = currentProvider()) => {
+  try {
+    return JSON.parse(localStorage.getItem(modelsStorageKey(provider)))
+      || (provider === 'agy' ? JSON.parse(localStorage.getItem('lumen.agentModels')) : null)
+      || null;
+  } catch { return null; }
+};
 
 const TOOL_LABEL = {
   doc_info: 'Vendo o arquivo e a seleção', doc_read: 'Lendo o documento', doc_edit: 'Editando o documento', doc_export_pdf: 'Exportando PDF',
@@ -115,7 +123,9 @@ function consent() {
       title: 'Usar o assistente?',
       width: 440,
       body: [
-        h('p', null, 'O assistente usa o Antigravity CLI (agy) com a sua conta. O que você escrever e o conteúdo do arquivo aberto são enviados ao provedor do modelo escolhido (Google ou Anthropic).'),
+        h('p', null, currentProvider() === 'opencode'
+          ? 'O assistente usa o OpenCode CLI (opencode) com os modelos configurados na sua máquina. O que você escrever e o conteúdo do arquivo aberto são enviados ao provedor do modelo escolhido.'
+          : 'O assistente usa o Antigravity CLI (agy) com a sua conta. O que você escrever e o conteúdo do arquivo aberto são enviados ao provedor do modelo escolhido (Google ou Anthropic).'),
         h('label', { class: 'row', style: { gap: '8px', marginTop: '10px' } }, remember, h('span', null, 'Não perguntar de novo')),
       ],
       footer: [
@@ -191,7 +201,16 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
 
   // ----- Modelo -----
   function paintModels() {
+    const provider = currentProvider();
     const model = configOptions.find((o) => o.id === 'model');
+    if (provider === 'opencode') {
+      const wanted = model?.currentValue || state.data.settings.opencodeModel || '';
+      const options = model?.options?.length
+        ? model.options
+        : [{ value: wanted, name: wanted || 'Padrão do OpenCode' }];
+      clear(modelSel).append(...options.map((o) => h('option', { value: o.value, selected: o.value === wanted }, o.name.replace(/\s*\(.*\)$/, ''))));
+      return;
+    }
     const wanted = model?.currentValue || DEFAULT_MODEL[state.data.settings.aiModel] || DEFAULT_MODEL.fast;
     const options = model?.options || [{ value: DEFAULT_MODEL.fast, name: 'Gemini 3.8 Flash' }, { value: DEFAULT_MODEL.quality, name: 'Claude Sonnet 4.6' }];
     clear(modelSel).append(...options.map((o) => h('option', { value: o.value, selected: o.value === wanted }, o.name.replace(/\s*\(.*\)$/, ''))));
@@ -727,7 +746,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       if (r.sessionId && r.sessionId !== savedSession) onSession?.(r.sessionId);
       savedSession = null;
       configOptions = r.configOptions?.length ? r.configOptions : configOptions;
-      try { localStorage.setItem('lumen.agentModels', JSON.stringify(configOptions.filter((o) => o.id === 'model'))); } catch {}
+      try { localStorage.setItem(modelsStorageKey(r.provider || currentProvider()), JSON.stringify(configOptions.filter((o) => o.id === 'model'))); } catch {}
       for (const f of initial) announced.add(f); // já foram no prompt de sistema
       paintModels();
     });

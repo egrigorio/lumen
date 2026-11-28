@@ -11,11 +11,12 @@ const api = window.lumen;
 export function openGenerate({ path, kind = 'cards' }) {
   const sid = subjectOf(path) || '_';
   const name = baseName(path);
+  const providerLabel = state.ai.provider === 'opencode' ? 'OpenCode' : 'agy';
   const body = h('div', { class: 'gen' });
   const footer = h('div', { class: 'row end' });
   let jobId = null;
   const m = modal({
-    title: { cards: 'Gerar flashcards', quiz: 'Gerar quiz', summary: 'Gerar resumo', ask: 'Perguntar ao agy' }[kind],
+    title: { cards: 'Gerar flashcards', quiz: 'Gerar quiz', summary: 'Gerar resumo', ask: `Perguntar ao ${providerLabel}` }[kind],
     width: kind === 'summary' || kind === 'ask' ? 680 : 560,
     body,
     footer,
@@ -52,8 +53,8 @@ export function openGenerate({ path, kind = 'cards' }) {
         h('label', { class: 'field grow' }, h('span', null, 'Língua'), language)),
       ...(isAsk ? [] : [h('label', { class: 'field' }, h('span', null, 'Foco'), focus)]),
       h('p', { class: 'muted small' }, state.ai.available
-        ? 'O agy deste Mac lê o material e gera o resultado. Prefere usar outro agente? Copie o prompt abaixo.'
-        : 'Antigravity CLI (agy) não encontrado: copie o prompt abaixo e cole no seu agente de IA.'),
+        ? `O ${providerLabel} deste Mac lê o material e gera o resultado. Prefere usar outro agente? Copie o prompt abaixo.`
+        : 'Nenhum CLI de IA (agy ou opencode) encontrado: copie o prompt abaixo e cole no seu agente de IA.'),
       h('label', { class: 'field' }, h('span', null, 'Prompt para outro agente'), promptBox),
       h('p', { class: 'muted small' }, textual
         ? (isSummary ? 'O agente salva o resumo como nota na pasta lumen da cadeira. ' : '')
@@ -64,22 +65,22 @@ export function openGenerate({ path, kind = 'cards' }) {
       if (await copyText(currentPrompt())) toast('Prompt copiado. Cole no seu agente.', { kind: 'success' });
       else { promptBox.focus(); promptBox.select(); toast('Não foi possível copiar; selecione o texto e use ⌘C.', { kind: 'error' }); }
     };
-    const agy = state.ai.available;
+    const hasCli = state.ai.available;
     clear(footer).append(
-      h('button', { class: agy ? 'btn' : 'btn primary', autofocus: !agy, onClick: copy }, ico('copy', 13), 'Copiar prompt'),
+      h('button', { class: hasCli ? 'btn' : 'btn primary', autofocus: !hasCli, onClick: copy }, ico('copy', 13), 'Copiar prompt'),
       h('span', { class: 'spacer' }),
       h('button', { class: 'btn', onClick: () => m.close() }, 'Fechar'),
-      agy ? h('button', { class: 'btn primary', autofocus: !isAsk, title: 'Usa o Antigravity CLI deste Mac; exige "agy" autenticado (⌘↩)', onClick: confirmDirect }, ico('sparkles', 13), isAsk ? 'Enviar ao agy' : 'Gerar com agy') : '');
+      hasCli ? h('button', { class: 'btn primary', autofocus: !isAsk, title: `Usa o ${providerLabel} deste Mac (⌘↩)`, onClick: confirmDirect }, ico('sparkles', 13), isAsk ? `Enviar ao ${providerLabel}` : `Gerar com ${providerLabel}`) : '');
     if (isAsk) requestAnimationFrame(() => ask.focus());
   };
 
-  // A geração pelo agy envia o conteúdo do arquivo ao provedor do modelo: pede confirmação na primeira vez.
+  // A geração pelo CLI envia o conteúdo do arquivo ao provedor do modelo: pede confirmação na primeira vez.
   const confirmDirect = () => {
-    if (isAsk && !ask.value.trim()) { ask.focus(); toast('Escreva o que você quer pedir ao agy.', { kind: 'error' }); return undefined; }
+    if (isAsk && !ask.value.trim()) { ask.focus(); toast(`Escreva o que você quer pedir ao ${providerLabel}.`, { kind: 'error' }); return undefined; }
     if (state.data.settings.aiConsent) return run();
     clear(body).append(h('div', { class: 'notice' }, ico('info', 16),
       h('div', null,
-        h('p', null, 'O conteúdo deste arquivo será enviado ao provedor do modelo (Google ou Anthropic) através do seu Antigravity CLI (agy) para gerar o material. Evite arquivos com dados pessoais.'),
+        h('p', null, `O conteúdo deste arquivo será enviado ao provedor do modelo através do seu CLI local (${providerLabel}) para gerar o material. Evite arquivos com dados pessoais.`),
         h('label', { class: 'check' }, remember, 'Não avisar de novo'))));
     clear(footer).append(h('button', { class: 'btn', onClick: form }, 'Voltar'), h('button', { class: 'btn primary', onClick: run }, 'Continuar'));
     return undefined;
@@ -89,7 +90,7 @@ export function openGenerate({ path, kind = 'cards' }) {
     if (remember.checked) updateSettings({ aiConsent: true });
     jobId = uid();
     clear(body).append(h('div', { class: 'gen-wait' }, h('div', { class: 'spinner' }),
-      h('p', null, { cards: 'O agy está lendo o material e escrevendo os cartões…', quiz: 'O agy está lendo o material e preparando o quiz…', summary: 'O agy está lendo o material e escrevendo o resumo…', ask: 'O agy está lendo o material e preparando a resposta…' }[kind]),
+      h('p', null, { cards: `O ${providerLabel} está lendo o material e escrevendo os cartões…`, quiz: `O ${providerLabel} está lendo o material e preparando o quiz…`, summary: `O ${providerLabel} está lendo o material e escrevendo o resumo…`, ask: `O ${providerLabel} está lendo o material e preparando a resposta…` }[kind]),
       h('p', { class: 'muted small' }, 'PDFs longos podem demorar um ou dois minutos.')));
     clear(footer).append(h('button', { class: 'btn', onClick: () => m.close() }, 'Cancelar'));
     try {

@@ -1,5 +1,5 @@
-// Assistente do inspetor: conversa com o agente do Antigravity CLI pelo Agent Client Protocol
-// (`agy acp`, JSON-RPC por stdio — o mesmo protocolo que editores usam para embutir agentes).
+// Assistente do inspetor: conversa com o agente local (Antigravity `agy acp` ou OpenCode `opencode acp`)
+// pelo Agent Client Protocol (JSON-RPC por stdio — o mesmo protocolo que editores usam para embutir agentes).
 //
 // Cada conversa (uma por arquivo aberto) é uma sessão ACP que recebe dois servidores MCP:
 //   - "lumen": o servidor do app (mcp/server.js) — pasta de estudo, flashcards e quizzes;
@@ -13,7 +13,7 @@ const fsp = require('node:fs/promises');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { findAgy } = require('./ai');
+const { findAgy, findOpenCode, resolveProvider } = require('./ai');
 const { listFolderFiles, formatFolderContext } = require('./folder-context');
 
 // Ferramentas do documento aberto. A execução fica no renderer (renderer/js/assistant.js).
@@ -114,9 +114,12 @@ const WORK_VAULT_PROMPT = `Você é o assistente embutido no Lumen, no modo Trab
 - Responda em português do Brasil (ou no idioma do usuário), de forma direta. Use Markdown simples.`;
 
 class AgentHost {
-  constructor({ appRoot, isPackaged, resourcesPath, dataFile, send, askRenderer, vault, bin }) {
+  constructor({ appRoot, isPackaged, resourcesPath, dataFile, send, askRenderer, vault, bin, provider, getProvider }) {
     this.vault = vault || null;
     this.bin = bin || null;
+    this.provider = provider || null;
+    this.getProvider = getProvider || (() => this.provider || 'auto');
+    this.activeProvider = null;
     this.appRoot = appRoot;
     this.isPackaged = isPackaged;
     this.resourcesPath = resourcesPath;
@@ -127,7 +130,7 @@ class AgentHost {
     this.ready = null;
     this.pending = new Map();
     this.seq = 0;
-    this.chats = new Map(); // chatId → { sessionId, workDir, restricted }
+    this.chats = new Map(); // chatId → { sessionId, workDir, restricted, systemPrompt, promptInjected }
     this.bySession = new Map(); // sessionId → chatId
     this.supportsImage = false;
     this.token = crypto.randomBytes(16).toString('hex');
@@ -135,8 +138,47 @@ class AgentHost {
     this.server = null;
   }
 
+  #resolveTarget() {
+    if (this.bin) {
+      const provider = this.provider === 'opencode' ? 'opencode' : 'agy';
+      return {
+        provider,
+        bin: this.bin,
+        pref: provider,
+        providers: { agy: provider === 'agy', opencode: provider === 'opencode' },
+      };
+    }
+    const pref = this.getProvider?.() || 'auto';
+    const agyBin = findAgy();
+    const opencodeBin = findOpenCode();
+    const provider = resolveProvider(pref, { agyBin, opencodeBin });
+    const bin = provider === 'opencode' ? opencodeBin : provider === 'agy' ? agyBin : null;
+    return {
+      provider,
+      bin,
+      pref,
+      providers: { agy: Boolean(agyBin), opencode: Boolean(opencodeBin) },
+    };
+  }
+
   status() {
-    return { available: Boolean(findAgy()) };
+    const t = this.#resolveTarget();
+    return {
+      available: Boolean(t.bin),
+      provider: t.provider || (t.pref === 'opencode' ? 'opencode' : 'agy'),
+      providers: t.providers,
+    };
+  }
+
+  setProvider(next) {
+    this.provider = next || 'auto';
+    const target = this.#resolveTarget();
+    if (this.child && this.activeProvider && target.provider !== this.activeProvider) {
+      this.child.kill();
+      this.child = null;
+      this.ready = null;
+      this.activeProvider = null;
+    }
   }
 
   mcpPath(file) {
@@ -179,11 +221,23 @@ class AgentHost {
     fs.chmodSync(this.sock, 0o600);
   }
 
-  // ---------- Processo do agy ----------
+  // ---------- Processo ACP (agy ou opencode) ----------
   start() {
-    if (this.ready) return this.ready;
-    const bin = this.bin || findAgy();
-    if (!bin) return Promise.reject(new Error('Antigravity CLI (agy) não encontrado. Instale-o para usar o assistente.'));
+    const { provider, bin, pref } = this.#resolveTarget();
+    if (this.ready && this.activeProvider === provider) return this.ready;
+    if (this.child && this.activeProvider !== provider) {
+      this.child.kill();
+      this.child = null;
+      this.ready = null;
+      this.activeProvider = null;
+    }
+    if (!bin) {
+      if (pref === 'opencode') return Promise.reject(new Error('OpenCode CLI (opencode) não encontrado. Instale-o ou troque o provedor em Configurações.'));
+      if (pref === 'agy') return Promise.reject(new Error('Antigravity CLI (agy) não encontrado. Instale-o ou troque o provedor em Configurações.'));
+      return Promise.reject(new Error('Nenhum CLI de IA (agy ou opencode) encontrado. Instale um deles para usar o assistente.'));
+    }
+    this.activeProvider = provider;
+    const cliLabel = provider === 'opencode' ? 'OpenCode' : 'agy';
     this.ready = (async () => {
       await this.listen();
       const child = spawn(bin, ['acp'], {
@@ -204,9 +258,12 @@ class AgentHost {
       });
       child.stderr.on('data', () => {});
       child.on('exit', () => {
-        this.child = null;
-        this.ready = null;
-        for (const p of this.pending.values()) p.reject(new Error('O agy foi encerrado.'));
+        if (this.child === child) {
+          this.child = null;
+          this.ready = null;
+          this.activeProvider = null;
+        }
+        for (const p of this.pending.values()) p.reject(new Error(`O ${cliLabel} foi encerrado.`));
         this.pending.clear();
         for (const chatId of this.chats.keys()) this.send('agent:update', { chatId, update: { sessionUpdate: 'lumen_stopped' } });
         this.chats.clear();
@@ -215,13 +272,13 @@ class AgentHost {
       const initRes = await this.#request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
       this.supportsImage = Boolean(initRes?.agentCapabilities?.promptCapabilities?.image);
     })();
-    this.ready.catch(() => { this.ready = null; });
+    this.ready.catch(() => { this.ready = null; this.activeProvider = null; });
     return this.ready;
   }
 
   #request(method, params) {
     return new Promise((resolve, reject) => {
-      if (!this.child) { reject(new Error('O agy não está em execução.')); return; }
+      if (!this.child) { reject(new Error('O agente de IA não está em execução.')); return; }
       const id = ++this.seq;
       this.pending.set(id, { resolve, reject });
       this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
@@ -243,7 +300,7 @@ class AgentHost {
       const p = this.pending.get(m.id);
       if (!p) return;
       this.pending.delete(m.id);
-      if (m.error) p.reject(new Error(authMessage(m.error.message) || m.error.message || 'Erro do agy.'));
+      if (m.error) p.reject(new Error(authMessage(m.error.message, this.activeProvider) || m.error.message || 'Erro do agente de IA.'));
       else p.resolve(m.result);
       return;
     }
@@ -273,7 +330,7 @@ class AgentHost {
     }
     if (/^mcp_lumen_/.test(name) && allow) { this.#respond(m.id, { outcome: { outcome: 'selected', optionId: allow.optionId } }); return; }
     // Terminal e escrita de arquivos não fazem parte do assistente: recusados sem perguntar.
-    if ((toolCall?.kind === 'execute' || /^(run_command|write_file|edit_file|send_input|browser_)/.test(name)) && deny) {
+    if ((toolCall?.kind === 'execute' || /^(run_command|bash|write_file|edit_file|send_input|browser_)/.test(name)) && deny) {
       this.#respond(m.id, { outcome: { outcome: 'selected', optionId: deny.optionId } });
       if (chatId) this.send('agent:update', { chatId, update: { sessionUpdate: 'lumen_blocked', title: toolCall?.title || name } });
       return;
@@ -301,11 +358,14 @@ class AgentHost {
     const env = (vars) => Object.entries({ ELECTRON_RUN_AS_NODE: '1', ...vars }).map(([name, value]) => ({ name, value: String(value) }));
     const servers = [{ name: 'lumen', command: node, args: [this.mcpPath('server.js')], env: env({ LUMEN_DATA: this.dataFile }) }];
     if (scope !== 'vault') servers.unshift({ name: 'lumen_doc', command: node, args: [this.mcpPath('live.js')], env: env({ LUMEN_SOCK: this.sock, LUMEN_TOKEN: this.token, LUMEN_CHAT: chatId }) });
+    if (this.activeProvider === 'opencode') return { cwd: workDir, mcpServers: servers };
     return { cwd: workDir, mcpServers: servers, _meta: { antigravity: { systemPrompt: { append: prompt } } } };
   }
 
   async #applyModel(sessionId, model, configOptions) {
     if (!model) return configOptions;
+    const modelOpt = Array.isArray(configOptions) ? configOptions.find((o) => o.id === 'model') : null;
+    if (modelOpt?.options?.length && !modelOpt.options.some((o) => o.value === model)) return configOptions;
     try { return (await this.#request('session/set_config_option', { sessionId, configId: 'model', value: model })).configOptions || configOptions; } catch { return configOptions; }
   }
 
@@ -335,13 +395,19 @@ class AgentHost {
     const base = scope === 'vault' ? this.#vaultPrompt(mode) : filePrompt;
     const prompt = base + (folderTexts.length ? `\n\n${folderTexts.join('\n\n')}` : '') + (copied ? `\nUma cópia do arquivo aberto está na pasta de trabalho como "${copied}": leia-a com as suas ferramentas de arquivo.` : '');
     const result = await this.#request('session/new', this.#sessionParams({ chatId, workDir, scope, prompt }));
-    this.chats.set(chatId, { sessionId: result.sessionId, workDir, restricted: false });
+    this.chats.set(chatId, {
+      sessionId: result.sessionId,
+      workDir,
+      restricted: false,
+      systemPrompt: prompt,
+      promptInjected: this.activeProvider !== 'opencode',
+    });
     this.bySession.set(result.sessionId, chatId);
     const configOptions = await this.#applyModel(result.sessionId, model, result.configOptions || []);
-    return { configOptions, sessionId: result.sessionId };
+    return { configOptions, sessionId: result.sessionId, provider: this.activeProvider };
   }
 
-  // Retoma uma conversa anterior do Início (session/load do ACP). As mensagens antigas que o agy
+  // Retoma uma conversa anterior do Início (session/load do ACP). As mensagens antigas que o agente
   // reenvia durante o carregamento são descartadas: o renderer já mostra o histórico salvo.
   async resumeChat({ chatId, sessionId, model, scope = 'vault', mode = 'study' }) {
     await this.start();
@@ -351,10 +417,16 @@ class AgentHost {
       const filePrompt = mode === 'study' ? SYSTEM_PROMPT : WORK_SYSTEM_PROMPT;
       const prompt = scope === 'vault' ? this.#vaultPrompt(mode) : filePrompt;
       const result = await this.#request('session/load', { sessionId, ...this.#sessionParams({ chatId, workDir, scope, prompt }) });
-      this.chats.set(chatId, { sessionId, workDir, restricted: false });
+      this.chats.set(chatId, {
+        sessionId,
+        workDir,
+        restricted: false,
+        systemPrompt: prompt,
+        promptInjected: true,
+      });
       this.bySession.set(sessionId, chatId);
       const configOptions = await this.#applyModel(sessionId, model, result?.configOptions || []);
-      return { configOptions, sessionId };
+      return { configOptions, sessionId, provider: this.activeProvider };
     } catch (err) {
       fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
       throw err;
@@ -369,6 +441,10 @@ class AgentHost {
       ? images.filter((img) => img && typeof img.data === 'string' && img.data.length > 0)
       : [];
     let bodyText = String(text || '');
+    if (!chat.promptInjected && chat.systemPrompt) {
+      bodyText = `<instrucoes_do_sistema>\n${chat.systemPrompt}\n</instrucoes_do_sistema>\n\n${bodyText}`;
+      chat.promptInjected = true;
+    }
     let prompt;
     if (validImages.length && this.supportsImage) {
       prompt = [
@@ -419,13 +495,20 @@ class AgentHost {
     this.child?.kill();
     this.server?.close();
     try { fs.unlinkSync(this.sock); } catch {}
+    for (const chat of this.chats.values()) {
+      if (chat.workDir) try { fs.rmSync(chat.workDir, { recursive: true, force: true }); } catch {}
+    }
+    this.chats.clear();
+    this.bySession.clear();
   }
 }
 
-function authMessage(msg) {
-  return /auth|sign.?in|log.?in|credential/i.test(String(msg || ''))
-    ? 'O Antigravity CLI não está autenticado. Abra o Terminal, rode "agy", entre na sua conta e tente de novo.'
-    : null;
+function authMessage(msg, provider = 'agy') {
+  if (!/auth|sign.?in|log.?in|credential/i.test(String(msg || ''))) return null;
+  if (provider === 'opencode') {
+    return 'O OpenCode CLI não está autenticado. Abra o Terminal, rode "opencode auth login" e tente de novo.';
+  }
+  return 'O Antigravity CLI não está autenticado. Abra o Terminal, rode "agy", entre na sua conta e tente de novo.';
 }
 
 module.exports = { AgentHost, DOC_TOOLS };

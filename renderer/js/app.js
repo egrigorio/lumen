@@ -232,7 +232,7 @@ function renderTabs() {
     const active = path === focused;
     const visible = !active && (path === mainPath || path === ui.split);
     const isPreview = path === ui.previewTab;
-    const tab = h('div', { class: `tab ${active ? 'active' : ''} ${visible ? 'visible' : ''} ${isPreview ? 'preview' : ''}`, title: isPreview ? `${path}\nPré-visualização · ⌥ clique: abrir ao lado · duplo clique: fixar aba` : `${path}\n⌥ clique: abrir ao lado · duplo clique: renomear`, role: 'tab', 'aria-selected': String(active), draggable: 'true', 'data-path': path,
+    const tab = h('div', { class: `tab ${active ? 'active' : ''} ${visible ? 'visible' : ''} ${isPreview ? 'is-preview' : ''}`, title: isPreview ? `${path}\nPré-visualização · ⌥ clique: abrir ao lado · duplo clique: fixar aba` : `${path}\n⌥ clique: abrir ao lado · duplo clique: renomear`, role: 'tab', 'aria-selected': String(active), draggable: 'true', 'data-path': path,
       onClick: (e) => {
         if (isPreview && e.detail >= 2) {
           lastPinned = { path, at: Date.now() };

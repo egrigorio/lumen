@@ -202,6 +202,7 @@ test('installOpenCode: pula se já instalado, tenta fallback e falha com mensage
   const installed = await installOpenCode({
     platform: 'darwin',
     findOpenCodeFn: () => found,
+    findBinFn: (name) => (name === 'brew' ? '/opt/homebrew/bin/brew' : null),
     spawnFn: fakeSpawn,
   });
   assert.equal(installed.ok, true);

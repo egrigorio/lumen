@@ -13,8 +13,7 @@ Grab the latest pre-built installer from **[GitHub Releases](https://github.com/
 | Platform | File | How to install |
 | --- | --- | --- |
 | **macOS** (Apple Silicon) | `Lumen-macOS.zip` | Unzip and drag `Lumen.app` into `/Applications` |
-| **Windows** (Installer) | `Lumen Setup *.exe` | Run the installer and follow the wizard |
-| **Windows** (Portable) | `Lumen *.exe` | Run directly without installing |
+| **Windows** | `Lumen.Setup.*.exe` | Run the installer and follow the wizard |
 
 > **Unsigned open-source builds:** On first launch, macOS Gatekeeper or Windows SmartScreen may show a warning because the binaries are not code-signed yet. On macOS, right-click `Lumen.app` → **Open**; on Windows, click **More info → Run anyway**.
 
@@ -55,7 +54,7 @@ npm test
 
 ```bash
 npm run dist      # macOS (generates dist/*/Lumen.app)
-npm run dist:win  # Windows (generates NSIS installer & portable .exe in dist/)
+npm run dist:win  # Windows (generates NSIS installer in dist/)
 ```
 
 ## Keyboard Shortcuts

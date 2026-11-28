@@ -2,7 +2,7 @@
   "name": "lumen",
   "productName": "Lumen",
   "version": "0.2.0",
-  "description": "All-in-one study desktop app for macOS: files, notes, flashcards, quizzes, and progress tracking",
+  "description": "All-in-one study desktop app for macOS and Windows: files, notes, flashcards, quizzes, and progress tracking",
   "author": "Enzo Grigorio",
   "license": "MIT",
   "private": true,
@@ -17,6 +17,7 @@
   "keywords": [
     "electron",
     "macos",
+    "windows",
     "study",
     "flashcards",
     "spaced-repetition",
@@ -43,7 +44,7 @@
       "target": "dir"
     },
     "win": {
-      "target": ["nsis", "portable"]
+      "target": ["nsis"]
     },
     "nsis": {
       "oneClick": false,

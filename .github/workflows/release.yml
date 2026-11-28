@@ -93,8 +93,7 @@ jobs:
             ## Downloads
 
             - **macOS (Apple Silicon):** download `Lumen-macOS.zip`, unzip it, and drag `Lumen.app` to `/Applications`.
-            - **Windows (Installer):** download `Lumen Setup *.exe` and run the installer.
-            - **Windows (Portable):** download `Lumen *.exe` and run directly.
+            - **Windows:** download `Lumen.Setup.*.exe` and run the installer.
 
             > **Note:** Binaries are unsigned open-source builds. On first run, macOS Gatekeeper (right-click → Open) or Windows SmartScreen (More info → Run anyway) may ask for confirmation.
           files: release-assets/*

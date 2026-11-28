@@ -1,6 +1,24 @@
 // Utilitários de DOM e componentes de interface compartilhados (modal, toast, menu de contexto).
 import { icon } from './lib/icons.js';
 
+export const PLATFORM = (typeof window !== 'undefined' && window.lumen?.platform)
+  || (typeof navigator !== 'undefined' && /Win/i.test(navigator.platform) ? 'win32' : 'darwin');
+export const IS_MAC = PLATFORM === 'darwin';
+export const IS_WIN = PLATFORM === 'win32';
+export const isModKey = (e) => (IS_MAC ? e.metaKey : e.ctrlKey);
+export function fmtShortcut(label) {
+  if (IS_MAC || typeof label !== 'string' || !label) return label;
+  return label
+    .replace(/⌥⌘/g, 'Ctrl+Alt+')
+    .replace(/⌘⌥/g, 'Ctrl+Alt+')
+    .replace(/⇧⌘/g, 'Ctrl+Shift+')
+    .replace(/⌘⇧/g, 'Ctrl+Shift+')
+    .replace(/⌘/g, 'Ctrl+')
+    .replace(/⌥/g, 'Alt+')
+    .replace(/⇧/g, 'Shift+')
+    .replace(/↩/g, 'Enter');
+}
+
 export function h(tag, props, ...children) {
   const el = document.createElement(tag);
   if (props) {
@@ -8,6 +26,7 @@ export function h(tag, props, ...children) {
       if (v == null || v === false) continue;
       if (k === 'class') el.className = v;
       else if (k === 'html') el.innerHTML = v;
+      else if (k === 'title' && typeof v === 'string') el.title = fmtShortcut(v);
       else if (k === 'style' && typeof v === 'object') {
         // Propriedades personalizadas (--x) só são aceitas via setProperty.
         for (const [prop, val] of Object.entries(v)) { if (prop.startsWith('--')) el.style.setProperty(prop, val); else el.style[prop] = val; }
@@ -80,16 +99,18 @@ export function relativeTime(t) {
   return new Date(t).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' });
 }
 
-export const baseName = (p) => p.slice(p.lastIndexOf('/') + 1);
-export const dirName = (p) => (p.includes('/') ? p.slice(0, p.lastIndexOf('/')) : '');
+const normPath = (p) => String(p || '').replace(/\\/g, '/');
+export const baseName = (p) => { const n = normPath(p); return n.slice(n.lastIndexOf('/') + 1); };
+export const dirName = (p) => { const n = normPath(p); return n.includes('/') ? n.slice(0, n.lastIndexOf('/')) : ''; };
 export const stripExt = (n) => n.replace(/\.[^./]+$/, '');
-export const isExternalPath = (p) => typeof p === 'string' && p.startsWith('/');
+export const isExternalPath = (p) => typeof p === 'string' && (p.startsWith('/') || /^[a-zA-Z]:[\\/]/.test(p) || p.startsWith('\\\\'));
+const encodeExtPath = (p) => `/${normPath(p).replace(/^\/+/, '').split('/').map(encodeURIComponent).join('/')}`;
 export const vaultUrl = (p) => (isExternalPath(p)
-  ? `lumen://ext${p.split('/').map(encodeURIComponent).join('/')}`
-  : `lumen://vault/${p.split('/').map(encodeURIComponent).join('/')}`);
+  ? `lumen://ext${encodeExtPath(p)}`
+  : `lumen://vault/${normPath(p).split('/').map(encodeURIComponent).join('/')}`);
 export const zipUrl = (p, entry) => (isExternalPath(p)
-  ? `lumen://zip${p.split('/').map(encodeURIComponent).join('/')}?ext=1&entry=${encodeURIComponent(entry)}`
-  : `lumen://zip/${p.split('/').map(encodeURIComponent).join('/')}?entry=${encodeURIComponent(entry)}`);
+  ? `lumen://zip${encodeExtPath(p)}?ext=1&entry=${encodeURIComponent(entry)}`
+  : `lumen://zip/${normPath(p).split('/').map(encodeURIComponent).join('/')}?entry=${encodeURIComponent(entry)}`);
 
 // ---------- Toasts ----------
 export function toast(message, { kind = 'info', action, timeout = 3200 } = {}) {

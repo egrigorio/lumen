@@ -1,7 +1,7 @@
 // Assistente no inspetor: conversa com o agente do agy (ACP, ver main/agent.js) sobre o arquivo aberto.
 // O agente lê e edita o documento pelas ferramentas doc_* (executadas aqui, via ctx.docApi) e usa o
 // servidor MCP do Lumen para a pasta de estudo. As edições aparecem no editor na hora e podem ser desfeitas.
-import { h, clear, ico, toast, uid, debounce, modal, contextMenu, baseName, dirName } from './dom.js';
+import { h, clear, ico, toast, uid, debounce, modal, contextMenu, baseName, dirName, fmtShortcut } from './dom.js';
 import { state, updateSettings, recentFiles, getSubjectIds, subject, activeMode, hasFeature } from './state.js';
 import { openFile, openView } from './router.js';
 import { renderMarkdown } from './md.js';
@@ -680,7 +680,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
         const suggestBox = h('div', { class: 'diff-suggest-box', hidden: !focusSuggest },
           suggestInput,
           h('div', { class: 'diff-suggest-foot' },
-            h('span', { class: 'muted small' }, '⌘↩ para enviar à IA'),
+            h('span', { class: 'muted small' }, fmtShortcut('⌘↩ para enviar à IA')),
             sendSuggestBtn));
 
         const toggleSuggestBtn = h('button', {

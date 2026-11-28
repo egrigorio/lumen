@@ -7,6 +7,7 @@ const invoke = async (channel, ...args) => {
 };
 
 contextBridge.exposeInMainWorld('lumen', {
+  platform: process.platform,
   data: {
     load: () => invoke('data:load'),
     save: (data) => invoke('data:save', data),

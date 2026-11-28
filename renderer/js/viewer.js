@@ -1,5 +1,5 @@
 // Vista de arquivo: leitor/editor de notas Markdown, PDF, imagens, vídeo, código, notebooks — e o inspetor lateral.
-import { h, clear, ico, toast, debounce, segmented, modal, emptyState, baseName, dirName, stripExt, vaultUrl, isExternalPath, formatDuration, relativeTime, esc } from './dom.js';
+import { h, clear, ico, toast, debounce, segmented, modal, emptyState, baseName, dirName, stripExt, vaultUrl, isExternalPath, formatDuration, relativeTime, esc, isModKey } from './dom.js';
 import { state, on, subject, subjectOf, fileMeta, setFileMeta, touchFile, syncNoteCards, noteHasSyncedCards, dueCards, activeMode, hasFeature, spaceCards, spaceQuizzes } from './state.js';
 import { openFile, openView, ui, showInspector, pinTab } from './router.js';
 import { kindOf, formatBytes } from './lib/filetypes.js';
@@ -132,11 +132,12 @@ function noteView(body, path, ctx) {
     if (mode === 'split') renderPreviewSoon();
   });
   textarea.addEventListener('keydown', (e) => {
+    const mod = isModKey(e);
     if (e.key === 'Tab') { e.preventDefault(); replaceSelection('  ', ''); }
-    else if (e.metaKey && e.key === 'b') { e.preventDefault(); replaceSelection('**'); }
-    else if (e.metaKey && e.key === 'i') { e.preventDefault(); replaceSelection('*'); }
-    else if (e.metaKey && e.key === 's') { e.preventDefault(); save.flush(); }
-    else if (e.key === 'Enter' && !e.shiftKey && !e.metaKey && !e.isComposing) {
+    else if (mod && e.key === 'b') { e.preventDefault(); replaceSelection('**'); }
+    else if (mod && e.key === 'i') { e.preventDefault(); replaceSelection('*'); }
+    else if (mod && e.key === 's') { e.preventDefault(); save.flush(); }
+    else if (e.key === 'Enter' && !e.shiftKey && !mod && !e.isComposing) {
       // Continua listas e listas de tarefas automaticamente.
       const { selectionStart: s, value } = textarea;
       const lineStart = value.lastIndexOf('\n', s - 1) + 1;
@@ -461,7 +462,7 @@ async function notebookView(body, path, ctx) {
   textarea.addEventListener('beforeinput', (e) => { if (!approved()) { e.preventDefault(); ensureApproval(); } });
   textarea.addEventListener('paste', (e) => { if (!approved()) { e.preventDefault(); ensureApproval(); } });
   textarea.addEventListener('keydown', (e) => {
-    if (e.metaKey && e.key === 's') { e.preventDefault(); save.flush(); }
+    if (isModKey(e) && e.key === 's') { e.preventDefault(); save.flush(); }
   });
   textarea.addEventListener('input', () => {
     text = textarea.value;

@@ -2,7 +2,7 @@
 // salvamento automático. O main converte .docx → HTML (main/docx.js) e grava a partir do modelo de
 // blocos que `serialize` monta aqui. A edição usa contenteditable + execCommand (o Chromium ainda o
 // implementa e ele mantém desfazer/refazer nativos).
-import { h, clear, ico, toast, debounce, modal, promptDialog, baseName, zipUrl, isExternalPath } from './dom.js';
+import { h, clear, ico, toast, debounce, modal, promptDialog, baseName, zipUrl, isExternalPath, isModKey } from './dom.js';
 import { fileMeta, setFileMeta } from './state.js';
 import { openFile } from './router.js';
 import { domProvider } from './find.js';
@@ -787,10 +787,11 @@ export function docxView(body, path, ctx) {
   sheet.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && selectedImg) { clearSelectedImg(); return; }
     const k = e.key.toLowerCase();
-    if (e.metaKey && !e.shiftKey && !e.altKey && k === 's') { e.preventDefault(); save.flush(); return; }
-    if (e.metaKey && !e.shiftKey && k === 'k') { e.preventDefault(); insertLink(); return; }
-    if (e.metaKey && !e.shiftKey && (k === '[' || k === ']')) { e.preventDefault(); shiftIndent(k === ']' ? 1 : -1); return; }
-    if (e.metaKey && e.shiftKey) {
+    const mod = isModKey(e);
+    if (mod && !e.shiftKey && !e.altKey && k === 's') { e.preventDefault(); save.flush(); return; }
+    if (mod && !e.shiftKey && k === 'k') { e.preventDefault(); insertLink(); return; }
+    if (mod && !e.shiftKey && (k === '[' || k === ']')) { e.preventDefault(); shiftIndent(k === ']' ? 1 : -1); return; }
+    if (mod && e.shiftKey) {
       const map = { x: () => exec('strikeThrough'), 7: () => exec('insertOrderedList'), '&': () => exec('insertOrderedList'), 8: () => exec('insertUnorderedList'), '*': () => exec('insertUnorderedList'),
         l: () => exec('justifyLeft'), e: () => exec('justifyCenter'), r: () => exec('justifyRight'), j: () => exec('justifyFull'),
         '.': () => bump(1), '>': () => bump(1), ',': () => bump(-1), '<': () => bump(-1) };

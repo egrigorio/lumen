@@ -32,8 +32,10 @@ class Vault {
 
   resolve(rel = '') {
     if (!this.root) throw new Error('Nenhuma pasta de estudo configurada.');
-    const abs = path.resolve(this.root, rel);
-    if (abs !== this.root && !abs.startsWith(this.root + path.sep)) {
+    const normalized = String(rel || '').replace(/\\/g, '/');
+    const abs = path.resolve(this.root, normalized);
+    const relative = path.relative(this.root, abs);
+    if (relative.startsWith('..') || path.isAbsolute(relative)) {
       throw new Error('Caminho fora da pasta de estudo.');
     }
     return abs;
@@ -45,11 +47,12 @@ class Vault {
 
   isIgnored(rel) {
     if (!rel) return false;
-    const parts = rel.split('/');
+    const norm = String(rel).replace(/\\/g, '/');
+    const parts = norm.split('/');
     for (const part of parts) {
       if (part.startsWith('.') || this.ignoreNames.has(part)) return true;
     }
-    return this.ignorePaths.some((p) => rel === p || rel.startsWith(`${p}/`));
+    return this.ignorePaths.some((p) => norm === p || norm.startsWith(`${p}/`));
   }
 
   async list(rel = '') {

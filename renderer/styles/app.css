@@ -148,6 +148,11 @@ body.sidebar-hidden #sidebar { display: none; }
   border-bottom: 0.5px solid var(--border); -webkit-app-region: drag; background: var(--bg);
 }
 body.sidebar-hidden:not(.fullscreen) #toolbar { padding-left: 88px; }
+html.platform-win32 #toolbar { padding-right: 148px; }
+html.platform-win32 body.sidebar-hidden:not(.fullscreen) #toolbar { padding-left: 12px; }
+html.platform-win32 body.fullscreen #toolbar { padding-right: 12px; }
+html.platform-win32 .side-drag { padding-left: 10px; }
+html.platform-win32 .hub-wrap .side-drag.full { padding-left: 10px; padding-right: 148px; }
 #toolbar button, #toolbar .tab, #toolbar input { -webkit-app-region: no-drag; }
 .toolbar-left, .toolbar-right { display: flex; align-items: center; gap: 2px; flex: none; }
 .toolbar-right { gap: 8px; margin-left: auto; }

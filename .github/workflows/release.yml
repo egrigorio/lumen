@@ -30,7 +30,7 @@ jobs:
         run: npm test
 
       - name: Build macOS app
-        run: npm run dist
+        run: npm run dist -- --publish never
 
       - name: Package macOS zip
         run: |
@@ -63,7 +63,7 @@ jobs:
         run: npm test
 
       - name: Build Windows installer
-        run: npm run dist:win
+        run: npm run dist:win -- --publish never
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
@@ -71,8 +71,9 @@ jobs:
           name: lumen-windows
           path: |
             dist/*.exe
-            dist/*.msi
-            dist/*.zip
+            dist/*.exe.blockmap
+            dist/latest.yml
+            !dist/*__uninstaller*.exe
 
   publish:
     name: Publish GitHub Release
@@ -90,4 +91,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          body: |
+            ## Downloads
+
+            - **macOS (Apple Silicon):** download `Lumen-macOS.zip`, unzip it, and drag `Lumen.app` to `/Applications`.
+            - **Windows:** download `Lumen.Setup.*.exe` and run the installer.
+
+            > **Note:** Binaries are unsigned open-source builds. On first run, macOS Gatekeeper (right-click → Open) or Windows SmartScreen (More info → Run anyway) may ask for confirmation.
           files: release-assets/*

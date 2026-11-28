@@ -1,7 +1,7 @@
 // Visualizador e editor de apresentações do PowerPoint (.pptx):
 // faixa de miniaturas, palco escalado com arrastar/redimensionar, edição de texto inline (contenteditable),
 // notas do apresentador, modo apresentação, salvamento automático com proteção ao original e API para o assistente.
-import { h, clear, ico, toast, debounce, modal, promptDialog, contextMenu, baseName, zipUrl, isExternalPath } from './dom.js';
+import { h, clear, ico, toast, debounce, modal, promptDialog, contextMenu, baseName, zipUrl, isExternalPath, isModKey } from './dom.js';
 import { fileMeta, setFileMeta } from './state.js';
 import { openFile } from './router.js';
 import DOMPurify from '/node_modules/dompurify/dist/purify.es.mjs';
@@ -1782,9 +1782,10 @@ export async function pptxView(body, path, ctx) {
     if (document.querySelector('.pptx-present')) return;
     const inInput = e.target.isContentEditable || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT';
     const k = e.key.toLowerCase();
-    if (e.metaKey && !e.shiftKey && k === 's') { e.preventDefault(); save.flush(); return; }
-    if (!inInput && e.metaKey && !e.shiftKey && k === 'z') { e.preventDefault(); doUndo(); return; }
-    if (!inInput && e.metaKey && e.shiftKey && k === 'z') { e.preventDefault(); doRedo(); return; }
+    const mod = isModKey(e);
+    if (mod && !e.shiftKey && k === 's') { e.preventDefault(); save.flush(); return; }
+    if (!inInput && mod && !e.shiftKey && k === 'z') { e.preventDefault(); doUndo(); return; }
+    if (!inInput && mod && e.shiftKey && k === 'z') { e.preventDefault(); doRedo(); return; }
     if (e.key === 'Escape') {
       if (editingIdx >= 0) { editingIdx = -1; renderStage(); }
       else if (selectedIdx >= 0) { selectedIdx = -1; renderStage(); }

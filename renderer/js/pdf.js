@@ -1,6 +1,6 @@
 // Leitor de PDF com pdf.js: páginas com texto selecionável, busca, miniaturas, marcadores por página,
 // sumário do PDF no inspetor e posição de leitura guardada. As bibliotecas só carregam ao abrir o primeiro PDF.
-import { h, clear, ico, debounce, segmented, contextMenu, vaultUrl } from './dom.js';
+import { h, clear, ico, debounce, segmented, contextMenu, vaultUrl, isModKey } from './dom.js';
 import { fileMeta, setFileMeta } from './state.js';
 import { getPosition, setPosition } from './positions.js';
 import { rectsIntersect, formatRangeLabel } from './lib/area-zone.js';
@@ -108,7 +108,7 @@ export function pdfView(body, path, ctx, opts = {}) {
 
   // ⌘+ / ⌘− / ⌘0 e pinça no trackpad (chega como ctrl+roda).
   layout.addEventListener('keydown', (e) => {
-    if (!e.metaKey || e.target === pageInput) return;
+    if (!isModKey(e) || e.target === pageInput) return;
     if (e.key === '=' || e.key === '+') { e.preventDefault(); zoom(1); }
     else if (e.key === '-') { e.preventDefault(); zoom(-1); }
     else if (e.key === '0') { e.preventDefault(); setScale('page-width'); }

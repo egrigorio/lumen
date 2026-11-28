@@ -1,5 +1,5 @@
 // Modal de Configurações (pop-up em duas colunas com busca, seções por categoria e controles ao vivo).
-import { h, clear, ico, segmented, toast, debounce } from '../dom.js';
+import { h, clear, ico, segmented, toast, debounce, fmtShortcut } from '../dom.js';
 import { renderMarkdown } from '../md.js';
 import {
   state, on, subject, getSubjectIds, updateSettings, updateViewSetting, updateSubject,
@@ -151,11 +151,11 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
         },
         {
           title: 'Zoom da janela',
-          desc: 'Aproxima ou afasta toda a janela (atalhos ⌘+, ⌘− e ⌘0).',
+          desc: fmtShortcut('Aproxima ou afasta toda a janela (atalhos ⌘+, ⌘− e ⌘0).'),
           keywords: 'zoom escala janela aumentar diminuir tamanho real',
           render: () => settingRow({
             title: 'Zoom da interface',
-            desc: 'Aplica zoom em toda a janela (atalhos ⌘+, ⌘− e ⌘0).',
+            desc: fmtShortcut('Aplica zoom em toda a janela (atalhos ⌘+, ⌘− e ⌘0).'),
             control: h('div', { class: 'row' },
               h('button', { type: 'button', class: 'btn small', onClick: () => api.zoomUI('out') }, ico('minus', 12)),
               h('button', { type: 'button', class: 'btn small', onClick: () => api.zoomUI('reset') }, '100%'),

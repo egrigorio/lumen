@@ -4,6 +4,7 @@
 import { h, clear, ico, relativeTime, baseName, stripExt, contextMenu, confirmDialog } from '../dom.js';
 import { state, on, subject, subjectOf, recentFiles } from '../state.js';
 import { kindOf } from '../lib/filetypes.js';
+import { openSettings } from './settings.js';
 import {
   onHomeChat, setEmptyView, conversations, activeConversation, loadConversations,
   newConversation, openConversation, deleteConversation, ensureActive,
@@ -13,7 +14,14 @@ import {
 function emptyView({ files, attachFile, removeFile }) {
   const recent = recentFiles(3);
   return h('div', { class: 'home-empty' },
-    !state.ai.available ? h('p', { class: 'home-warn' }, ico('alert', 13), h('span', null, 'O Antigravity CLI (agy) não foi encontrado. Instale-o e entre na sua conta para usar o assistente.')) : '',
+    !state.ai.available ? h('div', { class: 'home-warn' },
+      ico('alert', 14),
+      h('span', null, 'Nenhuma IA interna conectada. Conecte o Claude, o Antigravity ou instale o agente padrão (OpenCode) nas Configurações.'),
+      h('button', {
+        type: 'button',
+        class: 'btn small',
+        onClick: () => openSettings({ section: 'ai' }),
+      }, 'Configurar IA')) : '',
     recent.length ? h('div', { class: 'home-ctx' },
       h('span', { class: 'home-ctx-label' }, 'Últimos arquivos vistos'),
       h('div', { class: 'home-ctx-list' }, recent.map((p) => {

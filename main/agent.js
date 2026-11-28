@@ -13,9 +13,20 @@ const fsp = require('node:fs/promises');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { findAgy, findOpenCode, resolveProvider, buildCliPath, spawnCli } = require('./ai');
+const { findAgy, findClaude, findOpenCode, resolveProvider, resolveModel, buildCliPath, spawnCli } = require('./ai');
 const { authRequiredError, isAuthRequiredRpcError } = require('./agy-auth');
 const { listFolderFiles, formatFolderContext } = require('./folder-context');
+
+const CLAUDE_MODELS_CONFIG = (currentValue = 'sonnet') => [{
+  id: 'model',
+  name: 'Modelo',
+  currentValue,
+  options: [
+    { value: 'sonnet', name: 'Claude Sonnet' },
+    { value: 'haiku', name: 'Claude Haiku' },
+    { value: 'opus', name: 'Claude Opus' },
+  ],
+}];
 
 // Ferramentas do documento aberto. A execução fica no renderer (renderer/js/assistant.js).
 const DOC_TOOLS = [
@@ -138,6 +149,7 @@ class AgentHost {
     this.authMethods = [];
     this.supportsLogout = false;
     this.authPending = null;
+    this.claudeProcs = new Map(); // chatId → ChildProcess em execução (Claude Code)
     this.token = crypto.randomBytes(16).toString('hex');
     const sockId = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
     this.sock = process.platform === 'win32'
@@ -148,29 +160,30 @@ class AgentHost {
 
   #resolveTarget() {
     if (this.bin) {
-      const provider = this.provider === 'opencode' ? 'opencode' : 'agy';
+      const provider = this.provider === 'opencode' ? 'opencode' : this.provider === 'claude' ? 'claude' : 'agy';
       return {
         provider,
         bin: this.bin,
         pref: provider,
-        providers: { agy: provider === 'agy', opencode: provider === 'opencode' },
+        providers: { agy: provider === 'agy', claude: provider === 'claude', opencode: provider === 'opencode' },
       };
     }
     const pref = this.getProvider?.() || 'auto';
     const agyBin = findAgy();
+    const claudeBin = findClaude();
     const opencodeBin = findOpenCode();
-    const provider = resolveProvider(pref, { agyBin, opencodeBin });
-    const bin = provider === 'opencode' ? opencodeBin : provider === 'agy' ? agyBin : null;
+    const provider = resolveProvider(pref, { agyBin, claudeBin, opencodeBin });
+    const bin = provider === 'opencode' ? opencodeBin : provider === 'claude' ? claudeBin : provider === 'agy' ? agyBin : null;
     return {
       provider,
       bin,
       pref,
-      providers: { agy: Boolean(agyBin), opencode: Boolean(opencodeBin) },
+      providers: { agy: Boolean(agyBin), claude: Boolean(claudeBin), opencode: Boolean(opencodeBin) },
     };
   }
 
   #agyBin() {
-    if (this.bin) return this.provider === 'opencode' ? null : this.bin;
+    if (this.bin) return this.provider === 'opencode' || this.provider === 'claude' ? null : this.bin;
     return findAgy();
   }
 
@@ -190,7 +203,7 @@ class AgentHost {
     const t = this.#resolveTarget();
     return {
       available: Boolean(t.bin),
-      provider: t.provider || (t.pref === 'opencode' ? 'opencode' : 'agy'),
+      provider: t.provider || (t.pref === 'opencode' ? 'opencode' : t.pref === 'claude' ? 'claude' : 'agy'),
       providers: t.providers,
       agy: this.authStatus(),
     };
@@ -509,8 +522,34 @@ class AgentHost {
     return base + where;
   }
 
+  async #writeClaudeMcpConfig(workDir, { chatId, scope }) {
+    const node = process.execPath;
+    const mcpServers = {
+      lumen: {
+        command: node,
+        args: [this.mcpPath('server.js')],
+        env: { ELECTRON_RUN_AS_NODE: '1', LUMEN_DATA: String(this.dataFile || '') },
+      },
+    };
+    if (scope !== 'vault') {
+      mcpServers.lumen_doc = {
+        command: node,
+        args: [this.mcpPath('live.js')],
+        env: {
+          ELECTRON_RUN_AS_NODE: '1',
+          LUMEN_SOCK: String(this.sock),
+          LUMEN_TOKEN: String(this.token),
+          LUMEN_CHAT: String(chatId),
+        },
+      };
+    }
+    const mcpConfigPath = path.join(workDir, 'lumen-mcp-config.json');
+    await fsp.writeFile(mcpConfigPath, JSON.stringify({ mcpServers }, null, 2), 'utf8');
+    return mcpConfigPath;
+  }
+
   async newChat({ chatId, absPath, model, folders = [], scope = 'file', mode = 'study' }) {
-    await this.start();
+    const target = this.#resolveTarget();
     const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'lumen-chat-'));
     // Materiais que o agente lê com as próprias ferramentas (PDF, imagens…) vão como cópia; .docx e notas
     // são lidos pelas ferramentas do Lumen, para o agente não editar o arquivo por fora.
@@ -527,11 +566,42 @@ class AgentHost {
     const filePrompt = mode === 'study' ? SYSTEM_PROMPT : WORK_SYSTEM_PROMPT;
     const base = scope === 'vault' ? this.#vaultPrompt(mode) : filePrompt;
     const prompt = base + (folderTexts.length ? `\n\n${folderTexts.join('\n\n')}` : '') + (copied ? `\nUma cópia do arquivo aberto está na pasta de trabalho como "${copied}": leia-a com as suas ferramentas de arquivo.` : '');
+
+    if (target.provider === 'claude') {
+      if (!target.bin) {
+        fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
+        throw new Error('Claude Code CLI (claude) não encontrado. Instale-o ou troque o provedor em Configurações.');
+      }
+      await this.listen();
+      const mcpConfigPath = await this.#writeClaudeMcpConfig(workDir, { chatId, scope });
+      const chosenModel = resolveModel(model, 'claude') || 'sonnet';
+      this.chats.set(chatId, {
+        provider: 'claude',
+        bin: target.bin,
+        sessionId: null,
+        workDir,
+        mcpConfigPath,
+        scope,
+        model: chosenModel,
+        restricted: false,
+        systemPrompt: prompt,
+        promptInjected: true,
+      });
+      return { configOptions: CLAUDE_MODELS_CONFIG(chosenModel), sessionId: null, provider: 'claude' };
+    }
+
+    try {
+      await this.start();
+    } catch (err) {
+      fsp.rm(workDir, { recursive: true, force: true }).catch(() => {});
+      throw err;
+    }
     const result = await this.#request('session/new', this.#sessionParams({ chatId, workDir, scope, prompt }));
     if (this.activeProvider === 'agy' && this.agyAuth && !this.agyAuth.getPublicStatus().authenticated) {
       this.agyAuth.markAuthenticated(this.agyAuth.hasApiKey() ? 'api-key' : 'oauth');
     }
     this.chats.set(chatId, {
+      provider: this.activeProvider,
       sessionId: result.sessionId,
       workDir,
       restricted: false,
@@ -543,17 +613,37 @@ class AgentHost {
     return { configOptions, sessionId: result.sessionId, provider: this.activeProvider };
   }
 
-  // Retoma uma conversa anterior do Início (session/load do ACP). As mensagens antigas que o agente
-  // reenvia durante o carregamento são descartadas: o renderer já mostra o histórico salvo.
+  // Retoma uma conversa anterior do Início (session/load do ACP ou --resume do Claude Code).
   async resumeChat({ chatId, sessionId, model, scope = 'vault', mode = 'study' }) {
-    await this.start();
     if (typeof sessionId !== 'string' || !sessionId) throw new Error('Conversa sem sessão.');
+    const target = this.#resolveTarget();
     const workDir = await fsp.mkdtemp(path.join(os.tmpdir(), 'lumen-chat-'));
     try {
       const filePrompt = mode === 'study' ? SYSTEM_PROMPT : WORK_SYSTEM_PROMPT;
       const prompt = scope === 'vault' ? this.#vaultPrompt(mode) : filePrompt;
+      if (target.provider === 'claude') {
+        if (!target.bin) throw new Error('Claude Code CLI (claude) não encontrado.');
+        await this.listen();
+        const mcpConfigPath = await this.#writeClaudeMcpConfig(workDir, { chatId, scope });
+        const chosenModel = resolveModel(model, 'claude') || 'sonnet';
+        this.chats.set(chatId, {
+          provider: 'claude',
+          bin: target.bin,
+          sessionId,
+          workDir,
+          mcpConfigPath,
+          scope,
+          model: chosenModel,
+          restricted: false,
+          systemPrompt: prompt,
+          promptInjected: true,
+        });
+        return { configOptions: CLAUDE_MODELS_CONFIG(chosenModel), sessionId, provider: 'claude' };
+      }
+      await this.start();
       const result = await this.#request('session/load', { sessionId, ...this.#sessionParams({ chatId, workDir, scope, prompt }) });
       this.chats.set(chatId, {
+        provider: this.activeProvider,
         sessionId,
         workDir,
         restricted: false,
@@ -569,6 +659,123 @@ class AgentHost {
     }
   }
 
+  async #promptClaude(chatId, chat, bodyText, validImages) {
+    let text = bodyText;
+    if (validImages.length) {
+      const saved = [];
+      for (let i = 0; i < validImages.length; i++) {
+        const name = i === 0 ? 'selecao-area.png' : `selecao-area-${i + 1}.png`;
+        try {
+          await fsp.writeFile(path.join(chat.workDir, name), Buffer.from(validImages[i].data, 'base64'));
+          saved.push(name);
+        } catch {}
+      }
+      if (saved.length) {
+        text += `\n\n[Recorte visual da área selecionada salvo na pasta de trabalho como: ${saved.join(', ')}. Leia-o se precisar analisar o conteúdo visual.]`;
+      }
+    }
+
+    const args = [
+      '-p', text,
+      '--output-format', 'stream-json',
+      '--verbose',
+      '--mcp-config', chat.mcpConfigPath,
+      '--strict-mcp-config',
+    ];
+    if (chat.sessionId) args.push('--resume', chat.sessionId);
+    else if (chat.systemPrompt) args.push('--append-system-prompt', chat.systemPrompt);
+    if (chat.model) args.push('--model', chat.model);
+
+    const disallowed = ['Bash', 'Edit', 'Write', 'NotebookEdit', 'WebFetch', 'WebSearch'];
+    if (chat.restricted) {
+      disallowed.push('Read', 'Grep', 'Glob', 'mcp__lumen__lumen_read_file', 'mcp__lumen__lumen_search', 'mcp__lumen__lumen_list_files', 'mcp__lumen__lumen_overview');
+    }
+    args.push('--disallowedTools', disallowed.join(','));
+
+    const allowed = ['mcp__lumen_doc__doc_info', 'mcp__lumen_doc__doc_read', 'mcp__lumen_doc__doc_edit', 'mcp__lumen_doc__doc_export_pdf'];
+    if (!chat.restricted) {
+      allowed.push('mcp__lumen__lumen_overview', 'mcp__lumen__lumen_list_files', 'mcp__lumen__lumen_read_file', 'mcp__lumen__lumen_search', 'mcp__lumen__lumen_create_flashcards', 'mcp__lumen__lumen_create_quiz', 'Read');
+    }
+    args.push('--allowedTools', allowed.join(','));
+
+    return new Promise((resolve, reject) => {
+      const child = spawnCli(chat.bin, args, {
+        cwd: chat.workDir,
+        env: { ...process.env, PATH: buildCliPath(chat.bin) },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      this.claudeProcs.set(chatId, child);
+      let buf = '';
+      let stderr = '';
+      let cancelled = false;
+      let resultEvent = null;
+      let emittedText = false;
+
+      child._markCancelled = () => { cancelled = true; };
+
+      const handleLine = (line) => {
+        let ev;
+        try { ev = JSON.parse(line); } catch { return; }
+        if (ev.session_id && !chat.sessionId) chat.sessionId = ev.session_id;
+        if (ev.type === 'assistant' && Array.isArray(ev.message?.content)) {
+          for (const block of ev.message.content) {
+            if (block.type === 'text' && typeof block.text === 'string' && block.text) {
+              emittedText = true;
+              this.send('agent:update', {
+                chatId,
+                update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: block.text } },
+              });
+            } else if (block.type === 'tool_use') {
+              this.send('agent:update', {
+                chatId,
+                update: { sessionUpdate: 'tool_call', toolCallId: block.id || String(Date.now()), title: block.name || 'Ferramenta', status: 'in_progress' },
+              });
+            }
+          }
+        } else if (ev.type === 'result') {
+          resultEvent = ev;
+          if (!emittedText && !ev.is_error && typeof ev.result === 'string' && ev.result) {
+            this.send('agent:update', {
+              chatId,
+              update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: ev.result } },
+            });
+          }
+        }
+      };
+
+      child.stdout.on('data', (d) => {
+        buf += d;
+        let n;
+        while ((n = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, n).trim();
+          buf = buf.slice(n + 1);
+          if (line) handleLine(line);
+        }
+      });
+      child.stderr.on('data', (d) => { if (stderr.length < 8000) stderr += d; });
+      child.on('error', (err) => {
+        if (this.claudeProcs.get(chatId) === child) this.claudeProcs.delete(chatId);
+        reject(err);
+      });
+      child.on('close', (code) => {
+        if (this.claudeProcs.get(chatId) === child) this.claudeProcs.delete(chatId);
+        if (buf.trim()) handleLine(buf.trim());
+        if (cancelled) { resolve({ stopReason: 'cancelled' }); return; }
+        if (resultEvent?.is_error) {
+          const msg = String(resultEvent.result || resultEvent.error || 'Erro do Claude Code.');
+          reject(new Error(authMessage(msg, 'claude') || msg));
+          return;
+        }
+        if (code !== 0 && !resultEvent) {
+          const raw = stderr.trim() || `O Claude Code terminou com código ${code}.`;
+          reject(new Error(authMessage(raw, 'claude') || raw));
+          return;
+        }
+        resolve({ stopReason: 'end_turn' });
+      });
+    });
+  }
+
   async prompt({ chatId, text, images = [], restricted = false }) {
     const chat = this.chats.get(chatId);
     if (!chat) throw new Error('Esta conversa foi encerrada. Comece outra.');
@@ -577,6 +784,9 @@ class AgentHost {
       ? images.filter((img) => img && typeof img.data === 'string' && img.data.length > 0)
       : [];
     let bodyText = String(text || '');
+    if (chat.provider === 'claude') {
+      return this.#promptClaude(chatId, chat, bodyText, validImages);
+    }
     if (!chat.promptInjected && chat.systemPrompt) {
       bodyText = `<instrucoes_do_sistema>\n${chat.systemPrompt}\n</instrucoes_do_sistema>\n\n${bodyText}`;
       chat.promptInjected = true;
@@ -608,12 +818,22 @@ class AgentHost {
 
   cancel(chatId) {
     const chat = this.chats.get(chatId);
-    if (chat) this.#notify('session/cancel', { sessionId: chat.sessionId });
+    if (!chat) return;
+    if (chat.provider === 'claude') {
+      const proc = this.claudeProcs.get(chatId);
+      if (proc) { proc._markCancelled?.(); try { proc.kill('SIGTERM'); } catch {} }
+      return;
+    }
+    this.#notify('session/cancel', { sessionId: chat.sessionId });
   }
 
   async setConfig({ chatId, configId, value }) {
     const chat = this.chats.get(chatId);
     if (!chat) throw new Error('Conversa encerrada.');
+    if (chat.provider === 'claude') {
+      if (configId === 'model') chat.model = resolveModel(value, 'claude') || 'sonnet';
+      return CLAUDE_MODELS_CONFIG(chat.model);
+    }
     return (await this.#request('session/set_config_option', { sessionId: chat.sessionId, configId, value })).configOptions || [];
   }
 
@@ -621,14 +841,21 @@ class AgentHost {
     const chat = this.chats.get(chatId);
     if (!chat) return;
     this.chats.delete(chatId);
-    this.bySession.delete(chat.sessionId);
-    this.#notify('session/cancel', { sessionId: chat.sessionId });
-    this.#request('session/close', { sessionId: chat.sessionId }).catch(() => {});
+    if (chat.sessionId) this.bySession.delete(chat.sessionId);
+    if (chat.provider === 'claude') {
+      const proc = this.claudeProcs.get(chatId);
+      if (proc) { proc._markCancelled?.(); try { proc.kill('SIGTERM'); } catch {} this.claudeProcs.delete(chatId); }
+    } else {
+      this.#notify('session/cancel', { sessionId: chat.sessionId });
+      this.#request('session/close', { sessionId: chat.sessionId }).catch(() => {});
+    }
     fsp.rm(chat.workDir, { recursive: true, force: true }).catch(() => {});
   }
 
   dispose() {
     this.child?.kill();
+    for (const proc of this.claudeProcs.values()) { try { proc.kill('SIGTERM'); } catch {} }
+    this.claudeProcs.clear();
     this.server?.close();
     if (process.platform !== 'win32') { try { fs.unlinkSync(this.sock); } catch {} }
     for (const chat of this.chats.values()) {
@@ -640,7 +867,10 @@ class AgentHost {
 }
 
 function authMessage(msg, provider = 'agy') {
-  if (!/auth|sign.?in|log.?in|credential/i.test(String(msg || ''))) return null;
+  if (!/auth|sign.?in|log.?in|credential|invalid api key/i.test(String(msg || ''))) return null;
+  if (provider === 'claude') {
+    return 'O Claude Code não está autenticado. Abra o Terminal, rode "claude" para entrar na sua conta e tente de novo.';
+  }
   if (provider === 'opencode') {
     return 'O OpenCode CLI não está autenticado. Abra o Terminal, rode "opencode auth login" e tente de novo.';
   }

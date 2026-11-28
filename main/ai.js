@@ -68,6 +68,13 @@ function resolveModel(m, provider = 'agy') {
     if (!clean || ['fast', 'quality', 'haiku', 'sonnet'].includes(clean)) return null;
     return clean;
   }
+  if (provider === 'claude') {
+    const clean = String(m || '').trim();
+    if (!clean || clean === 'fast' || clean === 'haiku') return 'haiku';
+    if (clean === 'quality' || clean === 'sonnet') return 'sonnet';
+    if (clean === 'opus' || /^claude-/i.test(clean)) return clean;
+    return 'sonnet';
+  }
   if (!m || m === 'haiku' || m === 'fast') return MODELS.fast;
   if (m === 'sonnet' || m === 'quality') return MODELS.quality;
   return m;
@@ -127,6 +134,22 @@ function findAgy() {
   return findBin('agy', extra);
 }
 
+function findClaude() {
+  const home = os.homedir();
+  const extra = process.platform === 'win32'
+    ? [
+      path.join(home, '.local', 'bin', 'claude'),
+      process.env.APPDATA && path.join(process.env.APPDATA, 'npm', 'claude'),
+      process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'claude', 'claude'),
+    ]
+    : [
+      path.join(home, '.local/bin/claude'),
+      '/opt/homebrew/bin/claude',
+      '/usr/local/bin/claude',
+    ];
+  return findBin('claude', extra);
+}
+
 function findOpenCode() {
   const home = os.homedir();
   const extra = process.platform === 'win32'
@@ -145,12 +168,71 @@ function findOpenCode() {
   return findBin('opencode', extra);
 }
 
-function resolveProvider(preferred = 'auto', { agyBin = findAgy(), opencodeBin = findOpenCode() } = {}) {
+function resolveProvider(preferred = 'auto', { agyBin = findAgy(), claudeBin = findClaude(), opencodeBin = findOpenCode() } = {}) {
+  if (preferred === 'claude') return claudeBin ? 'claude' : null;
   if (preferred === 'opencode') return opencodeBin ? 'opencode' : null;
   if (preferred === 'agy') return agyBin ? 'agy' : null;
   if (agyBin) return 'agy';
+  if (claudeBin) return 'claude';
   if (opencodeBin) return 'opencode';
   return null;
+}
+
+function runShellInstall(cmd, args, { env, timeoutMs = 5 * 60 * 1000, spawnFn = spawn } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawnFn(cmd, args, {
+      env: { ...process.env, ...(env || {}) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    let err = '';
+    const timer = setTimeout(() => {
+      try { child.kill('SIGTERM'); } catch {}
+      reject(new Error('A instalação demorou demais e foi cancelada.'));
+    }, timeoutMs);
+    child.stdout?.on('data', (d) => { out = (out + d).slice(-12000); });
+    child.stderr?.on('data', (d) => { err = (err + d).slice(-12000); });
+    child.on('error', (e) => { clearTimeout(timer); reject(e); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve({ out, err });
+      else reject(new Error(err.trim().split(/\r?\n/).pop() || out.trim().split(/\r?\n/).pop() || `Instalação terminou com código ${code}.`));
+    });
+  });
+}
+
+async function installOpenCode({ platform = process.platform, spawnFn = spawn, findOpenCodeFn = findOpenCode, findBinFn = findBin } = {}) {
+  const existing = findOpenCodeFn();
+  if (existing) return { ok: true, alreadyInstalled: true, bin: existing };
+
+  const attempts = [];
+  if (platform === 'win32') {
+    attempts.push({ cmd: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', 'irm https://opencode.ai/install.ps1 | iex'] });
+    const npmBin = findBinFn('npm', [], { platform });
+    if (npmBin) attempts.push({ cmd: npmBin, args: ['install', '-g', 'opencode-ai'] });
+  } else {
+    attempts.push({ cmd: 'bash', args: ['-lc', 'curl -fsSL https://opencode.ai/install | bash'] });
+    if (platform === 'darwin') {
+      const brewBin = findBinFn('brew', ['/opt/homebrew/bin/brew', '/usr/local/bin/brew'], { platform });
+      if (brewBin) attempts.push({ cmd: brewBin, args: ['install', 'anomalyco/tap/opencode'] });
+    }
+  }
+
+  let lastErr = null;
+  for (const a of attempts) {
+    try {
+      await runShellInstall(a.cmd, a.args, {
+        spawnFn,
+        env: { PATH: buildCliPath(null, { platform }) },
+      });
+      const bin = findOpenCodeFn();
+      if (bin) return { ok: true, alreadyInstalled: false, bin };
+      lastErr = new Error('O instalador terminou, mas o executável `opencode` não foi encontrado no PATH.');
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw new Error(`Não foi possível instalar o OpenCode automaticamente: ${lastErr?.message || 'erro desconhecido'}.`);
 }
 
 function listOpenCodeModels(bin = findOpenCode()) {
@@ -224,9 +306,10 @@ function extractJson(text) {
 }
 
 class AI {
-  constructor({ agyBin, opencodeBin, getApiKey } = {}) {
+  constructor({ agyBin, claudeBin, opencodeBin, getApiKey } = {}) {
     this.running = new Map();
     this.agyBin = agyBin || null;
+    this.claudeBin = claudeBin || null;
     this.opencodeBin = opencodeBin || null;
     this.getApiKey = typeof getApiKey === 'function' ? getApiKey : () => null;
   }
@@ -234,6 +317,7 @@ class AI {
   #bins() {
     return {
       agyBin: this.agyBin || findAgy(),
+      claudeBin: this.claudeBin || findClaude(),
       opencodeBin: this.opencodeBin || findOpenCode(),
     };
   }
@@ -243,9 +327,10 @@ class AI {
     const provider = resolveProvider(preferred, bins);
     return {
       available: Boolean(provider),
-      provider: provider || (preferred === 'opencode' ? 'opencode' : 'agy'),
+      provider: provider || (preferred === 'opencode' ? 'opencode' : preferred === 'claude' ? 'claude' : 'agy'),
       providers: {
         agy: Boolean(bins.agyBin),
+        claude: Boolean(bins.claudeBin),
         opencode: Boolean(bins.opencodeBin),
       },
     };
@@ -260,11 +345,12 @@ class AI {
     const bins = this.#bins();
     const provider = resolveProvider(preferred, bins);
     if (!provider) {
+      if (preferred === 'claude') throw new Error('Claude Code CLI (claude) não encontrado. Instale-o ou troque o provedor em Configurações.');
       if (preferred === 'opencode') throw new Error('OpenCode CLI (opencode) não encontrado. Instale-o ou troque o provedor em Configurações.');
       if (preferred === 'agy') throw new Error('Antigravity CLI (agy) não encontrado. Instale-o ou troque o provedor em Configurações.');
-      throw new Error('Nenhum CLI de IA (agy ou opencode) encontrado. Instale um deles ou crie o material manualmente.');
+      throw new Error('Nenhum provedor de IA conectado. Conecte o Claude, o Antigravity ou instale o agente padrão (OpenCode) nas Configurações.');
     }
-    const bin = provider === 'opencode' ? bins.opencodeBin : bins.agyBin;
+    const bin = provider === 'opencode' ? bins.opencodeBin : provider === 'claude' ? bins.claudeBin : bins.agyBin;
     if (!SCHEMAS[kind]) throw new Error('Tipo de geração desconhecido.');
     if (kind === 'ask' && !String(ask || '').trim()) throw new Error('Escreva o que você quer pedir à IA.');
 
@@ -288,6 +374,19 @@ class AI {
         source = `Leia primeiro, por inteiro, o arquivo de material "${copy}" nesta pasta (original: "${path.basename(absPath)}"). Se for um PDF longo, leia-o por intervalos de páginas até cobrir tudo. Não crie nem edite arquivos.`;
       }
       const prompt = buildPrompt({ kind, count, language, focus, ask: String(ask || '').trim().slice(0, 8000), source });
+      if (provider === 'claude') {
+        const args = [
+          '-p', prompt,
+          '--output-format', 'json',
+          '--json-schema', JSON.stringify(SCHEMAS[kind]),
+          '--disallowedTools', 'Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch',
+        ];
+        const resolved = resolveModel(model, 'claude');
+        if (resolved) args.push('--model', resolved);
+        const stdout = await this.#run(id, bin, args, work, 'claude');
+        const normalized = parseClaudeOutput(stdout);
+        return parseResult(kind, JSON.stringify(normalized), 'claude');
+      }
       if (provider === 'opencode') {
         const schemaPrompt = `${prompt}\n\nIMPORTANTE: responda APENAS com um objeto JSON válido (sem texto extra fora do JSON) seguindo exatamente este JSON Schema:\n${JSON.stringify(SCHEMAS[kind])}`;
         const args = ['run', '--format', 'json', '--dir', work];
@@ -364,12 +463,43 @@ function parseOpenCodeOutput(stdout) {
   return '';
 }
 
+// Saída JSON de `claude -p --output-format json`: { type: 'result', is_error, result, structured_output }.
+function parseClaudeOutput(stdout) {
+  const raw = String(stdout || '').trim();
+  if (/not (logged|signed) in|please (log|sign) in|invalid api key|authenticat|run [`"]?claude[`"]? to log/i.test(raw) && !/"is_error"\s*:\s*false/.test(raw)) {
+    throw new Error('O Claude Code não está autenticado. Abra o Terminal, rode "claude" para entrar na sua conta e tente de novo.');
+  }
+  let parsed = null;
+  try { parsed = JSON.parse(raw); } catch {}
+  if (Array.isArray(parsed)) {
+    parsed = parsed.slice().reverse().find((e) => e && e.type === 'result') || parsed[parsed.length - 1];
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return { status: 'SUCCESS', response: raw };
+  }
+  if (parsed.is_error) {
+    const msg = String(parsed.result || parsed.error || 'Erro retornado pelo Claude Code.');
+    if (/not (logged|signed) in|invalid api key|authenticat/i.test(msg)) {
+      throw new Error('O Claude Code não está autenticado. Abra o Terminal, rode "claude" para entrar na sua conta e tente de novo.');
+    }
+    throw new Error(msg.slice(0, 300));
+  }
+  return {
+    status: 'SUCCESS',
+    response: typeof parsed.result === 'string' ? parsed.result : '',
+    structured_output: parsed.structured_output || null,
+  };
+}
+
 // Envelope do `agy -p --output-format json`: { status: 'SUCCESS', response, structured_output, … }.
 function parseResult(kind, stdout, provider = 'agy') {
-  const cliName = provider === 'opencode' ? 'OpenCode' : 'agy';
+  const cliName = provider === 'opencode' ? 'OpenCode' : provider === 'claude' ? 'Claude' : 'agy';
   if (/not (logged|signed) in|please (log|sign) in|authenticat/i.test(stdout) && !/"status":"SUCCESS"/.test(stdout)) {
     if (provider === 'opencode') {
       throw new Error('O OpenCode CLI não está autenticado. Abra o Terminal, rode "opencode auth login" e tente de novo.');
+    }
+    if (provider === 'claude') {
+      throw new Error('O Claude Code não está autenticado. Abra o Terminal, rode "claude" para entrar na sua conta e tente de novo.');
     }
     throw authRequiredError('Conecte o Antigravity para continuar.');
   }
@@ -412,4 +542,7 @@ function isUseful(kind, d) {
   return Array.isArray(d.questions) && d.questions.length > 0;
 }
 
-module.exports = { AI, parseResult, parseOpenCodeOutput, resolveModel, resolveProvider, findBin, buildCliPath, spawnCli, findAgy, findOpenCode, listOpenCodeModels };
+module.exports = {
+  AI, parseResult, parseOpenCodeOutput, parseClaudeOutput, resolveModel, resolveProvider,
+  findBin, buildCliPath, spawnCli, findAgy, findClaude, findOpenCode, listOpenCodeModels, installOpenCode,
+};

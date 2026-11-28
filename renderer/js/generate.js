@@ -12,7 +12,7 @@ const api = window.lumen;
 export function openGenerate({ path, kind = 'cards' }) {
   const sid = subjectOf(path) || '_';
   const name = baseName(path);
-  const providerLabel = state.ai.provider === 'opencode' ? 'OpenCode' : 'agy';
+  const providerLabel = state.ai.provider === 'opencode' ? 'OpenCode' : state.ai.provider === 'claude' ? 'Claude' : 'Antigravity';
   const body = h('div', { class: 'gen' });
   const footer = h('div', { class: 'row end' });
   let jobId = null;
@@ -55,7 +55,7 @@ export function openGenerate({ path, kind = 'cards' }) {
       ...(isAsk ? [] : [h('label', { class: 'field' }, h('span', null, 'Foco'), focus)]),
       h('p', { class: 'muted small' }, state.ai.available
         ? `O ${providerLabel} deste Mac lê o material e gera o resultado. Prefere usar outro agente? Copie o prompt abaixo.`
-        : 'Nenhum CLI de IA (agy ou opencode) encontrado: copie o prompt abaixo e cole no seu agente de IA.'),
+        : 'Nenhum agente de IA conectado: configure o Claude, o Antigravity ou o agente padrão (OpenCode) nas Configurações, ou copie o prompt abaixo.'),
       h('label', { class: 'field' }, h('span', null, 'Prompt para outro agente'), promptBox),
       h('p', { class: 'muted small' }, textual
         ? (isSummary ? 'O agente salva o resumo como nota na pasta lumen da cadeira. ' : '')
@@ -104,7 +104,7 @@ export function openGenerate({ path, kind = 'cards' }) {
     } catch (err) {
       jobId = null;
       if (!m.el.isConnected) return;
-      if (isAuthRequiredError(err) && state.ai.provider !== 'opencode') {
+      if (isAuthRequiredError(err) && state.ai.provider === 'agy') {
         const connect = () => openAgyAuthModal({ onSuccess: () => { if (m.el.isConnected) run(); } });
         clear(body).append(h('div', { class: 'notice' }, ico('lock', 16), h('div', null,
           h('strong', null, 'Conecte o Antigravity para continuar'),

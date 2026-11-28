@@ -33,6 +33,7 @@
     "start": "electron .",
     "test": "node --test test/*.test.mjs",
     "dist": "node scripts/build-info.js && electron-builder --mac dir",
+    "dist:win": "node scripts/build-info.js && electron-builder --win",
     "mcp": "node mcp/server.js"
   },
   "build": {
@@ -40,6 +41,13 @@
     "mac": {
       "category": "public.app-category.education",
       "target": "dir"
+    },
+    "win": {
+      "target": ["nsis", "portable"]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
     },
     "fileAssociations": [
       {

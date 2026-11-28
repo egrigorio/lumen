@@ -1,5 +1,5 @@
 // Flashcards: baralhos por cadeira, navegador de cartões, editor e sessão de revisão espaçada.
-import { h, clear, ico, modal, toast, confirmDialog, emptyState, debounce, baseName } from '../dom.js';
+import { h, clear, ico, modal, toast, confirmDialog, emptyState, debounce, baseName, isModKey, fmtShortcut } from '../dom.js';
 import { state, on, subject, getSubjectIds, cardCounts, dueCards, addCards, updateCard, deleteCards, reviewCard, topicOf, mastery, levelInfo, spaceCards } from '../state.js';
 import { openView, openFile, setLeaveGuard } from '../router.js';
 import { previewIntervals, isDue, formatInterval } from '../lib/srs.js';
@@ -21,7 +21,7 @@ export function openCardEditor({ card = null, subjectId = null, source = null } 
     else if (!addCards([{ front: f, back: b, topic: topic.value.trim() }], { subjectId: sel.value, source })) { toast('Já existe um cartão com essa frente.', { kind: 'error' }); return; }
     if (again) { front.value = ''; back.value = ''; front.focus(); toast('Cartão adicionado', { kind: 'success', timeout: 1200 }); } else m.close();
   };
-  const onKey = (e) => { if (e.key === 'Enter' && e.metaKey) { e.preventDefault(); save(!card); } };
+  const onKey = (e) => { if (e.key === 'Enter' && isModKey(e)) { e.preventDefault(); save(!card); } };
   front.addEventListener('keydown', onKey);
   back.addEventListener('keydown', onKey);
   const m = modal({
@@ -31,7 +31,7 @@ export function openCardEditor({ card = null, subjectId = null, source = null } 
       h('div', { class: 'row gap' }, h('label', { class: 'field grow' }, h('span', null, 'Cadeira'), sel), h('label', { class: 'field grow' }, h('span', null, 'Tema'), topic)),
       h('label', { class: 'field' }, h('span', null, 'Frente'), front),
       h('label', { class: 'field' }, h('span', null, 'Verso'), back),
-      !card && h('p', { class: 'muted small' }, '⌘↩ adiciona e continua para o próximo cartão.'),
+      !card && h('p', { class: 'muted small' }, fmtShortcut('⌘↩ adiciona e continua para o próximo cartão.')),
     ],
     footer: [
       card && h('button', { class: 'btn danger-text', onClick: async () => {

@@ -13,7 +13,7 @@ const fsp = require('node:fs/promises');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { findAgy, findOpenCode, resolveProvider } = require('./ai');
+const { findAgy, findOpenCode, resolveProvider, buildCliPath, spawnCli } = require('./ai');
 const { listFolderFiles, formatFolderContext } = require('./folder-context');
 
 // Ferramentas do documento aberto. A execução fica no renderer (renderer/js/assistant.js).
@@ -134,7 +134,10 @@ class AgentHost {
     this.bySession = new Map(); // sessionId → chatId
     this.supportsImage = false;
     this.token = crypto.randomBytes(16).toString('hex');
-    this.sock = path.join(os.tmpdir(), `lumen-agent-${process.pid}.sock`);
+    const sockId = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
+    this.sock = process.platform === 'win32'
+      ? `\\\\.\\pipe\\lumen-agent-${sockId}`
+      : path.join(os.tmpdir(), `lumen-agent-${sockId}.sock`);
     this.server = null;
   }
 
@@ -188,7 +191,7 @@ class AgentHost {
   // ---------- Ponte com o MCP ao vivo ----------
   async listen() {
     if (this.server) return;
-    try { fs.unlinkSync(this.sock); } catch {}
+    if (process.platform !== 'win32') { try { fs.unlinkSync(this.sock); } catch {} }
     this.server = net.createServer((socket) => {
       let buf = '';
       let authed = false;
@@ -218,7 +221,7 @@ class AgentHost {
       socket.on('error', () => {});
     });
     await new Promise((resolve, reject) => { this.server.once('error', reject); this.server.listen(this.sock, resolve); });
-    fs.chmodSync(this.sock, 0o600);
+    if (process.platform !== 'win32') fs.chmodSync(this.sock, 0o600);
   }
 
   // ---------- Processo ACP (agy ou opencode) ----------
@@ -240,9 +243,9 @@ class AgentHost {
     const cliLabel = provider === 'opencode' ? 'OpenCode' : 'agy';
     this.ready = (async () => {
       await this.listen();
-      const child = spawn(bin, ['acp'], {
+      const child = spawnCli(bin, ['acp'], {
         cwd: os.tmpdir(),
-        env: { ...process.env, PATH: `${path.dirname(bin)}:/opt/homebrew/bin:/usr/local/bin:${process.env.PATH || ''}` },
+        env: { ...process.env, PATH: buildCliPath(bin) },
         stdio: ['pipe', 'pipe', 'pipe'],
       });
       this.child = child;
@@ -494,7 +497,7 @@ class AgentHost {
   dispose() {
     this.child?.kill();
     this.server?.close();
-    try { fs.unlinkSync(this.sock); } catch {}
+    if (process.platform !== 'win32') { try { fs.unlinkSync(this.sock); } catch {} }
     for (const chat of this.chats.values()) {
       if (chat.workDir) try { fs.rmSync(chat.workDir, { recursive: true, force: true }); } catch {}
     }

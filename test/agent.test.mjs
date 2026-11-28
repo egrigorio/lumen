@@ -33,11 +33,11 @@ function rpc(child) {
 test('ponte MCP ao vivo: lista as ferramentas e repassa chamadas ao renderer da conversa certa', async () => {
   const calls = [];
   const host = new AgentHost({
-    appRoot: ROOT, isPackaged: false, dataFile: '/tmp/nada.json', send: () => {},
+    appRoot: ROOT, isPackaged: false, dataFile: path.join(os.tmpdir(), 'nada.json'), send: () => {},
     askRenderer: async (channel, payload) => { calls.push({ channel, ...payload }); if (payload.name === 'doc_read') return '[1] (parágrafo) Olá'; throw new Error('falhou'); },
   });
   await host.listen();
-  host.chats.set('chat-1', { sessionId: 's1', workDir: '/tmp' });
+  host.chats.set('chat-1', { sessionId: 's1', workDir: null });
   const child = spawn(process.execPath, [path.join(ROOT, 'mcp/live.js')], {
     env: { ...process.env, LUMEN_SOCK: host.sock, LUMEN_TOKEN: host.token, LUMEN_CHAT: 'chat-1' },
   });

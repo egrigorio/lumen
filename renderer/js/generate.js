@@ -1,6 +1,6 @@
 // Diálogo "Gerar resumo / flashcards / quiz" e "Perguntar ao agy" (pedido livre sobre o material): gera com o Antigravity CLI (agy) deste Mac e, como alternativa,
 // monta um prompt para colar no agente de IA do usuário (que cria um conjunto JSON importado automaticamente).
-import { h, clear, ico, modal, toast, uid, baseName } from './dom.js';
+import { h, clear, ico, modal, toast, uid, baseName, isModKey, fmtShortcut } from './dom.js';
 import { state, subjectOf, subject, addCards, addQuiz, updateSettings } from './state.js';
 import { openView, openFile } from './router.js';
 import { renderMarkdown } from './md.js';
@@ -40,8 +40,8 @@ export function openGenerate({ path, kind = 'cards' }) {
   for (const el of [count, language]) el.addEventListener('change', refreshPrompt);
   focus.addEventListener('input', refreshPrompt);
   ask.addEventListener('input', refreshPrompt);
-  // ⌘↩ no campo do pedido envia ao agy.
-  ask.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.metaKey && state.ai.available) { e.preventDefault(); confirmDirect(); } });
+  // ⌘↩ / Ctrl+Enter no campo do pedido envia ao CLI.
+  ask.addEventListener('keydown', (e) => { if (e.key === 'Enter' && isModKey(e) && state.ai.available) { e.preventDefault(); confirmDirect(); } });
 
   const form = () => {
     refreshPrompt();
@@ -63,7 +63,7 @@ export function openGenerate({ path, kind = 'cards' }) {
     );
     const copy = async () => {
       if (await copyText(currentPrompt())) toast('Prompt copiado. Cole no seu agente.', { kind: 'success' });
-      else { promptBox.focus(); promptBox.select(); toast('Não foi possível copiar; selecione o texto e use ⌘C.', { kind: 'error' }); }
+      else { promptBox.focus(); promptBox.select(); toast(fmtShortcut('Não foi possível copiar; selecione o texto e use ⌘C.'), { kind: 'error' }); }
     };
     const hasCli = state.ai.available;
     clear(footer).append(

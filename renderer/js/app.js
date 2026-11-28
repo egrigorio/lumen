@@ -1,5 +1,5 @@
 // Inicialização do renderer: shell (barra lateral, barra de ferramentas, abas), rotas, atalhos e contador de estudo.
-import { h, clear, ico, toast, baseName, stripExt, contextMenu } from './dom.js';
+import { h, clear, ico, toast, baseName, stripExt, contextMenu, PLATFORM, isModKey, fmtShortcut } from './dom.js';
 import * as store from './state.js';
 import { ui, openView, openFile, openSide, closeTab, closeSplit, toggleSplit, setFocus, focusedPath, goBack, goForward, toggleSidebar, toggleInspector, navigate, renamePath, moveTab, loadSpaceUi, pinTab } from './router.js';
 import { startRename } from './rename.js';
@@ -572,6 +572,7 @@ async function enterSpace(spaceId) {
 }
 
 async function main() {
+  document.documentElement.classList.add(`platform-${PLATFORM}`);
   if (new URLSearchParams(location.search).has('solid')) document.body.classList.add('solid');
   await store.init();
   const root = document.getElementById('app');
@@ -601,7 +602,7 @@ async function main() {
     h('div', { class: 'toolbar-right' },
       els.update,
       els.focus,
-      h('button', { class: 'search-chip', title: 'Abrir rapidamente (⌘P)', onClick: () => openPalette('files', { onSpaces: enterHub }) }, ico('search', 14), h('span', null, 'Buscar'), h('kbd', null, '⌘P')),
+      h('button', { class: 'search-chip', title: 'Abrir rapidamente (⌘P)', onClick: () => openPalette('files', { onSpaces: enterHub }) }, ico('search', 14), h('span', null, 'Buscar'), h('kbd', null, fmtShortcut('⌘P'))),
       els.inspectorToggle));
   root.append(els.hub, els.sidebar, h('main', { id: 'main' }, toolbar, h('div', { id: 'stage' }, setupPanes(), inspectorResizer(), els.inspector)));
 
@@ -635,16 +636,17 @@ async function main() {
 
   document.addEventListener('keydown', (e) => {
     if (inHub) return;
-    if (e.metaKey && e.key === 'k') { e.preventDefault(); openPalette('files', { onSpaces: enterHub }); }
-    else if (e.metaKey && e.key === '[') { e.preventDefault(); goBack(); }
-    else if (e.metaKey && e.key === ']') { e.preventDefault(); goForward(); }
-    else if (e.metaKey && e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && ui.tabs.length) {
+    const mod = isModKey(e);
+    if (mod && e.key === 'k') { e.preventDefault(); openPalette('files', { onSpaces: enterHub }); }
+    else if (mod && e.key === '[') { e.preventDefault(); goBack(); }
+    else if (mod && e.key === ']') { e.preventDefault(); goForward(); }
+    else if (mod && e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && ui.tabs.length) {
       e.preventDefault();
       const i = ui.tabs.indexOf(focusedPath());
       const next = (i + (e.key === 'ArrowRight' ? 1 : -1) + ui.tabs.length) % ui.tabs.length;
       const target = ui.tabs[next];
       openFile(target, { preview: ui.previewTab === target });
-    } else if (e.metaKey && e.altKey && e.code === 'Backslash' && ui.split) {
+    } else if (mod && e.altKey && e.code === 'Backslash' && ui.split) {
       // ⌥⌘\ alterna o foco entre os dois painéis.
       e.preventDefault();
       setFocus(ui.focus === 'side' ? 'main' : 'side');

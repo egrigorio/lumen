@@ -27,7 +27,9 @@ function readBuildInfo() {
 }
 
 // Apps abertos pelo Finder herdam um PATH mínimo, sem o Homebrew: completamos com os lugares usuais.
-const PATH = [...new Set(['/opt/homebrew/bin', '/usr/local/bin', ...(process.env.PATH || '').split(':'), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].filter(Boolean))].join(':');
+const PATH = process.platform === 'darwin'
+  ? [...new Set(['/opt/homebrew/bin', '/usr/local/bin', ...(process.env.PATH || '').split(path.delimiter), '/usr/bin', '/bin', '/usr/sbin', '/sbin'].filter(Boolean))].join(path.delimiter)
+  : (process.env.PATH || '');
 
 class Updater {
   constructor({ onStatus }) {
@@ -40,8 +42,16 @@ class Updater {
     this.status = { state: 'idle' };
     this.busy = null;
     this.timer = null;
-    const enabled = Boolean(this.info?.commit && CONFIG.repo && this.bundle.endsWith('.app') && (app.isPackaged || process.env.LUMEN_UPDATE_TARGET));
-    if (!enabled) this.status = { state: 'disabled', reason: !this.info ? 'sem build-info (modo de desenvolvimento)' : 'configuração ausente' };
+    const isMac = process.platform === 'darwin';
+    const enabled = Boolean(isMac && this.info?.commit && CONFIG.repo && this.bundle.endsWith('.app') && (app.isPackaged || process.env.LUMEN_UPDATE_TARGET));
+    if (!enabled) {
+      this.status = {
+        state: 'disabled',
+        reason: !isMac
+          ? 'atualização automática local disponível apenas no macOS; baixe novas versões pelo GitHub Releases'
+          : !this.info ? 'sem build-info (modo de desenvolvimento)' : 'configuração ausente',
+      };
+    }
   }
 
   get enabled() { return this.status.state !== 'disabled'; }

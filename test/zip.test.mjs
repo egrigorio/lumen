@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
-import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 const require = createRequire(import.meta.url);
+const JSZip = require('jszip');
 const zip = require('../main/zip.js');
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-zip-'));
@@ -21,15 +21,12 @@ const contents = {
   '__MACOSX/._a.txt': 'junk',
 };
 
-const srcDir = path.join(tmp, 'src');
-for (const [rel, text] of Object.entries(contents)) {
-  const full = path.join(srcDir, rel);
-  fs.mkdirSync(path.dirname(full), { recursive: true });
-  fs.writeFileSync(full, text);
-}
-
 const fixture = path.join(tmp, 'fixture.zip');
-execFileSync('zip', ['-r', '-X', fixture, 'a.txt', 'sub', '.DS_Store', '__MACOSX'], { cwd: srcDir });
+const archive = new JSZip();
+for (const [rel, text] of Object.entries(contents)) {
+  archive.file(rel, text, { createFolders: true });
+}
+fs.writeFileSync(fixture, await archive.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
 
 const corrupt = path.join(tmp, 'corrupt.zip');
 fs.writeFileSync(corrupt, crypto.randomBytes(4096));

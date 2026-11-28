@@ -45,10 +45,23 @@ const externalFiles = new Set();
 const pendingOpenFiles = [];
 let rendererReady = false;
 
+const IS_MAC = process.platform === 'darwin';
+const IS_WIN = process.platform === 'win32';
+
+function isInsideDir(abs, dir) {
+  const rel = path.relative(dir, abs);
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+function fromExtRel(rel) {
+  if (/^[a-zA-Z]:[\\/]/.test(rel)) return path.resolve(rel);
+  return path.resolve(`/${rel}`);
+}
+
 function toVaultRel(abs) {
   if (!vault.root) return null;
   const resolved = path.resolve(abs);
-  if (resolved !== vault.root && !resolved.startsWith(vault.root + path.sep)) return null;
+  if (!isInsideDir(resolved, vault.root)) return null;
   const rel = vault.rel(resolved);
   if (vault.isIgnored(rel)) return null;
   return rel;
@@ -161,7 +174,7 @@ function registerProtocol() {
       const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
       if (url.hostname === 'app') {
         const abs = path.resolve(APP_ROOT, rel);
-        if (!APP_ALLOWED.some((dir) => abs.startsWith(dir + path.sep))) return new Response('Proibido', { status: 403 });
+        if (!APP_ALLOWED.some((dir) => isInsideDir(abs, dir))) return new Response('Proibido', { status: 403 });
         return serveFile(abs, request);
       }
       if (url.hostname === 'vault') {
@@ -169,7 +182,7 @@ function registerProtocol() {
         return serveFile(vault.resolve(rel), request);
       }
       if (url.hostname === 'ext') {
-        const abs = path.resolve(`/${rel}`);
+        const abs = fromExtRel(rel);
         if (!externalFiles.has(abs)) return new Response('Proibido', { status: 403 });
         return serveFile(abs, request);
       }
@@ -178,7 +191,7 @@ function registerProtocol() {
         const isExt = url.searchParams.get('ext') === '1';
         let zipAbs;
         if (isExt) {
-          zipAbs = path.resolve(`/${rel}`);
+          zipAbs = fromExtRel(rel);
           if (!externalFiles.has(zipAbs)) return new Response('Proibido', { status: 403 });
         } else {
           if (vault.isIgnored(rel)) return new Response('Proibido', { status: 403 });
@@ -220,19 +233,37 @@ function setZoom(next) {
   try { fs.writeFileSync(path.join(app.getPath('userData'), 'zoom.json'), JSON.stringify({ factor: zoomFactor })); } catch {}
 }
 
+function titleBarOverlayColors() {
+  const dark = nativeTheme.shouldUseDarkColors;
+  return {
+    color: dark ? '#1e1e20' : '#ffffff',
+    symbolColor: dark ? '#f3f3f5' : '#1d1d1f',
+    height: 52,
+  };
+}
+
 function createWindow() {
+  const solidBg = nativeTheme.shouldUseDarkColors ? '#1e1e20' : '#ffffff';
   win = new BrowserWindow({
     width: 1360,
     height: 860,
     minWidth: 900,
     minHeight: 560,
     show: false,
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 20, y: 20 },
-    // No teste de fumaça a janela é opaca, para as capturas mostrarem a barra lateral.
-    vibrancy: process.env.LUMEN_SMOKE ? undefined : 'sidebar',
-    visualEffectState: 'followWindow',
-    backgroundColor: process.env.LUMEN_SMOKE ? '#1e1e20' : '#00000000',
+    ...(IS_MAC ? {
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: { x: 20, y: 20 },
+      // No teste de fumaça a janela é opaca, para as capturas mostrarem a barra lateral.
+      vibrancy: process.env.LUMEN_SMOKE ? undefined : 'sidebar',
+      visualEffectState: 'followWindow',
+      backgroundColor: process.env.LUMEN_SMOKE ? '#1e1e20' : '#00000000',
+    } : IS_WIN ? {
+      titleBarStyle: 'hidden',
+      titleBarOverlay: titleBarOverlayColors(),
+      backgroundColor: solidBg,
+    } : {
+      backgroundColor: solidBg,
+    }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -245,7 +276,7 @@ function createWindow() {
   win.webContents.on('did-start-loading', () => { rendererReady = false; });
   win.webContents.on('did-finish-load', () => win?.webContents.setZoomFactor(zoomFactor));
   win.once('ready-to-show', () => win.show());
-  win.loadURL(`lumen://app/renderer/index.html${process.env.LUMEN_SMOKE ? '?solid=1' : ''}`);
+  win.loadURL(`lumen://app/renderer/index.html${process.env.LUMEN_SMOKE || !IS_MAC ? '?solid=1' : ''}`);
 
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:|^mailto:/.test(url)) shell.openExternal(url);
@@ -265,12 +296,12 @@ function createWindow() {
 function buildMenu() {
   const cmd = (id) => () => send('menu:command', id);
   const template = [
-    {
+    ...(IS_MAC ? [{
       label: app.name,
       submenu: [
         { role: 'about', label: 'Sobre o Lumen' },
         { type: 'separator' },
-        { label: 'Configurações…', accelerator: 'Cmd+,', click: cmd('settings') },
+        { label: 'Configurações…', accelerator: 'CmdOrCtrl+,', click: cmd('settings') },
         { label: 'Procurar atualizações…', click: cmd('check-updates') },
         { type: 'separator' },
         { role: 'services' },
@@ -279,22 +310,29 @@ function buildMenu() {
         { type: 'separator' },
         { role: 'quit' },
       ],
-    },
+    }] : []),
     {
       label: 'Arquivo',
       submenu: [
-        { label: 'Nova nota', accelerator: 'Cmd+N', click: cmd('new-note') },
-        { label: 'Novo flashcard', accelerator: 'Cmd+Shift+N', click: cmd('new-card') },
+        { label: 'Nova nota', accelerator: 'CmdOrCtrl+N', click: cmd('new-note') },
+        { label: 'Novo flashcard', accelerator: 'CmdOrCtrl+Shift+N', click: cmd('new-card') },
         { type: 'separator' },
-        { label: 'Abrir rapidamente…', accelerator: 'Cmd+P', click: cmd('quick-open') },
-        { label: 'Buscar nas notas…', accelerator: 'Cmd+Shift+F', click: cmd('search') },
+        { label: 'Abrir rapidamente…', accelerator: 'CmdOrCtrl+P', click: cmd('quick-open') },
+        { label: 'Buscar nas notas…', accelerator: 'CmdOrCtrl+Shift+F', click: cmd('search') },
         { type: 'separator' },
-        { label: 'Abrir arquivo…', accelerator: 'Cmd+O', click: cmd('open-file') },
-        { label: 'Adicionar conteúdo…', accelerator: 'Cmd+Shift+O', click: cmd('import') },
+        { label: 'Abrir arquivo…', accelerator: 'CmdOrCtrl+O', click: cmd('open-file') },
+        { label: 'Adicionar conteúdo…', accelerator: 'CmdOrCtrl+Shift+O', click: cmd('import') },
         { label: 'Alterar pasta do espaço…', click: cmd('choose-vault') },
-        { label: 'Todos os espaços…', accelerator: 'Cmd+Shift+H', click: cmd('go-spaces') },
+        { label: 'Todos os espaços…', accelerator: 'CmdOrCtrl+Shift+H', click: cmd('go-spaces') },
         { type: 'separator' },
-        { label: 'Fechar aba', accelerator: 'Cmd+W', click: cmd('close-tab') },
+        { label: 'Fechar aba', accelerator: 'CmdOrCtrl+W', click: cmd('close-tab') },
+        ...(!IS_MAC ? [
+          { type: 'separator' },
+          { label: 'Configurações…', accelerator: 'CmdOrCtrl+,', click: cmd('settings') },
+          { label: 'Procurar atualizações…', click: cmd('check-updates') },
+          { type: 'separator' },
+          { role: 'quit', label: 'Sair' },
+        ] : []),
       ],
     },
     {
@@ -305,39 +343,39 @@ function buildMenu() {
         { role: 'cut', label: 'Recortar' }, { role: 'copy', label: 'Copiar' }, { role: 'paste', label: 'Colar' },
         { role: 'pasteAndMatchStyle', label: 'Colar e manter estilo' }, { role: 'selectAll', label: 'Selecionar tudo' },
         { type: 'separator' },
-        { label: 'Buscar no documento…', accelerator: 'Cmd+F', click: cmd('find') },
-        { label: 'Buscar próxima', accelerator: 'Cmd+G', click: cmd('find-next') },
-        { label: 'Buscar anterior', accelerator: 'Cmd+Shift+G', click: cmd('find-prev') },
+        { label: 'Buscar no documento…', accelerator: 'CmdOrCtrl+F', click: cmd('find') },
+        { label: 'Buscar próxima', accelerator: 'CmdOrCtrl+G', click: cmd('find-next') },
+        { label: 'Buscar anterior', accelerator: 'CmdOrCtrl+Shift+G', click: cmd('find-prev') },
       ],
     },
     {
       label: 'Visualizar',
       submenu: [
-        { label: 'Início', accelerator: 'Cmd+1', click: cmd('go-home') },
-        { label: 'Flashcards', accelerator: 'Cmd+2', click: cmd('go-cards') },
-        { label: 'Quizzes', accelerator: 'Cmd+3', click: cmd('go-quiz') },
-        { label: 'Progresso', accelerator: 'Cmd+4', click: cmd('go-stats') },
-        { label: 'Agente de IA', accelerator: 'Cmd+5', click: cmd('go-agent') },
+        { label: 'Início', accelerator: 'CmdOrCtrl+1', click: cmd('go-home') },
+        { label: 'Flashcards', accelerator: 'CmdOrCtrl+2', click: cmd('go-cards') },
+        { label: 'Quizzes', accelerator: 'CmdOrCtrl+3', click: cmd('go-quiz') },
+        { label: 'Progresso', accelerator: 'CmdOrCtrl+4', click: cmd('go-stats') },
+        { label: 'Agente de IA', accelerator: 'CmdOrCtrl+5', click: cmd('go-agent') },
         { type: 'separator' },
-        { label: 'Mostrar/ocultar barra lateral', accelerator: 'Cmd+\\', click: cmd('toggle-sidebar') },
-        { label: 'Mostrar/ocultar inspetor', accelerator: 'Cmd+Alt+I', click: cmd('toggle-inspector') },
-        { label: 'Alternar edição/leitura', accelerator: 'Cmd+E', click: cmd('toggle-edit') },
-        { label: 'Selecionar área para a IA', accelerator: 'Cmd+Alt+S', click: cmd('toggle-area-select') },
-        { label: 'Abrir/fechar ao lado', accelerator: 'Cmd+Shift+\\', click: cmd('toggle-split') },
-        { label: 'Mostrar/ocultar miniaturas do PDF', accelerator: 'Cmd+Alt+T', click: cmd('toggle-thumbs') },
+        { label: 'Mostrar/ocultar barra lateral', accelerator: 'CmdOrCtrl+\\', click: cmd('toggle-sidebar') },
+        { label: 'Mostrar/ocultar inspetor', accelerator: 'CmdOrCtrl+Alt+I', click: cmd('toggle-inspector') },
+        { label: 'Alternar edição/leitura', accelerator: 'CmdOrCtrl+E', click: cmd('toggle-edit') },
+        { label: 'Selecionar área para a IA', accelerator: 'CmdOrCtrl+Alt+S', click: cmd('toggle-area-select') },
+        { label: 'Abrir/fechar ao lado', accelerator: 'CmdOrCtrl+Shift+\\', click: cmd('toggle-split') },
+        { label: 'Mostrar/ocultar miniaturas do PDF', accelerator: 'CmdOrCtrl+Alt+T', click: cmd('toggle-thumbs') },
         { type: 'separator' },
-        { label: 'Revisar cartões de hoje', accelerator: 'Cmd+R', click: cmd('review-due') },
+        { label: 'Revisar cartões de hoje', accelerator: 'CmdOrCtrl+R', click: cmd('review-due') },
         { type: 'separator' },
-        { label: 'Tamanho real', accelerator: 'Cmd+0', click: cmd('zoom-reset') },
-        { label: 'Aumentar zoom', accelerator: 'Cmd+Plus', click: cmd('zoom-in') },
-        { label: 'Aumentar zoom', accelerator: 'Cmd+=', visible: false, click: cmd('zoom-in') },
-        { label: 'Diminuir zoom', accelerator: 'Cmd+-', click: cmd('zoom-out') },
+        { label: 'Tamanho real', accelerator: 'CmdOrCtrl+0', click: cmd('zoom-reset') },
+        { label: 'Aumentar zoom', accelerator: 'CmdOrCtrl+Plus', click: cmd('zoom-in') },
+        { label: 'Aumentar zoom', accelerator: 'CmdOrCtrl+=', visible: false, click: cmd('zoom-in') },
+        { label: 'Diminuir zoom', accelerator: 'CmdOrCtrl+-', click: cmd('zoom-out') },
         { type: 'separator' },
         { role: 'togglefullscreen', label: 'Tela cheia' },
-        { role: 'toggleDevTools', label: 'Ferramentas do desenvolvedor', accelerator: 'Cmd+Alt+J' },
+        { role: 'toggleDevTools', label: 'Ferramentas do desenvolvedor', accelerator: 'CmdOrCtrl+Alt+J' },
       ],
     },
-    { role: 'windowMenu', label: 'Janela' },
+    ...(IS_MAC ? [{ role: 'windowMenu', label: 'Janela' }] : []),
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -580,6 +618,14 @@ if (!gotLock) {
     loadZoom();
     const theme = store.data.settings.theme;
     nativeTheme.themeSource = theme === 'auto' ? 'system' : theme;
+    if (IS_WIN) {
+      nativeTheme.on('updated', () => {
+        if (win && !win.isDestroyed()) {
+          win.setTitleBarOverlay?.(titleBarOverlayColors());
+          win.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#1e1e20' : '#ffffff');
+        }
+      });
+    }
     vault.onChange = (paths) => send('vault:changed', paths);
     applyVaultConfig();
     registerProtocol();

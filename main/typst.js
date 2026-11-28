@@ -5,6 +5,7 @@ const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { findBin, buildCliPath, spawnCli } = require('./ai');
 
 const TIMEOUT_MS = 60_000;
 const MAX_ERROR = 8000;
@@ -12,9 +13,14 @@ const MAX_ERROR = 8000;
 // Processos abertos pelo Finder não têm o Homebrew no PATH: procura nos lugares comuns.
 function findTypst() {
   const home = os.homedir();
-  const candidates = ['/opt/homebrew/bin/typst', '/usr/local/bin/typst', path.join(home, '.cargo/bin/typst'), path.join(home, '.local/bin/typst')];
-  for (const dir of (process.env.PATH || '').split(':')) if (dir) candidates.push(path.join(dir, 'typst'));
-  return candidates.find((c) => { try { fs.accessSync(c, fs.constants.X_OK); return true; } catch { return false; } }) || null;
+  const extra = process.platform === 'win32'
+    ? [
+      path.join(home, '.cargo', 'bin', 'typst'),
+      process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links', 'typst'),
+      process.env.USERPROFILE && path.join(process.env.USERPROFILE, 'scoop', 'shims', 'typst'),
+    ]
+    : ['/opt/homebrew/bin/typst', '/usr/local/bin/typst', path.join(home, '.cargo/bin/typst'), path.join(home, '.local/bin/typst')];
+  return findBin('typst', extra);
 }
 
 // `abs`: arquivo .typ; `root`: raiz do projeto Typst (o vault), para `#import` e imagens em pastas vizinhas.
@@ -27,9 +33,9 @@ async function compileTypst(abs, root) {
   const out = path.join(dir, 'out.pdf');
   try {
     const { code, stderr } = await new Promise((resolve, reject) => {
-      const child = spawn(bin, ['compile', '--root', root || path.dirname(abs), '--diagnostic-format', 'short', abs, out], {
+      const child = spawnCli(bin, ['compile', '--root', root || path.dirname(abs), '--diagnostic-format', 'short', abs, out], {
         cwd: path.dirname(abs),
-        env: { ...process.env, PATH: `${path.dirname(bin)}:/opt/homebrew/bin:/usr/local/bin:${process.env.PATH || ''}` },
+        env: { ...process.env, PATH: buildCliPath(bin) },
         stdio: ['ignore', 'ignore', 'pipe'],
       });
       let err = '';
@@ -43,7 +49,9 @@ async function compileTypst(abs, root) {
       let msg = stderr;
       const roots = [root];
       try { roots.unshift(fs.realpathSync(root)); } catch {} // o Typst usa o caminho real (ex.: /private/tmp)
-      for (const r of new Set(roots.filter(Boolean))) msg = msg.split(`${r}/`).join('');
+      for (const r of new Set(roots.filter(Boolean))) {
+        msg = msg.split(`${r}${path.sep}`).join('').split(`${r}/`).join('');
+      }
       msg = msg.trim().slice(0, MAX_ERROR) || `typst terminou com código ${code}.`;
       return { ok: false, error: msg, problem: classifyError(msg), canUpgrade: Boolean(brewFor(bin)) };
     }
@@ -66,9 +74,9 @@ function classifyError(msg) {
   return { kind: 'syntax' };
 }
 
-// O `brew` que instalou este typst (só quando o binário vem do Homebrew).
+// O `brew` que instalou este typst (só quando o binário vem do Homebrew, no macOS/Linux).
 function brewFor(bin) {
-  if (!bin) return null;
+  if (process.platform === 'win32' || !bin) return null;
   let real = bin;
   try { real = fs.realpathSync(bin); } catch {}
   for (const prefix of ['/opt/homebrew', '/usr/local']) {
@@ -82,7 +90,7 @@ function brewFor(bin) {
 
 async function typstVersion(bin) {
   return new Promise((resolve) => {
-    const child = spawn(bin, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+    const child = spawnCli(bin, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
     let out = '';
     child.stdout.on('data', (d) => { out += d; });
     child.on('error', () => resolve(null));
@@ -92,13 +100,16 @@ async function typstVersion(bin) {
 
 // Atualiza o Typst com o Homebrew (`brew upgrade typst`). Só roda por clique do usuário.
 async function upgradeTypst() {
+  if (process.platform === 'win32') {
+    throw new Error('No Windows, atualize o Typst pelo gerenciador em que ele foi instalado (ex.: winget ou cargo).');
+  }
   const bin = findTypst();
   const brew = brewFor(bin);
   if (!brew) throw new Error('Este Typst não foi instalado pelo Homebrew. Atualize-o pelo mesmo meio em que foi instalado.');
   const before = await typstVersion(bin);
   const { code, output } = await new Promise((resolve, reject) => {
     const child = spawn(brew, ['upgrade', 'typst'], {
-      env: { ...process.env, PATH: `${path.dirname(brew)}:${process.env.PATH || ''}`, HOMEBREW_NO_AUTO_UPDATE: '', HOMEBREW_NO_ENV_HINTS: '1' },
+      env: { ...process.env, PATH: `${path.dirname(brew)}${path.delimiter}${process.env.PATH || ''}`, HOMEBREW_NO_AUTO_UPDATE: '', HOMEBREW_NO_ENV_HINTS: '1' },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';

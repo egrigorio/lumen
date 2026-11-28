@@ -3,8 +3,9 @@ import { h, clear, ico, segmented, toast, debounce, fmtShortcut } from '../dom.j
 import { renderMarkdown } from '../md.js';
 import {
   state, on, subject, getSubjectIds, updateSettings, updateViewSetting, updateSubject,
-  isViewEnabled, SUBJECT_COLORS, activeSpace, activeMode, hasFeature, updateSpace, refreshIndex,
+  isViewEnabled, SUBJECT_COLORS, activeSpace, activeMode, hasFeature, updateSpace, refreshIndex, refreshAiStatus,
 } from '../state.js';
+import { openAgyAuthModal } from './agy-auth-modal.js';
 import {
   ACCENT_PRESETS, FONT_SIZE_PRESETS, READING_SIZE_PRESETS, normalizeSettingsSearch,
 } from '../lib/preferences.js';
@@ -486,16 +487,69 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
         },
         {
           title: 'Antigravity CLI (agy)',
-          desc: 'Status do Antigravity CLI instalado na máquina.',
-          keywords: 'ia agy antigravity cli status',
+          desc: 'Status e autenticação do Antigravity CLI (conta Google ou chave de API).',
+          keywords: 'ia agy antigravity cli status conectar login google api key',
           render: () => {
-            const ok = Boolean(state.ai.providers?.agy ?? (state.ai.available && state.ai.provider === 'agy'));
+            const agy = state.ai.agy || {};
+            const installed = Boolean(agy.installed ?? state.ai.providers?.agy ?? (state.ai.available && state.ai.provider === 'agy'));
+            const authenticated = Boolean(agy.authenticated);
+            const methodLabel = agy.authMethod === 'api-key'
+              ? 'Conectado via chave de API'
+              : agy.authMethod === 'oauth'
+                ? 'Conectado via Google'
+                : null;
+
+            if (!installed && !authenticated) {
+              return settingRow({
+                title: 'Antigravity CLI (agy) não encontrado',
+                desc: 'Instale o CLI ou conecte com sua chave de API do Gemini.',
+                control: h('div', { class: 'row' },
+                  h('span', { class: 'pill warn' }, 'Indisponível'),
+                  h('button', {
+                    type: 'button',
+                    class: 'btn small',
+                    onClick: () => openAgyAuthModal({ focusKey: true }),
+                  }, 'Inserir chave API…')),
+              });
+            }
+
+            if (!authenticated) {
+              return settingRow({
+                title: 'Antigravity pronto para conectar',
+                desc: 'Entre com sua conta Google ou insira uma chave de API para ativar o assistente.',
+                control: h('div', { class: 'row' },
+                  h('span', { class: 'pill warn' }, 'Não conectado'),
+                  h('button', {
+                    type: 'button',
+                    class: 'btn primary small',
+                    onClick: () => openAgyAuthModal(),
+                  }, 'Conectar…')),
+              });
+            }
+
             return settingRow({
-              title: ok ? 'Antigravity CLI (agy) detectado' : 'Antigravity CLI (agy) não encontrado',
-              desc: ok
-                ? 'Disponível para o assistente e geração de resumos, flashcards e quizzes.'
-                : 'Instale o Antigravity CLI (agy) ou use o OpenCode CLI.',
-              control: h('span', { class: `pill ${ok ? 'ok' : 'warn'}` }, ok ? 'Disponível' : 'Indisponível'),
+              title: 'Antigravity conectado',
+              desc: `${methodLabel ? `${methodLabel} · ` : ''}Ativo para o assistente e geração de resumos, flashcards e quizzes.`,
+              control: h('div', { class: 'row' },
+                h('span', { class: 'pill ok' }, 'Conectado'),
+                h('button', {
+                  type: 'button',
+                  class: 'btn small',
+                  onClick: () => openAgyAuthModal(),
+                }, 'Trocar conta'),
+                h('button', {
+                  type: 'button',
+                  class: 'btn ghost small danger-text',
+                  onClick: async () => {
+                    try {
+                      await api.agent.logout();
+                      await refreshAiStatus();
+                      toast('Antigravity desconectado.');
+                    } catch (err) {
+                      toast(err.message, { kind: 'error' });
+                    }
+                  },
+                }, 'Desconectar')),
             });
           },
         },

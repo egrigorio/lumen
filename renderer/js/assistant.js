@@ -6,6 +6,7 @@ import { state, updateSettings, recentFiles, getSubjectIds, subject, activeMode,
 import { openFile, openView } from './router.js';
 import { renderMarkdown } from './md.js';
 import { openGenerate } from './generate.js';
+import { openAgyAuthModal, isAuthRequiredError } from './views/agy-auth-modal.js';
 import { isNearBottom, makeQuote, addQuote, buildPrefix, formatReplay, MAX_AREA_TEXT_CHARS } from './lib/chat-context.js';
 import { kindOf } from './lib/filetypes.js';
 import { sideBySideDiff } from './lib/diff.js';
@@ -754,20 +755,55 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     return started;
   }
 
-  async function send(text) {
+  let autoOpenedAuth = false;
+
+  function renderAuthCard(retryPayload) {
+    current = null;
+    const retry = () => {
+      card.remove();
+      send(retryPayload.msg, { retry: retryPayload });
+    };
+    const openModal = () => openAgyAuthModal({
+      onSuccess: () => retry(),
+    });
+    const card = h('div', { class: 'chat-auth-card' },
+      h('div', { class: 'chat-auth-top' },
+        h('span', { class: 'chat-auth-ico', 'aria-hidden': 'true' }, ico('lock', 15)),
+        h('div', { class: 'chat-auth-copy' },
+          h('strong', null, 'Conecte o Antigravity para continuar'),
+          h('p', null, 'Entre com sua conta Google ou insira uma chave de API em segundos.'))),
+      h('div', { class: 'row chat-auth-actions' },
+        h('button', { type: 'button', class: 'btn primary small', onClick: openModal }, 'Conectar Antigravity'),
+        h('button', { type: 'button', class: 'btn small', onClick: retry }, 'Tentar novamente')));
+    list.append(card);
+    scrollDown();
+    if (!autoOpenedAuth) {
+      autoOpenedAuth = true;
+      openModal();
+    }
+  }
+
+  async function send(text, { retry = null } = {}) {
     const msg = String(text ?? input.value).trim();
     if (!msg || running) return;
-    if (!(await consent())) return;
+    if (!retry && !(await consent())) return;
     if (list.querySelector('.chat-empty')) clear(list);
-    input.value = '';
-    autosize();
-    onBeforeSendArea?.();
-    const usedQuotes = quotes;
-    const usedArea = area ? { ...area } : null;
-    quotes = [];
-    paintChips();
-    addUser(msg, usedQuotes, usedArea);
-    onRecord?.({ role: 'user', text: msg, quotes: usedQuotes, t: Date.now() });
+    let usedQuotes;
+    let usedArea;
+    if (retry) {
+      usedQuotes = retry.usedQuotes || [];
+      usedArea = retry.usedArea || null;
+    } else {
+      input.value = '';
+      autosize();
+      onBeforeSendArea?.();
+      usedQuotes = quotes;
+      usedArea = area ? { ...area } : null;
+      quotes = [];
+      paintChips();
+      addUser(msg, usedQuotes, usedArea);
+      onRecord?.({ role: 'user', text: msg, quotes: usedQuotes, t: Date.now() });
+    }
     current = null;
     turnBots.length = 0;
     setRunning(true);
@@ -800,7 +836,11 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       if (res?.stopReason === 'cancelled') note('Interrompido.', 'muted');
       else if (res?.stopReason === 'max_tokens') note('A resposta foi cortada (limite do modelo).', 'warn');
     } catch (err) {
-      note(err.message, 'error');
+      if (isAuthRequiredError(err) && currentProvider() === 'agy') {
+        renderAuthCard({ msg, usedQuotes, usedArea });
+      } else {
+        note(err.message, 'error');
+      }
     } finally {
       paintCurrent.flush?.();
       current = null;

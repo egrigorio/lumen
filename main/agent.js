@@ -14,6 +14,7 @@ const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { findAgy, findOpenCode, resolveProvider, buildCliPath, spawnCli } = require('./ai');
+const { authRequiredError, isAuthRequiredRpcError } = require('./agy-auth');
 const { listFolderFiles, formatFolderContext } = require('./folder-context');
 
 // Ferramentas do documento aberto. A execução fica no renderer (renderer/js/assistant.js).
@@ -114,11 +115,12 @@ const WORK_VAULT_PROMPT = `Você é o assistente embutido no Lumen, no modo Trab
 - Responda em português do Brasil (ou no idioma do usuário), de forma direta. Use Markdown simples.`;
 
 class AgentHost {
-  constructor({ appRoot, isPackaged, resourcesPath, dataFile, send, askRenderer, vault, bin, provider, getProvider }) {
+  constructor({ appRoot, isPackaged, resourcesPath, dataFile, send, askRenderer, vault, bin, provider, getProvider, agyAuth }) {
     this.vault = vault || null;
     this.bin = bin || null;
     this.provider = provider || null;
     this.getProvider = getProvider || (() => this.provider || 'auto');
+    this.agyAuth = agyAuth || null;
     this.activeProvider = null;
     this.appRoot = appRoot;
     this.isPackaged = isPackaged;
@@ -133,6 +135,9 @@ class AgentHost {
     this.chats = new Map(); // chatId → { sessionId, workDir, restricted, systemPrompt, promptInjected }
     this.bySession = new Map(); // sessionId → chatId
     this.supportsImage = false;
+    this.authMethods = [];
+    this.supportsLogout = false;
+    this.authPending = null;
     this.token = crypto.randomBytes(16).toString('hex');
     const sockId = `${process.pid}-${crypto.randomBytes(4).toString('hex')}`;
     this.sock = process.platform === 'win32'
@@ -164,12 +169,30 @@ class AgentHost {
     };
   }
 
+  #agyBin() {
+    if (this.bin) return this.provider === 'opencode' ? null : this.bin;
+    return findAgy();
+  }
+
+  authStatus() {
+    const installed = Boolean(this.#agyBin());
+    const pub = this.agyAuth ? this.agyAuth.getPublicStatus() : { authenticated: false, authMethod: null, hasApiKey: false };
+    return {
+      installed,
+      authenticated: pub.authenticated,
+      authMethod: pub.authMethod,
+      hasApiKey: pub.hasApiKey,
+      authMethods: this.authMethods.slice(),
+    };
+  }
+
   status() {
     const t = this.#resolveTarget();
     return {
       available: Boolean(t.bin),
       provider: t.provider || (t.pref === 'opencode' ? 'opencode' : 'agy'),
       providers: t.providers,
+      agy: this.authStatus(),
     };
   }
 
@@ -225,8 +248,17 @@ class AgentHost {
   }
 
   // ---------- Processo ACP (agy ou opencode) ----------
-  start() {
-    const { provider, bin, pref } = this.#resolveTarget();
+  start({ forceProvider = null } = {}) {
+    let provider;
+    let bin;
+    let pref;
+    if (forceProvider === 'agy') {
+      provider = 'agy';
+      bin = this.#agyBin();
+      pref = 'agy';
+    } else {
+      ({ provider, bin, pref } = this.#resolveTarget());
+    }
     if (this.ready && this.activeProvider === provider) return this.ready;
     if (this.child && this.activeProvider !== provider) {
       this.child.kill();
@@ -243,9 +275,14 @@ class AgentHost {
     const cliLabel = provider === 'opencode' ? 'OpenCode' : 'agy';
     this.ready = (async () => {
       await this.listen();
+      const env = { ...process.env, PATH: buildCliPath(bin) };
+      if (provider === 'agy') {
+        const apiKey = this.agyAuth?.getApiKey?.();
+        if (apiKey) env.GEMINI_API_KEY = apiKey;
+      }
       const child = spawnCli(bin, ['acp'], {
         cwd: os.tmpdir(),
-        env: { ...process.env, PATH: buildCliPath(bin) },
+        env,
         stdio: ['pipe', 'pipe', 'pipe'],
       });
       this.child = child;
@@ -261,29 +298,114 @@ class AgentHost {
       });
       child.stderr.on('data', () => {});
       child.on('exit', () => {
-        if (this.child === child) {
-          this.child = null;
-          this.ready = null;
-          this.activeProvider = null;
+        for (const [id, p] of [...this.pending.entries()]) {
+          if (p.child === child) {
+            this.pending.delete(id);
+            p.reject(new Error(`O ${cliLabel} foi encerrado.`));
+          }
         }
-        for (const p of this.pending.values()) p.reject(new Error(`O ${cliLabel} foi encerrado.`));
-        this.pending.clear();
+        if (this.child !== child) return;
+        this.child = null;
+        this.ready = null;
+        this.activeProvider = null;
         for (const chatId of this.chats.keys()) this.send('agent:update', { chatId, update: { sessionUpdate: 'lumen_stopped' } });
         this.chats.clear();
         this.bySession.clear();
       });
       const initRes = await this.#request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false } });
       this.supportsImage = Boolean(initRes?.agentCapabilities?.promptCapabilities?.image);
+      this.authMethods = Array.isArray(initRes?.authMethods) ? initRes.authMethods : [];
+      this.supportsLogout = Boolean(initRes?.agentCapabilities?.auth?.logout);
     })();
     this.ready.catch(() => { this.ready = null; this.activeProvider = null; });
     return this.ready;
   }
 
-  #request(method, params) {
+  // ---------- Autenticação amigável do Antigravity (agy) ----------
+  async authenticate({ methodId, apiKey } = {}) {
+    const allowed = new Set(['oauth-personal', 'oauth-business', 'gemini-api-key']);
+    if (!allowed.has(methodId)) throw new Error('Método de autenticação inválido.');
+
+    if (methodId === 'gemini-api-key') {
+      const cleanKey = String(apiKey || '').trim();
+      if (!cleanKey) throw new Error('Insira uma chave de API válida.');
+      const agyBin = this.#agyBin();
+      if (agyBin) {
+        await this.start({ forceProvider: 'agy' });
+        try {
+          await this.#request('authenticate', { methodId: 'gemini-api-key', _meta: { apiKey: cleanKey } }, { isAuthCall: true });
+        } catch (err) {
+          throw new Error('Chave inválida ou expirada. Confira o código e tente novamente.');
+        }
+      }
+      this.agyAuth?.setApiKey(cleanKey);
+      return { ok: true, ...this.authStatus() };
+    }
+
+    // OAuth (oauth-personal ou oauth-business)
+    if (!this.#agyBin()) {
+      throw new Error('Antigravity CLI (agy) não encontrado. Instale o CLI ou use uma chave de API.');
+    }
+    this.cancelAuth();
+    let cancelled = false;
+    const cancelToken = {
+      cancel: () => { cancelled = true; },
+      child: null,
+    };
+    this.authPending = cancelToken;
+    try {
+      await this.start({ forceProvider: 'agy' });
+      if (cancelled) return { ok: false, cancelled: true, ...this.authStatus() };
+      cancelToken.child = this.child;
+      await this.#request('authenticate', { methodId }, { isAuthCall: true });
+      if (cancelled) return { ok: false, cancelled: true, ...this.authStatus() };
+      this.agyAuth?.markAuthenticated('oauth');
+      return { ok: true, ...this.authStatus() };
+    } catch (err) {
+      if (cancelled) return { ok: false, cancelled: true, ...this.authStatus() };
+      throw new Error(err?.message || 'Não foi possível concluir o login com o Google.');
+    } finally {
+      if (this.authPending === cancelToken) this.authPending = null;
+    }
+  }
+
+  cancelAuth() {
+    if (!this.authPending) return { cancelled: false };
+    const pending = this.authPending;
+    this.authPending = null;
+    pending.cancel();
+    // Encerra o processo ACP travado no fluxo OAuth para que a próxima tentativa comece limpa.
+    const targetChild = pending.child || this.child;
+    if (this.child === targetChild) {
+      this.child = null;
+      this.ready = null;
+      this.activeProvider = null;
+    }
+    try { targetChild?.kill(); } catch {}
+    return { cancelled: true };
+  }
+
+  async logout() {
+    this.cancelAuth();
+    this.agyAuth?.clear();
+    if (this.child && this.activeProvider === 'agy') {
+      if (this.supportsLogout) {
+        await this.#request('logout', {}, { isAuthCall: true }).catch(() => {});
+      }
+      const oldChild = this.child;
+      this.child = null;
+      this.ready = null;
+      this.activeProvider = null;
+      try { oldChild.kill(); } catch {}
+    }
+    return this.authStatus();
+  }
+
+  #request(method, params, { isAuthCall = false } = {}) {
     return new Promise((resolve, reject) => {
       if (!this.child) { reject(new Error('O agente de IA não está em execução.')); return; }
       const id = ++this.seq;
-      this.pending.set(id, { resolve, reject });
+      this.pending.set(id, { resolve, reject, isAuthCall, child: this.child });
       this.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
     });
   }
@@ -303,8 +425,16 @@ class AgentHost {
       const p = this.pending.get(m.id);
       if (!p) return;
       this.pending.delete(m.id);
-      if (m.error) p.reject(new Error(authMessage(m.error.message, this.activeProvider) || m.error.message || 'Erro do agente de IA.'));
-      else p.resolve(m.result);
+      if (m.error) {
+        if (!p.isAuthCall && this.activeProvider === 'agy' && isAuthRequiredRpcError(m.error)) {
+          this.agyAuth?.markUnauthenticated();
+          p.reject(authRequiredError('Conecte o Antigravity para continuar.'));
+        } else {
+          p.reject(new Error(authMessage(m.error.message, this.activeProvider) || m.error.message || 'Erro do agente de IA.'));
+        }
+      } else {
+        p.resolve(m.result);
+      }
       return;
     }
     const chatId = this.bySession.get(m.params?.sessionId);
@@ -398,6 +528,9 @@ class AgentHost {
     const base = scope === 'vault' ? this.#vaultPrompt(mode) : filePrompt;
     const prompt = base + (folderTexts.length ? `\n\n${folderTexts.join('\n\n')}` : '') + (copied ? `\nUma cópia do arquivo aberto está na pasta de trabalho como "${copied}": leia-a com as suas ferramentas de arquivo.` : '');
     const result = await this.#request('session/new', this.#sessionParams({ chatId, workDir, scope, prompt }));
+    if (this.activeProvider === 'agy' && this.agyAuth && !this.agyAuth.getPublicStatus().authenticated) {
+      this.agyAuth.markAuthenticated(this.agyAuth.hasApiKey() ? 'api-key' : 'oauth');
+    }
     this.chats.set(chatId, {
       sessionId: result.sessionId,
       workDir,

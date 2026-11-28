@@ -11,6 +11,7 @@ const { compileTypst, upgradeTypst } = require('./typst');
 const docxFiles = require('./docx');
 const pptxFiles = require('./pptx');
 const { AgentHost } = require('./agent');
+const { AgyAuthStore } = require('./agy-auth');
 const mcpInstaller = require('./mcp-installer');
 const { seedExampleSpaces } = require('./examples');
 const { askLumenHelp } = require('./help-agent');
@@ -38,8 +39,9 @@ protocol.registerSchemesAsPrivileged([
 let win = null;
 let updater = null;
 let store = null;
+let agyAuth = null;
 const vault = new Vault();
-const ai = new AI();
+const ai = new AI({ getApiKey: () => agyAuth?.getApiKey?.() || null });
 let agent = null;
 let chats = null;
 
@@ -385,7 +387,9 @@ function buildMenu() {
 
 function registerIpc() {
   const handle = (channel, fn) => ipcMain.handle(channel, async (_e, ...args) => {
-    try { return { ok: true, value: await fn(...args) }; } catch (err) { return { ok: false, error: err.message || String(err) }; }
+    try { return { ok: true, value: await fn(...args) }; } catch (err) {
+      return { ok: false, error: err.message || String(err), code: err.code || undefined };
+    }
   });
 
   handle('data:load', () => store.data);
@@ -486,6 +490,10 @@ function registerIpc() {
   });
 
   handle('agent:status', () => agent.status());
+  handle('agent:authStatus', () => agent.authStatus());
+  handle('agent:authenticate', (opts) => agent.authenticate(opts));
+  handle('agent:cancelAuth', () => agent.cancelAuth());
+  handle('agent:logout', () => agent.logout());
   handle('agent:new', (opts) => agent.newChat({ ...opts, absPath: opts.path ? resolveFile(opts.path) : null }));
   handle('ui:zoom', (dir) => setZoom(dir === 'in' ? zoomFactor + ZOOM_STEP : dir === 'out' ? zoomFactor - ZOOM_STEP : 1));
   handle('ui:captureRegion', async (rect) => {
@@ -590,7 +598,7 @@ function registerIpc() {
     return res.canceled ? null : res.filePaths[0];
   });
 
-  handle('ai:status', () => ai.status(store.data.settings.aiProvider || 'auto'));
+  handle('ai:status', () => ({ ...ai.status(store.data.settings.aiProvider || 'auto'), agy: agent.authStatus() }));
   handle('ai:models', () => listOpenCodeModels());
   handle('ai:generate', (opts) => {
     const provider = store.data.settings.aiProvider || 'auto';
@@ -643,6 +651,7 @@ if (!gotLock) {
   app.whenReady().then(() => {
     store = new Store(app.getPath('userData'));
     store.load();
+    agyAuth = new AgyAuthStore({ userData: app.getPath('userData') });
     if (seedExampleSpaces({ userDataDir: app.getPath('userData'), data: store.data })) store.flush();
     loadZoom();
     const theme = store.data.settings.theme;
@@ -668,6 +677,7 @@ if (!gotLock) {
       send,
       askRenderer,
       vault,
+      agyAuth,
       getProvider: () => store.data.settings.aiProvider || 'auto',
     });
     registerIpc();

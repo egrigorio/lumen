@@ -514,18 +514,18 @@ function readXfrm(xfrm) {
 function readBodyPr(txBody) {
   const bp = kid(txBody, 'bodyPr');
   if (!bp) return {};
-  const anchor = { t: 'top', ctr: 'middle', b: 'bottom' }[at(bp, 'anchor')] || 'top';
+  const out = {};
+  const anchor = { t: 'top', ctr: 'middle', b: 'bottom' }[at(bp, 'anchor')];
+  if (anchor) out.valign = anchor;
   const lIns = at(bp, 'lIns');
   const rIns = at(bp, 'rIns');
   const tIns = at(bp, 'tIns');
   const bIns = at(bp, 'bIns');
-  return {
-    valign: anchor,
-    padLeft: lIns != null ? emuPx(lIns) : 9.6,
-    padRight: rIns != null ? emuPx(rIns) : 9.6,
-    padTop: tIns != null ? emuPx(tIns) : 4.8,
-    padBottom: bIns != null ? emuPx(bIns) : 4.8,
-  };
+  if (lIns != null) out.padLeft = emuPx(lIns);
+  if (rIns != null) out.padRight = emuPx(rIns);
+  if (tIns != null) out.padTop = emuPx(tIns);
+  if (bIns != null) out.padBottom = emuPx(bIns);
+  return out;
 }
 
 function phKey(nvPr) {

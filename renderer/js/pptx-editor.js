@@ -1156,7 +1156,7 @@ export async function pptxView(body, path, ctx) {
   function buildThumbCard(slide, idx) {
     const sw = model.slideSize.width;
     const sh = model.slideSize.height;
-    const thumbW = 136;
+    const thumbW = 128;
     const sc = thumbW / sw;
     const thumbH = Math.round(sh * sc);
     const preview = h('div', {

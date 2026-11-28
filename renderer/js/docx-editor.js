@@ -774,6 +774,7 @@ export function docxView(body, path, ctx) {
   function changed() {
     if (!page.firstElementChild) page.innerHTML = '<p><br></p>';
     dirty = true;
+    ctx.onDirty?.();
     paintStatus('Não salvo');
     countWords();
     updateOutline();

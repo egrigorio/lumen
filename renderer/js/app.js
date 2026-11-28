@@ -1,7 +1,7 @@
 // Inicialização do renderer: shell (barra lateral, barra de ferramentas, abas), rotas, atalhos e contador de estudo.
 import { h, clear, ico, toast, baseName, stripExt, contextMenu } from './dom.js';
 import * as store from './state.js';
-import { ui, openView, openFile, openSide, closeTab, closeSplit, toggleSplit, setFocus, focusedPath, goBack, goForward, toggleSidebar, toggleInspector, navigate, renamePath, moveTab, loadSpaceUi } from './router.js';
+import { ui, openView, openFile, openSide, closeTab, closeSplit, toggleSplit, setFocus, focusedPath, goBack, goForward, toggleSidebar, toggleInspector, navigate, renamePath, moveTab, loadSpaceUi, pinTab } from './router.js';
 import { startRename } from './rename.js';
 import { movePosition } from './positions.js';
 import { initSidebar, switchSidebarSpace, createNoteIn, importInto, currentDir, reloadTree } from './sidebar.js';
@@ -122,6 +122,7 @@ function syncInspector() {
 
 // ---------- Reordenar abas e renomear ----------
 let dragTab = null; // caminho da aba que está sendo arrastada (só quando vem da barra de abas)
+let lastPinned = null; // evita iniciar renomeação logo após fixar uma aba temporária com duplo clique
 
 function clearTabDrop() {
   for (const t of els.tabs.querySelectorAll('.drop-before, .drop-after')) t.classList.remove('drop-before', 'drop-after');
@@ -160,12 +161,21 @@ function setupTabDnd() {
     clearTabDrop();
     if (final !== from) moveTab(path, final);
   });
-  // Duplo clique no título da aba ou no nome do arquivo (barra do arquivo) renomeia. Delegado: as abas são
-  // redesenhadas a cada clique, então um ouvinte por elemento perderia o evento.
+  // Duplo clique numa aba temporária fixa a aba; numa aba fixa, renomeia o arquivo (no título ou na barra do arquivo).
+  // Delegado: as abas são redesenhadas a cada clique, então um ouvinte por elemento perderia o evento.
   els.tabs.addEventListener('dblclick', (e) => {
+    if (e.target.closest('.tab-close')) return;
+    const tab = e.target.closest('.tab');
+    const path = tab?.dataset.path;
+    if (!path) return;
+    if (ui.previewTab === path) { e.preventDefault(); pinTab(path); return; }
+    if (lastPinned && lastPinned.path === path && Date.now() - lastPinned.at < 400) {
+      lastPinned = null;
+      e.preventDefault();
+      return;
+    }
     const title = e.target.closest('.tab-title');
-    const path = title?.closest('.tab')?.dataset.path;
-    if (title && path) { e.preventDefault(); beginRename(title, path); }
+    if (title) { e.preventDefault(); beginRename(title, path); }
   });
   els.panes.addEventListener('dblclick', (e) => {
     const crumb = e.target.closest('.crumb.current');
@@ -221,8 +231,16 @@ function renderTabs() {
   for (const path of ui.tabs) {
     const active = path === focused;
     const visible = !active && (path === mainPath || path === ui.split);
-    const tab = h('div', { class: `tab ${active ? 'active' : ''} ${visible ? 'visible' : ''}`, title: `${path}\n⌥ clique: abrir ao lado · duplo clique: renomear`, role: 'tab', 'aria-selected': String(active), draggable: 'true', 'data-path': path,
-      onClick: (e) => openFile(path, { side: e.altKey }),
+    const isPreview = path === ui.previewTab;
+    const tab = h('div', { class: `tab ${active ? 'active' : ''} ${visible ? 'visible' : ''} ${isPreview ? 'preview' : ''}`, title: isPreview ? `${path}\nPré-visualização · ⌥ clique: abrir ao lado · duplo clique: fixar aba` : `${path}\n⌥ clique: abrir ao lado · duplo clique: renomear`, role: 'tab', 'aria-selected': String(active), draggable: 'true', 'data-path': path,
+      onClick: (e) => {
+        if (isPreview && e.detail >= 2) {
+          lastPinned = { path, at: Date.now() };
+          pinTab(path);
+          return;
+        }
+        openFile(path, { side: e.altKey, preview: isPreview });
+      },
       onAuxclick: (e) => { if (e.button === 1) closeTab(path); },
       onDragstart: (e) => {
         e.dataTransfer.setData('text/lumen-path', path);
@@ -233,6 +251,8 @@ function renderTabs() {
       },
       onDragend: () => { dragTab = null; clearTabDrop(); document.body.classList.remove('dragging-tab'); els.dropHint.className = 'drop-hint'; },
       onContextmenu: (e) => contextMenu(e, [
+        isPreview && { label: 'Fixar aba', run: () => pinTab(path) },
+        isPreview && '-',
         { label: 'Abrir ao lado', run: () => openSide(path) },
         ui.split && { label: 'Abrir no painel esquerdo', run: () => openFile(path, { side: false }) },
         '-',
@@ -540,7 +560,10 @@ async function enterSpace(spaceId) {
   resetHomeChats();
   await withStudySyncHeld(() => store.refreshIndex());
   await switchSidebarSpace(spaceId);
-  if (store.state.index.length) ui.tabs = ui.tabs.filter((p) => store.state.index.includes(p));
+  if (store.state.index.length) {
+    ui.tabs = ui.tabs.filter((p) => store.state.index.includes(p));
+    if (ui.previewTab && !ui.tabs.includes(ui.previewTab)) ui.previewTab = null;
+  }
   inHub = false;
   document.body.classList.remove('in-hub');
   paintFocus();
@@ -619,7 +642,8 @@ async function main() {
       e.preventDefault();
       const i = ui.tabs.indexOf(focusedPath());
       const next = (i + (e.key === 'ArrowRight' ? 1 : -1) + ui.tabs.length) % ui.tabs.length;
-      openFile(ui.tabs[next]);
+      const target = ui.tabs[next];
+      openFile(target, { preview: ui.previewTab === target });
     } else if (e.metaKey && e.altKey && e.code === 'Backslash' && ui.split) {
       // ⌥⌘\ alterna o foco entre os dois painéis.
       e.preventDefault();
@@ -645,7 +669,7 @@ async function main() {
   for (const p of initialFiles) await openExternalOrVaultFile(p);
   setInterval(tick, TICK_SECONDS * 1000);
   // Exposto para depuração e testes de fumaça.
-  window.__lumen = { store, ui, navigate, openView, openFile, enterHub, enterSpace, openSettings, closeSettings, command: handleCommand };
+  window.__lumen = { store, ui, navigate, openView, openFile, pinTab, enterHub, enterSpace, openSettings, closeSettings, command: handleCommand };
 }
 
 main().catch((err) => {

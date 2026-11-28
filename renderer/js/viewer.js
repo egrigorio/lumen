@@ -1,7 +1,7 @@
 // Vista de arquivo: leitor/editor de notas Markdown, PDF, imagens, vídeo, código, notebooks — e o inspetor lateral.
 import { h, clear, ico, toast, debounce, segmented, modal, emptyState, baseName, dirName, stripExt, vaultUrl, isExternalPath, formatDuration, relativeTime, esc } from './dom.js';
 import { state, on, subject, subjectOf, fileMeta, setFileMeta, touchFile, syncNoteCards, noteHasSyncedCards, dueCards, activeMode, hasFeature, spaceCards, spaceQuizzes } from './state.js';
-import { openFile, openView, ui, showInspector } from './router.js';
+import { openFile, openView, ui, showInspector, pinTab } from './router.js';
 import { kindOf, formatBytes } from './lib/filetypes.js';
 import { renderNotebook } from './lib/ipynb.js';
 import { parseCards } from './lib/cards-parser.js';
@@ -125,6 +125,7 @@ function noteView(body, path, ctx) {
   };
   textarea.addEventListener('input', () => {
     text = textarea.value;
+    ctx.onDirty?.();
     ctx.onText(text);
     status.textContent = 'Não salvo';
     save();
@@ -465,6 +466,7 @@ async function notebookView(body, path, ctx) {
   textarea.addEventListener('input', () => {
     text = textarea.value;
     stale = true;
+    ctx.onDirty?.();
     const err = validate();
     paintStatus(err ? 'JSON inválido' : 'Editando…', Boolean(err));
     status.title = err || '';
@@ -796,7 +798,7 @@ function positionKeeper(body, path, ctx) {
 export function renderFile(container, path, inspectorRoot, opts = {}) {
   const name = baseName(path);
   const { kind } = kindOf(name);
-  const ctx = { cleanup: [], text: null, actions: null, onText: () => {}, pdf: null, findBar: null, findProvider: null };
+  const ctx = { cleanup: [], text: null, actions: null, onText: () => {}, onDirty: () => pinTab(path), pdf: null, findBar: null, findProvider: null };
   const parts = isExternalPath(path) ? [baseName(dirName(path)) || 'Arquivo externo', name] : path.split('/');
   const crumbs = h('div', { class: 'crumbs' }, parts.map((p, i) => [
     i > 0 && ico('chevron-right', 11, 'crumb-sep'),

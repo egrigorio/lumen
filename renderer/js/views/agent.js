@@ -25,6 +25,8 @@ export function renderAgent(container) {
   container.append(page);
   let client = localStorage.getItem('lumen.agentClient') || 'claude-code';
   let info = null;
+  let detectedClients = [];
+  let installing = false;
 
   const configFor = () => {
     const json = JSON.stringify({ mcpServers: { lumen: { command: info.command, args: info.args, env: info.env } } }, null, 2);
@@ -46,6 +48,10 @@ export function renderAgent(container) {
     if (client === 'cursor') {
       return { intro: 'No Cursor: Settings → MCP → Add new global MCP server (arquivo ~/.cursor/mcp.json). Junte este bloco e recarregue.', code: json, label: 'Configuração' };
     }
+    if (client === 'opencode') {
+      const ocJson = JSON.stringify({ mcp: { lumen: { type: 'local', command: [info.command, ...info.args], enabled: true, environment: info.env } } }, null, 2);
+      return { intro: 'No OpenCode: adicione este bloco em ~/.config/opencode/opencode.json.', code: ocJson, label: 'Configuração' };
+    }
     return {
       intro: 'Qualquer agente compatível com MCP por stdio serve. Use este comando, argumentos e variáveis de ambiente na configuração dele.',
       code: json,
@@ -64,14 +70,48 @@ export function renderAgent(container) {
     if (!info) { page.append(h('div', { class: 'gen-wait' }, h('div', { class: 'spinner' }))); return; }
 
     const cfg = configFor();
+    const detected = detectedClients.find((c) => c.id === client);
+    const installMcp = async (customPath = null) => {
+      installing = true;
+      paint();
+      try {
+        const res = await api.agent.installMcp({ clientId: client, customPath });
+        detectedClients = await api.agent.detectClients().catch(() => detectedClients);
+        toast(`MCP instalado em ${res.configPath}. Reinicie o agente se já estiver aberto.`, { kind: 'success' });
+      } catch (err) {
+        toast(err.message || 'Não foi possível instalar o MCP.', { kind: 'error' });
+      } finally {
+        installing = false;
+        paint();
+      }
+    };
+
     page.append(step('1', 'Ligue o Lumen ao agente',
       h('p', { class: 'muted' }, 'O Lumen traz um servidor MCP: uma ponte que dá ao agente ferramentas para ver suas cadeiras, ler os materiais, conhecer seus pontos fracos e salvar conjuntos de estudo.'),
       segmented([
         { value: 'claude-code', label: 'Claude Code' },
         { value: 'claude-desktop', label: 'Claude Desktop' },
         { value: 'cursor', label: 'Cursor' },
+        { value: 'windsurf', label: 'Windsurf' },
+        { value: 'antigravity', label: 'Antigravity' },
+        { value: 'vscode', label: 'VS Code' },
+        { value: 'opencode', label: 'OpenCode' },
         { value: 'other', label: 'Outro' },
       ], client, (v) => { client = v; localStorage.setItem('lumen.agentClient', v); paint(); }),
+      client !== 'other' && h('div', { class: 'row', style: { marginTop: '8px', marginBottom: '4px' } },
+        h('button', {
+          type: 'button',
+          class: 'btn primary',
+          disabled: installing || !info.serverExists,
+          onClick: () => installMcp(),
+        }, ico(detected?.installed ? 'check' : 'bolt', 14), installing ? 'Instalando…' : (detected?.installed ? 'Atualizar MCP instalado' : 'Instalar automaticamente')),
+        h('button', {
+          type: 'button',
+          class: 'btn',
+          disabled: installing || !info.serverExists,
+          onClick: async () => { const f = await api.agent.chooseMcpFile(); if (f) await installMcp(f); },
+        }, 'Escolher arquivo…'),
+        detected?.installed && h('span', { class: 'pill ok' }, 'Instalado')),
       h('p', { class: 'muted small' }, cfg.intro),
       codeBlock(cfg.code, cfg.label),
       !info.serverExists && h('div', { class: 'notice error' }, ico('alert', 16), h('p', null, 'O arquivo do servidor MCP não foi encontrado nesta instalação.'))));
@@ -110,7 +150,14 @@ export function renderAgent(container) {
   };
 
   paint();
-  api.agent.info().then((res) => { info = res; paint(); }).catch((err) => { clear(page).append(h('div', { class: 'notice error' }, err.message)); });
+  Promise.all([
+    api.agent.info(),
+    api.agent.detectClients().catch(() => []),
+  ]).then(([res, list]) => {
+    info = res;
+    detectedClients = Array.isArray(list) ? list : [];
+    paint();
+  }).catch((err) => { clear(page).append(h('div', { class: 'notice error' }, err.message)); });
   let timer = null;
   const repaint = () => { clearTimeout(timer); timer = setTimeout(() => { if (info && document.activeElement?.tagName !== 'TEXTAREA') paint(); }, 300); };
   const offs = [on('index', repaint), on('change', (what) => { if (what === 'cards' || what === 'quizzes') repaint(); })];

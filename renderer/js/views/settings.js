@@ -1,5 +1,6 @@
 // Modal de Configurações (pop-up em duas colunas com busca, seções por categoria e controles ao vivo).
 import { h, clear, ico, segmented, toast, debounce } from '../dom.js';
+import { renderMarkdown } from '../md.js';
 import {
   state, on, subject, getSubjectIds, updateSettings, updateViewSetting, updateSubject,
   isViewEnabled, SUBJECT_COLORS, activeSpace, activeMode, hasFeature, updateSpace, refreshIndex,
@@ -640,9 +641,125 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
             desc: '~/Library/Application Support/Lumen/lumen-data.json',
           }),
         },
+        {
+          title: 'Boas-vindas',
+          desc: 'Rever a introdução inicial do Lumen.',
+          keywords: 'onboarding boas vindas introducao tutorial guia inicial',
+          render: () => settingRow({
+            title: 'Boas-vindas',
+            desc: 'Rever o guia rápido apresentado no primeiro uso.',
+            control: h('button', {
+              type: 'button',
+              class: 'btn',
+              onClick: () => {
+                onClose();
+                window.dispatchEvent(new CustomEvent('lumen:open-onboarding'));
+              },
+            }, ico('sparkles', 13), 'Abrir boas-vindas'),
+          }),
+        },
+      ],
+    },
+    {
+      id: 'help',
+      group: 3,
+      label: 'Ajuda',
+      icon: 'quiz',
+      items: [
+        {
+          title: 'Assistente de dúvidas do Lumen',
+          desc: 'Chat exclusivo para responder dúvidas sobre funcionalidades, atalhos e uso do app.',
+          keywords: 'ajuda help duvidas assistente chat atalhos como usar',
+          render: () => renderHelpChat(),
+        },
       ],
     },
   ];
+}
+
+const helpMessages = [
+  {
+    role: 'assistant',
+    text: 'Olá! Sou o assistente de ajuda do **Lumen**. Respondo apenas dúvidas sobre funcionalidades, atalhos e uso do aplicativo. Como posso ajudar?',
+  },
+];
+
+function renderHelpChat() {
+  let busy = false;
+  const list = h('div', { class: 'help-chat-list' });
+  const input = h('textarea', {
+    class: 'textarea help-chat-input',
+    rows: 2,
+    placeholder: 'Pergunte algo sobre o Lumen (ex.: como fixar abas, apagar pastas de exemplo…)',
+  });
+  const sendBtn = h('button', { type: 'button', class: 'btn primary small' }, 'Perguntar');
+
+  const suggestions = [
+    'Como fixar uma aba?',
+    'Posso apagar as pastas de exemplo?',
+    'Como funcionam os flashcards?',
+    'Como conectar meu agente?',
+  ];
+
+  const paintMessages = () => {
+    clear(list);
+    for (const m of helpMessages) {
+      const bubble = h('div', { class: `help-chat-msg ${m.role}` });
+      if (m.role === 'assistant') {
+        bubble.append(h('div', { class: 'help-chat-md', html: renderMarkdown(m.text) }));
+      } else {
+        bubble.textContent = m.text;
+      }
+      list.append(bubble);
+    }
+    if (busy) {
+      list.append(h('div', { class: 'help-chat-msg assistant' }, h('span', { class: 'muted small' }, 'Pensando…')));
+    }
+    requestAnimationFrame(() => { list.scrollTop = list.scrollHeight; });
+  };
+
+  const ask = async (text) => {
+    const q = String(text ?? input.value).trim();
+    if (!q || busy) return;
+    input.value = '';
+    helpMessages.push({ role: 'user', text: q });
+    busy = true;
+    sendBtn.disabled = true;
+    paintMessages();
+    try {
+      const res = await api.app.helpAsk({ question: q, history: helpMessages.slice(0, -1) });
+      helpMessages.push({ role: 'assistant', text: res?.answer || 'Não consegui responder agora.' });
+    } catch (err) {
+      helpMessages.push({ role: 'assistant', text: `Não foi possível consultar a ajuda: ${err.message}` });
+    } finally {
+      busy = false;
+      sendBtn.disabled = false;
+      paintMessages();
+    }
+  };
+
+  sendBtn.addEventListener('click', () => ask());
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      ask();
+    }
+  });
+
+  paintMessages();
+
+  return h('div', { class: 'help-chat' },
+    h('div', { class: 'help-chat-notice' },
+      ico('info', 14),
+      h('span', null, 'Este chat responde apenas dúvidas sobre o Lumen e não executa outras tarefas.')),
+    list,
+    h('div', { class: 'help-chat-chips' },
+      suggestions.map((s) => h('button', {
+        type: 'button',
+        class: 'help-chat-chip',
+        onClick: () => ask(s),
+      }, s))),
+    h('div', { class: 'help-chat-compose' }, input, sendBtn));
 }
 
 // Fallback de light-dismiss caso o motor não suporte <dialog closedby="any">.

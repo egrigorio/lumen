@@ -72,6 +72,9 @@ contextBridge.exposeInMainWorld('lumen', {
     setConfig: (opts) => invoke('agent:config', opts),
     close: (chatId) => invoke('agent:close', chatId),
     info: () => invoke('agent:info'),
+    detectClients: () => invoke('agent:detectClients'),
+    installMcp: (opts) => invoke('agent:installMcp', opts),
+    chooseMcpFile: () => invoke('agent:chooseMcpFile'),
     onUpdate: (fn) => ipcRenderer.on('agent:update', (_e, msg) => fn(msg)),
     // Pedidos do main que esperam resposta: o retorno de `fn` (ou a exceção) volta como resposta.
     onRequest: (channel, fn) => ['agent:tool', 'agent:permission'].includes(channel) && ipcRenderer.on(channel, async (_e, msg) => {
@@ -103,6 +106,7 @@ contextBridge.exposeInMainWorld('lumen', {
   app: {
     ready: () => invoke('app:ready'),
     openDialog: () => invoke('app:openDialog'),
+    helpAsk: (payload) => invoke('app:helpAsk', payload),
     onOpenFile: (fn) => ipcRenderer.on('app:open-file', (_e, filePath) => fn(filePath)),
   },
   onMenu: (fn) => ipcRenderer.on('menu:command', (_e, id) => fn(id)),

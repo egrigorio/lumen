@@ -87,7 +87,9 @@ function spaceCard(space, mode, onEnterSpace) {
   },
   h('div', { class: 'space-card-top' },
     h('span', { class: 'space-card-ico' }, ico(mode.icon, 18)),
-    moreBtn),
+    h('div', { class: 'space-card-actions' },
+      space.isExample && h('span', { class: 'space-example-badge', title: 'Pasta de exemplo (pode ser removida)' }, 'Exemplo'),
+      moreBtn)),
   h('div', { class: 'space-card-body' },
     h('strong', { class: 'space-card-name' }, space.name),
     h('span', { class: 'space-card-path muted small' }, shortenHomePath(space.path))));

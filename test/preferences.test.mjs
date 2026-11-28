@@ -65,6 +65,21 @@ test('Store.load mescla settings.views com os padrões sem perder overrides salv
     assert.equal(loaded.settings.views.streak, false);
     assert.equal(loaded.settings.views.review, true);
     assert.equal(loaded.settings.views.focusTimer, true);
+    assert.equal(loaded.settings.onboardingDone, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Store.load preserva onboardingDone quando já concluído ou pulado', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-store-onb-'));
+  try {
+    fs.writeFileSync(
+      path.join(dir, 'lumen-data.json'),
+      JSON.stringify({ version: 1, settings: { onboardingDone: true } }),
+    );
+    const store = new Store(dir);
+    assert.equal(store.load().settings.onboardingDone, true);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

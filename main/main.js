@@ -11,6 +11,9 @@ const { compileTypst, upgradeTypst } = require('./typst');
 const docxFiles = require('./docx');
 const pptxFiles = require('./pptx');
 const { AgentHost } = require('./agent');
+const mcpInstaller = require('./mcp-installer');
+const { seedExampleSpaces } = require('./examples');
+const { askLumenHelp } = require('./help-agent');
 const { ChatStore } = require('./chats');
 const { Updater } = require('./updater');
 
@@ -526,6 +529,29 @@ function registerIpc() {
     };
   });
 
+  handle('agent:detectClients', () => mcpInstaller.detectAgentClients());
+
+  handle('agent:installMcp', ({ clientId, customPath } = {}) => {
+    const serverPath = app.isPackaged ? path.join(process.resourcesPath, 'mcp', 'server.js') : path.join(APP_ROOT, 'mcp', 'server.js');
+    if (!fs.existsSync(serverPath)) throw new Error('Servidor MCP não encontrado nesta instalação.');
+    const entry = {
+      command: process.execPath,
+      args: [serverPath],
+      env: { ELECTRON_RUN_AS_NODE: '1', LUMEN_DATA: store.file },
+    };
+    return mcpInstaller.installMcpForClient(clientId, entry, { customPath });
+  });
+
+  handle('agent:chooseMcpFile', async () => {
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Escolher arquivo de configuração MCP',
+      message: 'Selecione o arquivo JSON de configuração do seu agente.',
+      properties: ['openFile', 'createDirectory'],
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+    });
+    return res.canceled ? null : res.filePaths[0];
+  });
+
   handle('ai:status', () => ai.status(store.data.settings.aiProvider || 'auto'));
   handle('ai:models', () => listOpenCodeModels());
   handle('ai:generate', (opts) => {
@@ -543,6 +569,8 @@ function registerIpc() {
     idle: powerMonitor.getSystemIdleTime(),
     focused: Boolean(win && win.isFocused()),
   }));
+
+  handle('app:helpAsk', (payload) => askLumenHelp({ ...(payload || {}), ai, settings: store.data.settings }));
 }
 
 app.setName('Lumen');
@@ -577,6 +605,7 @@ if (!gotLock) {
   app.whenReady().then(() => {
     store = new Store(app.getPath('userData'));
     store.load();
+    if (seedExampleSpaces({ userDataDir: app.getPath('userData'), data: store.data })) store.flush();
     loadZoom();
     const theme = store.data.settings.theme;
     nativeTheme.themeSource = theme === 'auto' ? 'system' : theme;

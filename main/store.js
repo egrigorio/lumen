@@ -26,6 +26,8 @@ const DEFAULTS = () => ({
       studyTimer: true,
     },
     aiConsent: false,
+    onboardingDone: false,
+    examplesSeeded: false,
     aiProvider: 'auto', // 'auto' | 'agy' | 'opencode'
     aiModel: 'fast', // 'fast' (Gemini Flash) | 'quality' (Claude Sonnet) via agy
     opencodeModel: '', // vazio = modelo padrão configurado no OpenCode CLI (ex.: 'opencode/big-pickle')

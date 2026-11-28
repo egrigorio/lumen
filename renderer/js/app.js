@@ -14,6 +14,7 @@ import { renderStats } from './views/stats.js';
 import { openSettings, closeSettings, chooseVault } from './views/settings.js';
 import { renderAgent } from './views/agent.js';
 import { renderSpacesHub } from './views/spaces.js';
+import { openOnboarding } from './views/onboarding.js';
 import { resetHomeChats } from './home-chat.js';
 import { initStudyFiles, withStudySyncHeld } from './studyfiles.js';
 import { pendingDocxSaves } from './docx-editor.js';
@@ -626,6 +627,7 @@ async function main() {
   store.on('celebrate', celebrate);
   api.onMenu(handleCommand);
   window.addEventListener('lumen:open-hub', enterHub);
+  window.addEventListener('lumen:open-onboarding', () => openOnboarding({ onEnterSpace: enterSpace }));
   window.addEventListener('lumen:reload-tree', () => reloadTree());
   api.update.onStatus(onUpdateStatus);
   api.update.status().then(paintUpdate).catch(() => {});
@@ -669,9 +671,12 @@ async function main() {
   api.app.onOpenFile((p) => openExternalOrVaultFile(p));
   const initialFiles = await api.app.ready();
   for (const p of initialFiles) await openExternalOrVaultFile(p);
+  if (!initialFiles.length && !store.state.data.settings.onboardingDone) {
+    openOnboarding({ onEnterSpace: enterSpace });
+  }
   setInterval(tick, TICK_SECONDS * 1000);
   // Exposto para depuração e testes de fumaça.
-  window.__lumen = { store, ui, navigate, openView, openFile, pinTab, enterHub, enterSpace, openSettings, closeSettings, command: handleCommand };
+  window.__lumen = { store, ui, navigate, openView, openFile, pinTab, enterHub, enterSpace, openSettings, closeSettings, openOnboarding: () => openOnboarding({ onEnterSpace: enterSpace }), command: handleCommand };
 }
 
 main().catch((err) => {

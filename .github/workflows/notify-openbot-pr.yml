@@ -1,0 +1,75 @@
+name: Notify OpenBot PR Reviewer
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  notify:
+    name: Notify Devops do Lumen
+    runs-on: ubuntu-latest
+    if: ${{ !github.event.pull_request.draft }}
+    steps:
+      - name: Send signed webhook to OpenBot
+        env:
+          OPENBOT_WEBHOOK_URL: https://signal.openbot.run/v1/webhooks/03bc9fc7-dbd8-4902-aa92-c90c958f3967
+          OPENBOT_WEBHOOK_SECRET: ${{ secrets.OPENBOT_WEBHOOK_SECRET }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_ACTION: ${{ github.event.action }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO_FULL_NAME: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          node -e '
+            const crypto = require("node:crypto");
+            const secret = process.env.OPENBOT_WEBHOOK_SECRET;
+            const url = process.env.OPENBOT_WEBHOOK_URL;
+            if (!secret) {
+              console.log("OPENBOT_WEBHOOK_SECRET is not configured yet; skipping notification.");
+              process.exit(0);
+            }
+            const timestamp = String(Math.floor(Date.now() / 1000));
+            const deliveryId = `gh-${process.env.RUN_ID}-${process.env.RUN_ATTEMPT}-pr-${process.env.PR_NUMBER}`;
+            const body = JSON.stringify({
+              type: "github.pull_request",
+              occurredAt: new Date().toISOString(),
+              data: {
+                repository: process.env.REPO_FULL_NAME,
+                action: process.env.PR_ACTION,
+                number: Number(process.env.PR_NUMBER),
+                author: process.env.PR_AUTHOR,
+                headSha: process.env.PR_HEAD_SHA,
+              },
+            });
+            const sig = crypto
+              .createHmac("sha256", secret)
+              .update(`${timestamp}.${deliveryId}.${body}`)
+              .digest("hex");
+
+            fetch(url, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-openbot-timestamp": timestamp,
+                "x-openbot-delivery-id": deliveryId,
+                "x-openbot-signature": `sha256=${sig}`,
+              },
+              body,
+            })
+              .then(async (res) => {
+                const text = await res.text();
+                console.log(`OpenBot webhook status: ${res.status} ${text}`);
+                if (!res.ok && res.status !== 200 && res.status !== 202) {
+                  process.exit(1);
+                }
+              })
+              .catch((err) => {
+                console.error(err);
+                process.exit(1);
+              });
+          '

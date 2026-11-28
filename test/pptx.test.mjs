@@ -424,21 +424,23 @@ test('resolve placeholders por idx (sem type) e ctrTitle/title priorizando o sli
   <p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst>
 </p:sldMaster>`);
 
-  // Layout tem ctrTitle mais abaixo (y=200px = 1905000 EMU) e subTitle com idx="1" dentro de um grpSp (y=300px = 2857500 EMU)
+  // Layout tem ctrTitle mais abaixo (y=200px = 1905000 EMU) com anchor="b" e subTitle com idx="1" dentro de um grpSp (y=300px = 2857500 EMU) com anchor="ctr" no master
   zip.file('ppt/slideLayouts/slideLayout1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" type="title">
   <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
     <p:sp><p:nvSpPr><p:cNvPr id="2" name="Layout Title"/><p:cNvSpPr/><p:nvPr><p:ph type="ctrTitle"/></p:nvPr></p:nvSpPr>
-      <p:spPr><a:xfrm><a:off x="476250" y="1905000"/><a:ext cx="7620000" cy="762000"/></a:xfrm></p:spPr></p:sp>
+      <p:spPr><a:xfrm><a:off x="476250" y="1905000"/><a:ext cx="7620000" cy="762000"/></a:xfrm></p:spPr>
+      <p:txBody><a:bodyPr anchor="b"/><a:lstStyle/><a:p/></p:txBody></p:sp>
     <p:grpSp><p:nvGrpSpPr><p:cNvPr id="3" name="Grp"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
       <p:grpSpPr><a:xfrm><a:off x="0" y="2857500"/><a:ext cx="7620000" cy="952500"/><a:chOff x="0" y="0"/><a:chExt cx="7620000" cy="952500"/></a:xfrm></p:grpSpPr>
       <p:sp><p:nvSpPr><p:cNvPr id="4" name="Subtitle"/><p:cNvSpPr/><p:nvPr><p:ph type="subTitle" idx="1"/></p:nvPr></p:nvSpPr>
-        <p:spPr><a:xfrm><a:off x="476250" y="0"/><a:ext cx="7620000" cy="476250"/></a:xfrm></p:spPr></p:sp>
+        <p:spPr><a:xfrm><a:off x="476250" y="0"/><a:ext cx="7620000" cy="476250"/></a:xfrm></p:spPr>
+        <p:txBody><a:bodyPr anchor="ctr"/><a:lstStyle/><a:p/></p:txBody></p:sp>
     </p:grpSp>
   </p:spTree></p:cSld>
 </p:sldLayout>`);
 
-  // Slide usa type="title" (diferente de ctrTitle) e idx="1" sem type
+  // Slide usa type="title" (diferente de ctrTitle) e idx="1" sem type, ambos com <a:bodyPr/> vazio
   zip.file('ppt/slides/slide1.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">
   <p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>
@@ -454,5 +456,7 @@ test('resolve placeholders por idx (sem type) e ctrTitle/title priorizando o sli
   const els = out.slides[0].elements;
   assert.equal(els.length, 2);
   assert.equal(els[0].y, 200);
+  assert.equal(els[0].valign, 'bottom');
   assert.equal(els[1].y, 300);
+  assert.equal(els[1].valign, 'middle');
 });

@@ -76,7 +76,7 @@ function wireQuote() {
 
 // Modelos padrão por configuração (antes da sessão existir, quando ainda não sabemos a lista do agente).
 const DEFAULT_MODEL = { fast: 'gemini-3.8-flash', quality: 'claude-sonnet-4-6' };
-const currentProvider = () => (state.ai?.provider === 'opencode' ? 'opencode' : 'agy');
+const currentProvider = () => (state.ai?.provider === 'opencode' ? 'opencode' : state.ai?.provider === 'claude' ? 'claude' : 'agy');
 const modelsStorageKey = (provider = currentProvider()) => `lumen.agentModels.${provider}`;
 const knownModels = (provider = currentProvider()) => {
   try {
@@ -93,7 +93,7 @@ const TOOL_LABEL = {
   lumen_create_flashcards: 'Criando flashcards', lumen_create_quiz: 'Criando quiz',
 };
 function toolLabel(call) {
-  const name = String(call.name || '').replace(/^mcp_lumen_doc_|^mcp_lumen_/, '');
+  const name = String(call.name || '').replace(/^mcp_+lumen_doc_+|^mcp_+lumen_+/, '');
   return TOOL_LABEL[name] || call.title || name || 'Ferramenta';
 }
 
@@ -210,6 +210,14 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
         ? model.options
         : [{ value: wanted, name: wanted || 'Padrão do OpenCode' }];
       clear(modelSel).append(...options.map((o) => h('option', { value: o.value, selected: o.value === wanted }, o.name.replace(/\s*\(.*\)$/, ''))));
+      return;
+    }
+    if (provider === 'claude') {
+      const wanted = model?.currentValue || 'sonnet';
+      const options = model?.options?.length
+        ? model.options
+        : [{ value: 'sonnet', name: 'Claude Sonnet' }, { value: 'haiku', name: 'Claude Haiku' }, { value: 'opus', name: 'Claude Opus' }];
+      clear(modelSel).append(...options.map((o) => h('option', { value: o.value, selected: o.value === wanted }, o.name)));
       return;
     }
     const wanted = model?.currentValue || DEFAULT_MODEL[state.data.settings.aiModel] || DEFAULT_MODEL.fast;

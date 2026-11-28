@@ -47,12 +47,15 @@ test('agy: pedido livre devolve título e Markdown', () => {
   assert.throws(() => parseResult('ask', env({ structured_output: { title: 'x', markdown: '' }, response: '' })), /resposta/);
 });
 
-test('resolveProvider: seleciona agy/opencode conforme preferência e disponibilidade', () => {
-  assert.strictEqual(resolveProvider('auto', { agyBin: '/bin/agy', opencodeBin: '/bin/opencode' }), 'agy');
-  assert.strictEqual(resolveProvider('auto', { agyBin: null, opencodeBin: '/bin/opencode' }), 'opencode');
-  assert.strictEqual(resolveProvider('opencode', { agyBin: '/bin/agy', opencodeBin: '/bin/opencode' }), 'opencode');
-  assert.strictEqual(resolveProvider('opencode', { agyBin: '/bin/agy', opencodeBin: null }), null);
-  assert.strictEqual(resolveProvider('agy', { agyBin: null, opencodeBin: '/bin/opencode' }), null);
+test('resolveProvider: seleciona agy/claude/opencode conforme preferência e disponibilidade', () => {
+  assert.strictEqual(resolveProvider('auto', { agyBin: '/bin/agy', claudeBin: '/bin/claude', opencodeBin: '/bin/opencode' }), 'agy');
+  assert.strictEqual(resolveProvider('auto', { agyBin: null, claudeBin: '/bin/claude', opencodeBin: '/bin/opencode' }), 'claude');
+  assert.strictEqual(resolveProvider('auto', { agyBin: null, claudeBin: null, opencodeBin: '/bin/opencode' }), 'opencode');
+  assert.strictEqual(resolveProvider('claude', { agyBin: '/bin/agy', claudeBin: '/bin/claude', opencodeBin: '/bin/opencode' }), 'claude');
+  assert.strictEqual(resolveProvider('claude', { agyBin: '/bin/agy', claudeBin: null, opencodeBin: '/bin/opencode' }), null);
+  assert.strictEqual(resolveProvider('opencode', { agyBin: '/bin/agy', claudeBin: '/bin/claude', opencodeBin: '/bin/opencode' }), 'opencode');
+  assert.strictEqual(resolveProvider('opencode', { agyBin: '/bin/agy', claudeBin: '/bin/claude', opencodeBin: null }), null);
+  assert.strictEqual(resolveProvider('agy', { agyBin: null, claudeBin: '/bin/claude', opencodeBin: '/bin/opencode' }), null);
 });
 
 test('opencode: resolveModel preserva provider/model e ignora presets do agy', () => {

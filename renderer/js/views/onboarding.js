@@ -1,8 +1,9 @@
 // Onboarding de primeira utilização: guia limpo e pulável em 4 passos (boas-vindas, espaço, agente e atalhos).
 import { h, clear, ico, toast, baseName } from '../dom.js';
-import { spaces, addSpace, updateSettings, getSubjectIds, subject } from '../state.js';
+import { state, spaces, addSpace, updateSettings, getSubjectIds, subject, refreshAiStatus } from '../state.js';
 import { MODE_LIST, shortenHomePath } from '../lib/modes.js';
 import { onboardingPrompt, copyText } from '../agent-prompts.js';
+import { openAgyAuthModal } from './agy-auth-modal.js';
 
 const IS_WIN = (typeof window !== 'undefined' && window.lumen?.platform === 'win32')
   || (typeof navigator !== 'undefined' && /Win/i.test(navigator.platform));
@@ -100,69 +101,85 @@ function renderSpaceStep({ selectedMode, createdSpace, onSelectMode, onPickFolde
 
 function renderAgentStep({
   clients,
-  selectedClientId,
-  installing,
-  installedPath,
-  onSelectClient,
-  onInstallMcp,
-  onChooseFile,
+  busyAction,
+  claudeDone,
+  opencodeDone,
+  onConnectClaude,
+  onConnectAntigravity,
+  onSetupDefaultAgent,
   onCopyContext,
 }) {
-  const selected = clients.find((c) => c.id === selectedClientId) || clients[0] || null;
+  const claudeDesktop = clients.find((c) => c.id === 'claude-desktop');
+  const claudeCode = clients.find((c) => c.id === 'claude-code');
+  const agyClient = clients.find((c) => c.id === 'antigravity');
+  const opencodeClient = clients.find((c) => c.id === 'opencode');
 
-  const grid = h('div', { class: 'onb-agents' },
-    clients.map((c) => {
-      const active = selected && selected.id === c.id;
-      const badge = c.installed
-        ? h('span', { class: 'onb-agent-badge ok' }, 'Instalado')
-        : c.detected
-          ? h('span', { class: 'onb-agent-badge' }, 'Detectado')
-          : '';
-      return h('button', {
-        type: 'button',
-        class: `onb-agent-card ${active ? 'is-selected' : ''}`,
-        'aria-pressed': String(active),
-        onClick: () => onSelectClient(c.id),
-      },
-      h('div', { class: 'onb-agent-top' },
-        h('strong', null, c.name),
-        badge),
-      h('span', { class: 'onb-agent-hint' }, c.hint));
-    }));
+  const claudeConnected = Boolean(claudeDone || claudeDesktop?.installed || claudeCode?.installed);
+  const claudeDetected = Boolean(state.ai.providers?.claude || claudeDesktop?.detected || claudeCode?.detected);
 
-  const actionBox = selected ? h('div', { class: 'onb-install-box' },
-    h('div', { class: 'onb-install-path' },
-      ico(selected.installed || installedPath ? 'check' : 'folder', 14),
-      h('span', null, installedPath
-        ? `Conectado em ${shortenHomePath(installedPath)}`
-        : selected.detected
-          ? `Configuração encontrada em ${shortenHomePath(selected.configPath)}`
-          : `Será salvo em ${shortenHomePath(selected.configPath)}`)),
-    h('div', { class: 'onb-install-actions' },
-      h('button', {
-        type: 'button',
-        class: 'btn primary small',
-        disabled: installing,
-        onClick: () => onInstallMcp(selected.id),
-      }, installing ? 'Conectando…' : (selected.installed ? 'Atualizar conexão' : 'Conectar agente')),
-      h('button', {
-        type: 'button',
-        class: 'btn small',
-        onClick: onCopyContext,
-      }, ico('copy', 12), 'Copiar instruções'),
-      h('button', {
-        type: 'button',
-        class: 'btn ghost small',
-        disabled: installing,
-        onClick: () => onChooseFile(selected.id),
-      }, 'Outro arquivo…'))) : '';
+  const agyConnected = Boolean(state.ai.agy?.authenticated);
+  const agyDetected = Boolean(state.ai.providers?.agy || agyClient?.detected || agyClient?.installed);
+
+  const opencodeInstalled = Boolean(state.ai.providers?.opencode);
+  const opencodeReady = Boolean(opencodeInstalled && (opencodeDone || opencodeClient?.installed));
+
+  const badge = (label, ok = false) => h('span', { class: `onb-agent-badge ${ok ? 'ok' : ''}` }, label);
+
+  const cards = [
+    h('div', { class: `onb-simple-card ${claudeConnected ? 'is-connected' : ''}` },
+      h('div', { class: 'onb-simple-card-head' },
+        h('strong', null, 'Claude'),
+        claudeConnected ? badge('Conectado', true) : (claudeDetected ? badge('Detectado') : '')),
+      h('p', { class: 'onb-simple-card-desc' }, 'Usa sua conta Claude no app e conecta o Claude Desktop / Claude Code às suas pastas.'),
+      h('div', { class: 'onb-simple-card-actions' },
+        h('button', {
+          type: 'button',
+          class: 'btn primary small',
+          disabled: Boolean(busyAction),
+          onClick: onConnectClaude,
+        }, busyAction === 'claude' ? 'Conectando…' : (claudeConnected ? 'Atualizar conexão' : 'Conectar Claude')),
+        h('button', {
+          type: 'button',
+          class: 'btn small',
+          disabled: Boolean(busyAction),
+          onClick: onCopyContext,
+        }, ico('copy', 12), 'Copiar instruções'))),
+
+    h('div', { class: `onb-simple-card ${agyConnected ? 'is-connected' : ''}` },
+      h('div', { class: 'onb-simple-card-head' },
+        h('strong', null, 'Antigravity'),
+        agyConnected ? badge('Conectado', true) : (agyDetected ? badge('Detectado') : '')),
+      h('p', { class: 'onb-simple-card-desc' }, 'Usa sua conta Google ou chave de API do Gemini direto no Lumen.'),
+      h('div', { class: 'onb-simple-card-actions' },
+        h('button', {
+          type: 'button',
+          class: 'btn primary small',
+          disabled: Boolean(busyAction),
+          onClick: onConnectAntigravity,
+        }, busyAction === 'agy' ? 'Conectando…' : (agyConnected ? 'Trocar conta' : 'Conectar Antigravity')))),
+
+    h('div', { class: `onb-simple-card ${opencodeReady ? 'is-connected' : ''}` },
+      h('div', { class: 'onb-simple-card-head' },
+        h('strong', null, 'Usar agente padrão (OpenCode)'),
+        opencodeReady ? badge('Pronto', true) : (opencodeInstalled ? badge('Instalado') : '')),
+      h('p', { class: 'onb-simple-card-desc' }, 'Instala o agente padrão gratuito no seu computador e deixa tudo pronto automaticamente.'),
+      h('div', { class: 'onb-simple-card-actions' },
+        h('button', {
+          type: 'button',
+          class: 'btn primary small',
+          disabled: Boolean(busyAction),
+          onClick: onSetupDefaultAgent,
+        }, busyAction === 'opencode'
+          ? 'Instalando agente padrão…'
+          : (opencodeReady ? 'Agente padrão ativo' : (opencodeInstalled ? 'Ativar agente padrão' : 'Instalar agente padrão'))))),
+  ];
 
   return h('div', { class: 'onb-step' },
     h('div', { class: 'onb-step-head' },
-      h('h1', { id: 'onb-title' }, 'Conecte seu agente favorito'),
-      h('p', { class: 'onb-lead' }, 'Permita que seu agente de IA leia suas pastas, crie flashcards e quizzes dos seus materiais e tire dúvidas sobre o Lumen.')),
-    clients.length ? grid : h('p', { class: 'onb-lead' }, 'Procurando agentes instalados…'),
-    actionBox);
+      h('h1', { id: 'onb-title' }, 'Escolha seu agente de IA'),
+      h('p', { class: 'onb-lead' }, 'Conecte o assistente que preferir para conversar sobre suas pastas e criar resumos, flashcards e quizzes.')),
+    h('div', { class: 'onb-simple-agents' }, cards),
+    h('p', { class: 'onb-simple-note' }, 'A conexão externa (como no Claude Desktop) permite conversar sobre suas pastas no app do Claude; já o Claude Code, o Antigravity e o agente padrão também ativam o chat dentro do Lumen.'));
 }
 
 function renderShortcutsStep() {
@@ -212,9 +229,9 @@ export function openOnboarding({ onEnterSpace } = {}) {
   let createdSpace = null;
   let finished = false;
   let clients = [];
-  let selectedClientId = localStorage.getItem('lumen.agentClient') || '';
-  let installing = false;
-  let installedPath = '';
+  let busyAction = '';
+  let claudeDone = false;
+  let opencodeDone = false;
 
   const dialog = h('dialog', {
     class: 'onboarding-dialog',
@@ -276,40 +293,88 @@ export function openOnboarding({ onEnterSpace } = {}) {
 
   const refreshClients = async () => {
     try {
-      const list = await api.agent.detectClients();
+      const [list] = await Promise.all([
+        api.agent.detectClients(),
+        refreshAiStatus(),
+      ]);
       clients = Array.isArray(list) ? list : [];
-      if (!clients.some((c) => c.id === selectedClientId)) {
-        const firstDetected = clients.find((c) => c.installed) || clients.find((c) => c.detected) || clients[0];
-        selectedClientId = firstDetected ? firstDetected.id : '';
-      }
       if (step === 2) paint();
     } catch {}
   };
   refreshClients();
 
-  const installMcp = async (clientId, customPath = null) => {
-    installing = true;
+  const connectClaude = async () => {
+    busyAction = 'claude';
     paint();
     try {
-      const res = await api.agent.installMcp({ clientId, customPath });
-      installedPath = res.configPath;
-      localStorage.setItem('lumen.agentClient', clientId);
+      const targets = ['claude-desktop', 'claude-code'];
+      const results = await Promise.allSettled(targets.map((clientId) => api.agent.installMcp({ clientId })));
+      const succeeded = results.filter((r) => r.status === 'fulfilled').length;
+      if (!succeeded) {
+        const firstErr = results.find((r) => r.status === 'rejected')?.reason;
+        throw firstErr || new Error('Não foi possível conectar o Claude.');
+      }
+      localStorage.setItem('lumen.agentClient', 'claude-desktop');
+      claudeDone = true;
       await refreshClients();
-      toast('MCP do Lumen instalado! Reinicie seu agente se ele já estiver aberto.', { kind: 'success' });
+      if (state.ai.providers?.claude) {
+        updateSettings({ aiProvider: 'claude' });
+      } else {
+        updateSettings({ aiProvider: 'auto' });
+      }
+      toast('Claude conectado! Reinicie o Claude Desktop se ele já estiver aberto.', { kind: 'success' });
     } catch (err) {
-      toast(err.message || 'Não foi possível instalar o MCP.', { kind: 'error' });
+      toast(err.message || 'Não foi possível conectar o Claude.', { kind: 'error' });
     } finally {
-      installing = false;
+      busyAction = '';
       paint();
     }
   };
 
-  const chooseCustomMcpFile = async (clientId) => {
+  const connectAntigravity = async () => {
+    busyAction = 'agy';
+    paint();
     try {
-      const file = await api.agent.chooseMcpFile();
-      if (file) await installMcp(clientId, file);
+      try {
+        await api.agent.installMcp({ clientId: 'antigravity' });
+      } catch {}
+      localStorage.setItem('lumen.agentClient', 'antigravity');
+      updateSettings({ aiProvider: 'agy' });
+      await refreshClients();
+    } finally {
+      busyAction = '';
+      paint();
+    }
+    openAgyAuthModal({
+      onSuccess: async () => {
+        await refreshClients();
+        paint();
+      },
+    });
+  };
+
+  const setupDefaultAgent = async () => {
+    busyAction = 'opencode';
+    paint();
+    try {
+      if (!state.ai.providers?.opencode) {
+        if (!api.ai?.installOpenCode) {
+          throw new Error('Instalador automático indisponível nesta versão.');
+        }
+        await api.ai.installOpenCode();
+      } else {
+        await api.agent.installMcp({ clientId: 'opencode' });
+      }
+      localStorage.setItem('lumen.agentClient', 'opencode');
+      opencodeDone = true;
+      await refreshClients();
+      updateSettings({ aiProvider: 'opencode' });
+      toast('Agente padrão (OpenCode) instalado e pronto para uso!', { kind: 'success' });
     } catch (err) {
-      toast(err.message, { kind: 'error' });
+      toast(err.message || 'Não foi possível instalar o agente padrão.', { kind: 'error' });
+    } finally {
+      busyAction = '';
+      paint();
     }
   };
 
@@ -344,17 +409,12 @@ export function openOnboarding({ onEnterSpace } = {}) {
     } else if (step === 2) {
       content.append(renderAgentStep({
         clients,
-        selectedClientId,
-        installing,
-        installedPath,
-        onSelectClient: (id) => {
-          selectedClientId = id;
-          installedPath = '';
-          localStorage.setItem('lumen.agentClient', id);
-          paint();
-        },
-        onInstallMcp: (id) => installMcp(id),
-        onChooseFile: (id) => chooseCustomMcpFile(id),
+        busyAction,
+        claudeDone,
+        opencodeDone,
+        onConnectClaude: connectClaude,
+        onConnectAntigravity: connectAntigravity,
+        onSetupDefaultAgent: setupDefaultAgent,
         onCopyContext: copyAgentContext,
       }));
     } else {

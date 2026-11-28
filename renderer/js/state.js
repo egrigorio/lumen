@@ -12,7 +12,7 @@ const listeners = new Map();
 export const state = {
   data: null,
   index: [], // caminhos relativos de todos os arquivos visíveis do vault
-  ai: { available: false, provider: 'agy', providers: { agy: false, opencode: false } },
+  ai: { available: false, provider: 'agy', providers: { agy: false, claude: false, opencode: false } },
 };
 
 // Paleta categórica validada (claro/escuro definidos em CSS); a ordem é fixa e a cor segue a cadeira.
@@ -207,7 +207,7 @@ export function updateViewSetting(key, enabled) {
 }
 
 export async function refreshAiStatus() {
-  state.ai = await api.ai.status().catch(() => ({ available: false, provider: 'agy', providers: { agy: false, opencode: false } }));
+  state.ai = await api.ai.status().catch(() => ({ available: false, provider: 'agy', providers: { agy: false, claude: false, opencode: false } }));
   emit('change', 'settings');
   return state.ai;
 }

@@ -5,7 +5,7 @@ const path = require('node:path');
 const { Readable } = require('node:stream');
 const { Store } = require('./store');
 const { Vault } = require('./vault');
-const { AI, listOpenCodeModels } = require('./ai');
+const { AI, listOpenCodeModels, installOpenCode } = require('./ai');
 const zip = require('./zip');
 const { compileTypst, upgradeTypst } = require('./typst');
 const docxFiles = require('./docx');
@@ -600,6 +600,18 @@ function registerIpc() {
 
   handle('ai:status', () => ({ ...ai.status(store.data.settings.aiProvider || 'auto'), agy: agent.authStatus() }));
   handle('ai:models', () => listOpenCodeModels());
+  handle('ai:installOpenCode', async () => {
+    const res = await installOpenCode();
+    const serverPath = app.isPackaged ? path.join(process.resourcesPath, 'mcp', 'server.js') : path.join(APP_ROOT, 'mcp', 'server.js');
+    if (fs.existsSync(serverPath)) {
+      await mcpInstaller.installMcpForClient('opencode', {
+        command: process.execPath,
+        args: [serverPath],
+        env: { ELECTRON_RUN_AS_NODE: '1', LUMEN_DATA: store.file },
+      }).catch(() => {});
+    }
+    return res;
+  });
   handle('ai:generate', (opts) => {
     const provider = store.data.settings.aiProvider || 'auto';
     const effective = ai.status(provider).provider;

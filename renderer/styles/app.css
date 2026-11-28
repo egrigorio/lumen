@@ -964,7 +964,11 @@ button.zip-row:hover { background: var(--hover); }
 .home-chat .chat-empty { margin: auto 0 6px; }
 .home-empty { display: flex; flex-direction: column; gap: 10px; }
 .home-empty > p { margin: 0; font-size: 13.5px; line-height: 1.5; }
-.home-warn { display: flex; align-items: center; gap: 6px; color: var(--warn, var(--text)); font-size: 12.5px !important; }
+.home-warn {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap;
+  gap: 8px; color: var(--warn, var(--text)); font-size: 12.5px !important;
+  max-width: 560px; text-align: center;
+}
 .home-ctx { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .home-ctx-label { font-size: 11.5px; font-weight: 600; color: var(--text-2); }
 .home-ctx-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px; }
@@ -1591,6 +1595,34 @@ dialog.onboarding-dialog::backdrop {
 }
 .onb-install-path span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .onb-install-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+.onb-simple-agents {
+  display: flex; flex-direction: column; gap: 9px;
+}
+.onb-simple-card {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 12px 14px; border-radius: 11px;
+  border: 1px solid var(--border); background: var(--surface-2);
+  transition: border-color 0.12s ease, background 0.12s ease;
+}
+.onb-simple-card.is-connected {
+  border-color: color-mix(in srgb, var(--good) 45%, var(--border));
+}
+.onb-simple-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+.onb-simple-card-head strong {
+  font-size: 13.5px; font-weight: 600; color: var(--text);
+}
+.onb-simple-card-desc {
+  margin: 0; font-size: 12px; line-height: 1.45; color: var(--text-2);
+}
+.onb-simple-card-actions {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.onb-simple-note {
+  margin: 2px 0 0; font-size: 11.5px; line-height: 1.45; color: var(--text-3, var(--text-2));
+}
 
 @media (prefers-reduced-motion: reduce) {
   dialog.onboarding-dialog[open] { animation: none; }

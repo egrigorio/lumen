@@ -469,14 +469,15 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
       items: [
         {
           title: 'Provedor de IA local',
-          desc: 'Escolha qual CLI instalado usar no assistente e na geração de resumos, flashcards e quizzes.',
-          keywords: 'ia agy antigravity opencode provedor cli status assistente gratis gratuito',
+          desc: 'Escolha qual agente usar no assistente e na geração de resumos, flashcards e quizzes.',
+          keywords: 'ia agy antigravity claude opencode provedor cli status assistente gratis gratuito',
           render: () => settingRow({
             title: 'Provedor de IA',
-            desc: 'Automático usa Antigravity (agy) e cai para OpenCode quando disponível. Trocar reinicia a sessão do assistente.',
+            desc: 'Automático escolhe o melhor agente disponível (Antigravity, Claude ou OpenCode). Trocar reinicia a sessão do assistente.',
             control: segmented(
               [
                 { value: 'auto', label: 'Automático' },
+                { value: 'claude', label: 'Claude' },
                 { value: 'agy', label: 'Antigravity' },
                 { value: 'opencode', label: 'OpenCode' },
               ],
@@ -554,26 +555,66 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
           },
         },
         {
-          title: 'OpenCode CLI (opencode)',
-          desc: 'Status do OpenCode CLI instalado na máquina (suporta modelos gratuitos configurados no OpenCode).',
-          keywords: 'ia opencode cli status gratuito free modelos acp',
+          title: 'Claude Code (claude)',
+          desc: 'Status do Claude Code CLI instalado na máquina para usar sua conta Claude direto no Lumen.',
+          keywords: 'ia claude code cli anthropic status conectar login',
           render: () => {
-            const ok = Boolean(state.ai.providers?.opencode);
+            const ok = Boolean(state.ai.providers?.claude);
             return settingRow({
-              title: ok ? 'OpenCode CLI (opencode) detectado' : 'OpenCode CLI (opencode) não encontrado',
+              title: ok ? 'Claude Code (claude) detectado' : 'Claude Code (claude) não encontrado',
               desc: ok
-                ? 'Disponível via ACP e CLI para rodar os modelos configurados no seu OpenCode.'
-                : 'Instale o OpenCode CLI (opencode) para usar modelos locais ou gratuitos no Lumen.',
+                ? 'Disponível para conversar sobre suas pastas e gerar resumos, flashcards e quizzes com sua conta Claude.'
+                : 'Instale o Claude Code (claude) e faça login no terminal para usar sua conta Claude dentro do Lumen.',
               control: h('span', { class: `pill ${ok ? 'ok' : 'warn'}` }, ok ? 'Disponível' : 'Indisponível'),
             });
           },
         },
         {
-          title: 'Modelo padrão',
-          desc: 'Modelo usado pelo provedor ativo (Antigravity ou OpenCode).',
-          keywords: 'modelo gemini flash claude sonnet opencode ia aiModel opencodeModel',
+          title: 'OpenCode CLI (opencode)',
+          desc: 'Status do agente padrão gratuito (OpenCode) instalado na máquina.',
+          keywords: 'ia opencode cli status gratuito free modelos acp agente padrao instalar',
           render: () => {
-            const usingOpenCode = s.aiProvider === 'opencode' || (s.aiProvider !== 'agy' && state.ai.provider === 'opencode');
+            const ok = Boolean(state.ai.providers?.opencode);
+            if (ok) {
+              return settingRow({
+                title: 'OpenCode CLI (opencode) detectado',
+                desc: 'Disponível via ACP e CLI para rodar os modelos configurados no seu OpenCode.',
+                control: h('span', { class: 'pill ok' }, 'Disponível'),
+              });
+            }
+            const installBtn = h('button', {
+              type: 'button',
+              class: 'btn primary small',
+              onClick: async () => {
+                installBtn.disabled = true;
+                installBtn.textContent = 'Instalando agente padrão…';
+                try {
+                  await api.ai.installOpenCode();
+                  await refreshAiStatus();
+                  updateSettings({ aiProvider: 'opencode' });
+                  toast('Agente padrão (OpenCode) instalado e pronto!', { kind: 'success' });
+                } catch (err) {
+                  toast(err.message || 'Não foi possível instalar o OpenCode.', { kind: 'error' });
+                  installBtn.disabled = false;
+                  installBtn.textContent = 'Instalar agente padrão';
+                }
+              },
+            }, 'Instalar agente padrão');
+            return settingRow({
+              title: 'OpenCode CLI (opencode) não encontrado',
+              desc: 'Instale o agente padrão gratuito automaticamente para usar o assistente no Lumen.',
+              control: h('div', { class: 'row' },
+                h('span', { class: 'pill warn' }, 'Indisponível'),
+                installBtn),
+            });
+          },
+        },
+        {
+          title: 'Modelo padrão',
+          desc: 'Modelo usado pelo provedor ativo (Claude, Antigravity ou OpenCode).',
+          keywords: 'modelo gemini flash claude sonnet haiku opencode ia aiModel opencodeModel',
+          render: () => {
+            const usingOpenCode = s.aiProvider === 'opencode' || (s.aiProvider !== 'agy' && s.aiProvider !== 'claude' && state.ai.provider === 'opencode');
             if (usingOpenCode) {
               const sel = h('select', {
                 class: 'select',
@@ -593,6 +634,18 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
                 title: 'Modelo padrão (OpenCode)',
                 desc: 'Lista obtida de `opencode models`. Deixe no padrão para usar o modelo configurado no OpenCode.',
                 control: sel,
+              });
+            }
+            const usingClaude = s.aiProvider === 'claude' || (s.aiProvider !== 'agy' && s.aiProvider !== 'opencode' && state.ai.provider === 'claude');
+            if (usingClaude) {
+              return settingRow({
+                title: 'Modelo padrão (Claude)',
+                desc: 'Claude Haiku é mais rápido; Claude Sonnet escreve respostas e perguntas mais elaboradas.',
+                control: segmented(
+                  [{ value: 'fast', label: 'Claude Haiku' }, { value: 'quality', label: 'Claude Sonnet' }],
+                  s.aiModel === 'fast' ? 'fast' : 'quality',
+                  (v) => updateSettings({ aiModel: v }),
+                ),
               });
             }
             return settingRow({

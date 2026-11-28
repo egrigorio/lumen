@@ -197,3 +197,109 @@ test('AgentHost salva PNG na workDir quando promptCapabilities.image é falso', 
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('AgentHost com opencode ACP omite _meta.antigravity, injeta prompt de sistema na 1ª mensagem e bloqueia bash', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-agent-oc-'));
+  const script = path.join(dir, 'fake-opencode.js');
+  const logFile = path.join(dir, 'log-oc.jsonl');
+  fs.writeFileSync(script, `#!/usr/bin/env node
+const fs = require('node:fs');
+const readline = require('node:readline');
+const log = (obj) => fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(obj) + '\\n');
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+let permId = 200;
+const pendingPerm = new Map();
+readline.createInterface({ input: process.stdin }).on('line', (line) => {
+  const m = JSON.parse(line);
+  if (m.id != null && !m.method) {
+    pendingPerm.get(m.id)?.(m.result);
+    pendingPerm.delete(m.id);
+    return;
+  }
+  log(m);
+  if (m.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: true, promptCapabilities: { image: true } } } });
+  } else if (m.method === 'session/new') {
+    send({
+      jsonrpc: '2.0',
+      id: m.id,
+      result: {
+        sessionId: 'ses_oc_1',
+        configOptions: [{
+          id: 'model',
+          name: 'Model',
+          currentValue: 'opencode/big-pickle',
+          options: [
+            { value: 'opencode/big-pickle', name: 'OpenCode/Big Pickle' },
+            { value: 'opencode/deepseek-v4.1-flash-free', name: 'OpenCode/DeepSeek V4.1 Flash Free' },
+          ],
+        }],
+      },
+    });
+  } else if (m.method === 'session/prompt') {
+    (async () => {
+      if (m.params.prompt[0].text.includes('TRY_BASH')) {
+        const pid = ++permId;
+        const res = await new Promise((resolve) => {
+          pendingPerm.set(pid, resolve);
+          send({
+            jsonrpc: '2.0',
+            id: pid,
+            method: 'session/request_permission',
+            params: {
+              sessionId: 'ses_oc_1',
+              toolCall: { name: 'bash', title: 'bash', kind: 'execute' },
+              options: [
+                { optionId: 'allow', kind: 'allow_once', name: 'Permitir' },
+                { optionId: 'deny', kind: 'reject_once', name: 'Recusar' },
+              ],
+            },
+          });
+        });
+        log({ bashPerm: res });
+      }
+      send({ jsonrpc: '2.0', id: m.id, result: { stopReason: 'end_turn' } });
+    })();
+  }
+});
+`, { mode: 0o755 });
+
+  const host = new AgentHost({
+    appRoot: ROOT,
+    isPackaged: false,
+    dataFile: path.join(dir, 'd.json'),
+    bin: script,
+    provider: 'opencode',
+    send: () => {},
+    askRenderer: async () => 'allow',
+  });
+  let workDir = null;
+  try {
+    // Modelo incompatível do agy ('gemini-3.8-flash') não deve disparar session/set_config_option no OpenCode.
+    const res = await host.newChat({ chatId: 'oc-1', model: 'gemini-3.8-flash' });
+    assert.equal(res.provider, 'opencode');
+    assert.equal(res.configOptions[0].currentValue, 'opencode/big-pickle');
+    workDir = host.chats.get('oc-1').workDir;
+    assert.ok(fs.existsSync(workDir));
+
+    await host.prompt({ chatId: 'oc-1', text: 'TRY_BASH primeira pergunta' });
+    await host.prompt({ chatId: 'oc-1', text: 'segunda pergunta' });
+
+    const logs = fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const newMsg = logs.find((x) => x.method === 'session/new');
+    assert.equal(newMsg.params._meta, undefined);
+    assert.equal(logs.some((x) => x.method === 'session/set_config_option'), false);
+
+    const prompts = logs.filter((x) => x.method === 'session/prompt');
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[0].params.prompt[0].text, /<instrucoes_do_sistema>/);
+    assert.doesNotMatch(prompts[1].params.prompt[0].text, /<instrucoes_do_sistema>/);
+
+    const bashPerm = logs.find((x) => x.bashPerm)?.bashPerm;
+    assert.equal(bashPerm.outcome.optionId, 'deny');
+  } finally {
+    host.dispose();
+    if (workDir) assert.equal(fs.existsSync(workDir), false);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

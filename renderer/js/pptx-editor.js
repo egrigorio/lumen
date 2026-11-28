@@ -891,6 +891,7 @@ export async function pptxView(body, path, ctx) {
 
   function markDirty() {
     dirty = true;
+    ctx.onDirty?.();
     paintStatus('Alterado…');
     save();
     updateOutline();

@@ -84,6 +84,7 @@ contextBridge.exposeInMainWorld('lumen', {
   },
   ai: {
     status: () => invoke('ai:status'),
+    models: () => invoke('ai:models'),
     generate: (opts) => invoke('ai:generate', opts),
     cancel: (id) => invoke('ai:cancel', id),
   },

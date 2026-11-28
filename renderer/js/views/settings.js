@@ -466,30 +466,90 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
       icon: 'sparkles',
       items: [
         {
-          title: 'Antigravity CLI (agy)',
-          desc: 'Integração local usada pelo assistente e pela geração de resumos, flashcards e quizzes.',
-          keywords: 'ia agy antigravity cli status assistente',
+          title: 'Provedor de IA local',
+          desc: 'Escolha qual CLI instalado usar no assistente e na geração de resumos, flashcards e quizzes.',
+          keywords: 'ia agy antigravity opencode provedor cli status assistente gratis gratuito',
           render: () => settingRow({
-            title: state.ai.available ? 'Antigravity CLI (agy) detectado' : 'Antigravity CLI (agy) não encontrado',
-            desc: state.ai.available
-              ? 'Resumos, flashcards e quizzes usam a sua sessão do agy. O arquivo escolhido é enviado ao provedor do modelo.'
-              : 'Instale o Antigravity CLI (agy) e entre na sua conta para gerar resumos, flashcards e quizzes.',
-            control: h('span', { class: `pill ${state.ai.available ? 'ok' : 'warn'}` }, state.ai.available ? 'Disponível' : 'Indisponível'),
+            title: 'Provedor de IA',
+            desc: 'Automático usa Antigravity (agy) e cai para OpenCode quando disponível. Trocar reinicia a sessão do assistente.',
+            control: segmented(
+              [
+                { value: 'auto', label: 'Automático' },
+                { value: 'agy', label: 'Antigravity' },
+                { value: 'opencode', label: 'OpenCode' },
+              ],
+              s.aiProvider || 'auto',
+              (v) => updateSettings({ aiProvider: v }),
+            ),
           }),
         },
         {
+          title: 'Antigravity CLI (agy)',
+          desc: 'Status do Antigravity CLI instalado na máquina.',
+          keywords: 'ia agy antigravity cli status',
+          render: () => {
+            const ok = Boolean(state.ai.providers?.agy ?? (state.ai.available && state.ai.provider === 'agy'));
+            return settingRow({
+              title: ok ? 'Antigravity CLI (agy) detectado' : 'Antigravity CLI (agy) não encontrado',
+              desc: ok
+                ? 'Disponível para o assistente e geração de resumos, flashcards e quizzes.'
+                : 'Instale o Antigravity CLI (agy) ou use o OpenCode CLI.',
+              control: h('span', { class: `pill ${ok ? 'ok' : 'warn'}` }, ok ? 'Disponível' : 'Indisponível'),
+            });
+          },
+        },
+        {
+          title: 'OpenCode CLI (opencode)',
+          desc: 'Status do OpenCode CLI instalado na máquina (suporta modelos gratuitos configurados no OpenCode).',
+          keywords: 'ia opencode cli status gratuito free modelos acp',
+          render: () => {
+            const ok = Boolean(state.ai.providers?.opencode);
+            return settingRow({
+              title: ok ? 'OpenCode CLI (opencode) detectado' : 'OpenCode CLI (opencode) não encontrado',
+              desc: ok
+                ? 'Disponível via ACP e CLI para rodar os modelos configurados no seu OpenCode.'
+                : 'Instale o OpenCode CLI (opencode) para usar modelos locais ou gratuitos no Lumen.',
+              control: h('span', { class: `pill ${ok ? 'ok' : 'warn'}` }, ok ? 'Disponível' : 'Indisponível'),
+            });
+          },
+        },
+        {
           title: 'Modelo padrão',
-          desc: 'Gemini Flash é mais rápido; Claude Sonnet escreve perguntas mais elaboradas.',
-          keywords: 'modelo gemini flash claude sonnet ia aiModel',
-          render: () => settingRow({
-            title: 'Modelo padrão',
-            desc: 'Gemini Flash é mais rápido; Claude Sonnet escreve perguntas mais elaboradas.',
-            control: segmented(
-              [{ value: 'fast', label: 'Gemini Flash' }, { value: 'quality', label: 'Claude Sonnet' }],
-              s.aiModel === 'sonnet' || s.aiModel === 'quality' ? 'quality' : 'fast',
-              (v) => updateSettings({ aiModel: v }),
-            ),
-          }),
+          desc: 'Modelo usado pelo provedor ativo (Antigravity ou OpenCode).',
+          keywords: 'modelo gemini flash claude sonnet opencode ia aiModel opencodeModel',
+          render: () => {
+            const usingOpenCode = s.aiProvider === 'opencode' || (s.aiProvider !== 'agy' && state.ai.provider === 'opencode');
+            if (usingOpenCode) {
+              const sel = h('select', {
+                class: 'select',
+                'aria-label': 'Modelo padrão do OpenCode',
+                onChange: () => updateSettings({ opencodeModel: sel.value }),
+              }, h('option', { value: '', selected: !s.opencodeModel }, 'Padrão do OpenCode'));
+              if (s.opencodeModel) sel.append(h('option', { value: s.opencodeModel, selected: true }, s.opencodeModel));
+              api.ai.models?.().then((models) => {
+                if (!sel.isConnected || !Array.isArray(models) || !models.length) return;
+                const cur = state.data.settings.opencodeModel || '';
+                clear(sel).append(
+                  h('option', { value: '', selected: !cur }, 'Padrão do OpenCode'),
+                  ...models.map((m) => h('option', { value: m, selected: m === cur }, m)),
+                );
+              }).catch(() => {});
+              return settingRow({
+                title: 'Modelo padrão (OpenCode)',
+                desc: 'Lista obtida de `opencode models`. Deixe no padrão para usar o modelo configurado no OpenCode.',
+                control: sel,
+              });
+            }
+            return settingRow({
+              title: 'Modelo padrão (Antigravity)',
+              desc: 'Gemini Flash é mais rápido; Claude Sonnet escreve perguntas mais elaboradas.',
+              control: segmented(
+                [{ value: 'fast', label: 'Gemini Flash' }, { value: 'quality', label: 'Claude Sonnet' }],
+                s.aiModel === 'sonnet' || s.aiModel === 'quality' ? 'quality' : 'fast',
+                (v) => updateSettings({ aiModel: v }),
+              ),
+            });
+          },
         },
         {
           title: 'Aviso antes de enviar conteúdo',

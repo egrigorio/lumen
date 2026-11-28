@@ -18,6 +18,8 @@ const saved = readSaved(null);
 export const ui = {
   route: { type: 'view', name: 'home', params: {} },
   tabs: Array.isArray(saved.tabs) ? saved.tabs : [],
+  // Aba temporária (pré-visualização, estilo VS Code): no máximo uma por vez; substituída por clique simples.
+  previewTab: typeof saved.previewTab === 'string' ? saved.previewTab : null,
   sidebarHidden: Boolean(saved.sidebarHidden),
   inspectorHidden: Boolean(saved.inspectorHidden),
   // Painel da direita: caminho do arquivo mostrado ao lado (ou null). O painel principal segue `route`.
@@ -28,11 +30,12 @@ export const ui = {
   future: [],
 };
 if (ui.split && !ui.tabs.includes(ui.split)) ui.split = null;
+if (ui.previewTab && !ui.tabs.includes(ui.previewTab)) ui.previewTab = null;
 
 export function saveUi() {
   try {
     localStorage.setItem(currentSpaceKey, JSON.stringify({
-      tabs: ui.tabs, sidebarHidden: ui.sidebarHidden, inspectorHidden: ui.inspectorHidden, split: ui.split,
+      tabs: ui.tabs, previewTab: ui.previewTab, sidebarHidden: ui.sidebarHidden, inspectorHidden: ui.inspectorHidden, split: ui.split,
     }));
   } catch {}
 }
@@ -43,6 +46,7 @@ export function loadSpaceUi(spaceId) {
   leaveGuard = null;
   ui.route = { type: 'view', name: 'home', params: {} };
   ui.tabs = Array.isArray(s.tabs) ? s.tabs : [];
+  ui.previewTab = typeof s.previewTab === 'string' && ui.tabs.includes(s.previewTab) ? s.previewTab : null;
   ui.split = typeof s.split === 'string' && ui.tabs.includes(s.split) ? s.split : null;
   if (typeof s.sidebarHidden === 'boolean') ui.sidebarHidden = s.sidebarHidden;
   if (typeof s.inspectorHidden === 'boolean') ui.inspectorHidden = s.inspectorHidden;
@@ -65,14 +69,52 @@ function setFocusQuiet(pane) {
   return true;
 }
 
-export function navigate(route, { record = true } = {}) {
+function upsertTab(path, { preview = false, otherPanePath = null } = {}) {
+  if (ui.tabs.includes(path)) {
+    if (!preview && ui.previewTab === path) {
+      ui.previewTab = null;
+      return { pinned: true };
+    }
+    return { pinned: false };
+  }
+  if (preview) {
+    const old = ui.previewTab;
+    const idx = old ? ui.tabs.indexOf(old) : -1;
+    if (idx !== -1 && old !== otherPanePath) ui.tabs[idx] = path;
+    else ui.tabs.push(path);
+    ui.previewTab = path;
+  } else {
+    ui.tabs.push(path);
+  }
+  return { pinned: false };
+}
+
+export function isPreviewTab(path) {
+  return Boolean(path) && ui.previewTab === path;
+}
+
+// Promove a aba temporária atual para aba fixa.
+export function pinTab(path) {
+  if (!path || ui.previewTab !== path) return false;
+  ui.previewTab = null;
+  saveUi();
+  emit('tabs');
+  return true;
+}
+
+export function navigate(route, { record = true, preview = false } = {}) {
   const next = { params: {}, ...route };
   const focusChanged = setFocusQuiet('main');
-  if (sameRoute(next, ui.route)) { if (focusChanged) emit('focus'); return; }
+  if (sameRoute(next, ui.route)) {
+    const promoted = next.type === 'file' && !preview && ui.previewTab === next.path;
+    if (promoted) { ui.previewTab = null; saveUi(); emit('tabs'); }
+    if (focusChanged) emit('focus');
+    return;
+  }
   if (leaveGuard) { const g = leaveGuard; leaveGuard = null; g(); }
   if (record) { ui.history.push(ui.route); ui.future = []; if (ui.history.length > 100) ui.history.shift(); }
   ui.route = next;
-  if (next.type === 'file' && !ui.tabs.includes(next.path)) ui.tabs.push(next.path);
+  if (next.type === 'file') upsertTab(next.path, { preview, otherPanePath: ui.split });
   saveUi();
   emit('route', next);
   if (focusChanged) emit('focus');
@@ -81,19 +123,23 @@ export function navigate(route, { record = true } = {}) {
 export const openView = (name, params = {}) => navigate({ type: 'view', name, params });
 
 // Abre no painel ativo. `side: true` força o painel da direita (cria a divisão se preciso).
-export function openFile(path, { side = false } = {}) {
-  if (side || (ui.split && ui.focus === 'side')) return openSide(path);
-  return navigate({ type: 'file', path });
+export function openFile(path, { side = false, preview = false } = {}) {
+  if (side || (ui.split && ui.focus === 'side')) return openSide(path, { preview });
+  return navigate({ type: 'file', path }, { preview });
 }
 
-export function openSide(path) {
-  if (!ui.tabs.includes(path)) ui.tabs.push(path);
+export function openSide(path, { preview = false } = {}) {
+  const mainPath = ui.route.type === 'file' ? ui.route.path : null;
+  const { pinned } = upsertTab(path, { preview, otherPanePath: mainPath });
   const changed = ui.split !== path;
   ui.split = path;
   const focusChanged = setFocusQuiet('side');
   saveUi();
   if (changed) emit('split');
-  else if (focusChanged) emit('focus');
+  else {
+    if (pinned) emit('tabs');
+    if (focusChanged) emit('focus');
+  }
 }
 
 export function closeSplit() {
@@ -123,6 +169,7 @@ export function closeTab(path) {
   const i = ui.tabs.indexOf(path);
   if (i === -1) return;
   ui.tabs.splice(i, 1);
+  if (ui.previewTab === path) ui.previewTab = null;
   ui.history = ui.history.filter((r) => r.path !== path);
   ui.future = ui.future.filter((r) => r.path !== path);
   if (ui.split === path) { ui.split = null; ui.focus = 'main'; emit('split'); }
@@ -138,6 +185,7 @@ export function closeTab(path) {
 // Arquivo renomeado: troca o caminho nas abas, no painel lateral, na rota e no histórico (não emite; o app redesenha).
 export function renamePath(from, to) {
   ui.tabs = ui.tabs.map((p) => (p === from ? to : p)).filter((p, i, a) => a.indexOf(p) === i);
+  if (ui.previewTab === from) ui.previewTab = to;
   if (ui.split === from) ui.split = to;
   const fix = (r) => (r.type === 'file' && r.path === from ? { ...r, path: to } : r);
   ui.route = fix(ui.route);
@@ -152,6 +200,7 @@ export function moveTab(path, index) {
   if (from === -1) return;
   ui.tabs.splice(from, 1);
   ui.tabs.splice(Math.max(0, Math.min(index, ui.tabs.length)), 0, path);
+  if (ui.previewTab === path) ui.previewTab = null;
   saveUi();
   emit('tabs');
 }

@@ -142,7 +142,7 @@ function row(entry, depth) {
             treeEl.scrollTop = Math.max(0, treeEl.scrollTop + nextOffset - prevOffset);
           }
         }
-      } else openFile(entry.path, { side: e.altKey });
+      } else openFile(entry.path, { side: e.altKey, preview: e.detail < 2 });
     },
     onKeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); } },
     onContextmenu: (e) => rowMenu(e, entry),
@@ -379,6 +379,14 @@ export async function initSidebar(root, { onOpenHub, onSwitchSpace } = {}) {
   reviewLabelEl = h('div', { class: 'section-label' }, h('span', null, 'Revisão'));
   reviewEl = h('div', { class: 'review-section' });
   root.append(h('div', { class: 'side-drag' }), h('div', { class: 'side-space-wrap' }, spaceBtnEl), navEl, reviewLabelEl, reviewEl, head, treeEl, footerEl);
+
+  // Duplo clique em um arquivo na árvore abre ou promove diretamente para aba fixa.
+  treeEl.addEventListener('dblclick', (e) => {
+    const target = e.target.closest('.tree-row.file');
+    if (!target?.dataset.path) return;
+    e.preventDefault();
+    openFile(target.dataset.path, { side: e.altKey, preview: false });
+  });
 
   // Soltar arquivos no espaço vazio da árvore importa para a pasta atual.
   treeEl.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); });

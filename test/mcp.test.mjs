@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -419,4 +420,60 @@ test('normalizeQuiz rejects questions with duplicate options', () => {
   });
   assert.equal(res.ok, false);
   assert.match(res.errors.join(' '), /distinct/);
+});
+
+test('notifica mcp_event pelo socket sem alterar stdout quando LUMEN_SOCK está definido', async () => {
+  const sock = path.join(tmp, 'mcp-obs.sock');
+  const events = [];
+  const server = net.createServer((socket) => {
+    let buf = '';
+    socket.on('data', (d) => {
+      buf += d;
+      for (const line of buf.split('\n').filter(Boolean)) {
+        try {
+          const msg = JSON.parse(line);
+          if (msg.type === 'mcp_event') events.push(msg);
+        } catch {}
+      }
+    });
+  });
+  await new Promise((r) => server.listen(sock, r));
+
+  const env = {
+    ...process.env,
+    LUMEN_DATA: dataFile,
+    LUMEN_SOCK: sock,
+    LUMEN_TOKEN: 'tok-123',
+    LUMEN_CHAT: 'chat-obs',
+  };
+  delete env.LUMEN_VAULT;
+  const child = spawn(process.execPath, [SERVER], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+  const st = { nextId: 1, pending: new Map(), buf: '', messages: [] };
+  states.set(child, st);
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    st.buf += chunk;
+    let nl;
+    while ((nl = st.buf.indexOf('\n')) >= 0) {
+      const line = st.buf.slice(0, nl).trim();
+      st.buf = st.buf.slice(nl + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      const w = st.pending.get(msg.id);
+      if (w) { st.pending.delete(msg.id); w(msg); }
+    }
+  });
+  child.stderr.resume();
+  child.exited = new Promise((r) => child.once('exit', r));
+  try {
+    const listed = await rpc(child, 'tools/list');
+    assert.ok(listed.tools.length >= 7);
+    await callTool(child, 'lumen_overview');
+    await new Promise((r) => setTimeout(r, 80));
+    assert.ok(events.some((e) => e.server === 'lumen' && e.event === 'list' && e.chatId === 'chat-obs'));
+    assert.ok(events.some((e) => e.server === 'lumen' && e.event === 'call' && e.chatId === 'chat-obs'));
+  } finally {
+    await stop(child);
+    server.close();
+  }
 });

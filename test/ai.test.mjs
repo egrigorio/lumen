@@ -25,14 +25,33 @@ test('agy: quiz descarta perguntas com índice inválido', () => {
   assert.strictEqual(parseResult('quiz', env({ structured_output: { title: 'Q', questions: qs } })).questions.length, 1);
 });
 
-test('agy: modelos antigos são mapeados', () => {
-  assert.strictEqual(resolveModel('haiku'), resolveModel('fast'));
-  assert.strictEqual(resolveModel('sonnet'), resolveModel('quality'));
-  assert.strictEqual(resolveModel('gpt-oss-120b-medium'), 'gpt-oss-120b-medium');
+test('agy: mapeia apenas modelos Google e faz fallback para não-Google', () => {
+  assert.strictEqual(resolveModel('haiku'), 'gemini-3.8-flash-medium');
+  assert.strictEqual(resolveModel('fast'), 'gemini-3.8-flash-medium');
+  assert.strictEqual(resolveModel('sonnet'), 'gemini-4-neon-medium');
+  assert.strictEqual(resolveModel('quality'), 'gemini-4-neon-medium');
+  assert.strictEqual(resolveModel('gemini-4-carbon-high'), 'gemini-4-carbon-high');
+  assert.strictEqual(resolveModel('claude-sonnet-4-6'), 'gemini-3.8-flash-medium');
+  assert.strictEqual(resolveModel('gpt-oss-120b-medium'), 'gemini-3.8-flash-medium');
 });
 
 test('agy: pedido livre devolve título e Markdown', () => {
   const r = parseResult('ask', env({ structured_output: { title: 'TCP x UDP', markdown: '| a | b |' } }));
   assert.deepStrictEqual(r, { title: 'TCP x UDP', markdown: '| a | b |' });
   assert.throws(() => parseResult('ask', env({ structured_output: { title: 'x', markdown: '' }, response: '' })), /resposta/);
+});
+
+test('agy: classifica erros de auth, 429 e 503 no parseResult', () => {
+  assert.throws(
+    () => parseResult('cards', 'Please sign in to continue'),
+    (err) => err.code === 'auth',
+  );
+  assert.throws(
+    () => parseResult('cards', env({ status: 'ERROR', error: 'Error 429 RESOURCE_EXHAUSTED' })),
+    (err) => err.code === 'rate_limit',
+  );
+  assert.throws(
+    () => parseResult('cards', env({ status: 'ERROR', error: 'MODEL_CAPACITY_EXHAUSTED (503)' })),
+    (err) => err.code === 'capacity',
+  );
 });

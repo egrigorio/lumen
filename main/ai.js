@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const { isGoogleModel, classifyFailure } = require('./agy-diagnostics');
 
 const INLINE_EXT = new Set(['md', 'markdown', 'txt', 'rst', 'tex', 'csv', 'c', 'h', 'cpp', 'py', 'js', 'ts', 'java', 'l', 'y']);
 const MAX_INLINE_CHARS = 120000;
@@ -59,12 +60,14 @@ const SCHEMAS = {
   },
 };
 
-// Modelos oferecidos nas Configurações (ids de `agy models`). Valores antigos ('haiku', 'sonnet') são mapeados.
-const MODELS = { fast: 'gemini-3.8-flash-medium', quality: 'claude-sonnet-4-6' };
+// Modelos Google oferecidos nas Configurações (ids de `agy models`). Valores antigos ('haiku', 'sonnet')
+// e eventuais modelos não-Google são mapeados para os padrões do Google.
+const MODELS = { fast: 'gemini-3.8-flash-medium', quality: 'gemini-4-neon-medium' };
 function resolveModel(m) {
   if (!m || m === 'haiku' || m === 'fast') return MODELS.fast;
   if (m === 'sonnet' || m === 'quality') return MODELS.quality;
-  return m;
+  if (isGoogleModel(m)) return String(m).trim();
+  return MODELS.fast;
 }
 
 function findAgy() {
@@ -172,7 +175,11 @@ class AI {
     return new Promise((resolve, reject) => {
       const child = spawn(bin, args, {
         cwd,
-        env: { ...process.env, PATH: `${path.dirname(bin)}:/opt/homebrew/bin:/usr/local/bin:${process.env.PATH || ''}` },
+        env: {
+          ...process.env,
+          AGY_CLI_DISABLE_AUTO_UPDATE: 'true',
+          PATH: `${path.dirname(bin)}:/opt/homebrew/bin:/usr/local/bin:${process.env.PATH || ''}`,
+        },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       this.running.set(id, child);
@@ -186,22 +193,41 @@ class AI {
         clearTimeout(timer);
         this.running.delete(id);
         if (signal) return reject(new Error('Geração cancelada.'));
-        if (code !== 0 && !out.trim()) return reject(new Error(err.trim().split('\n').pop() || `agy terminou com código ${code}`));
-        resolve(out);
+        if (code !== 0 && !out.trim()) {
+          const diag = classifyFailure({ text: err });
+          if (diag) return reject(diagnosticError(diag));
+          return reject(new Error(err.trim().split('\n').pop() || `agy terminou com código ${code}`));
+        }
+        resolve({ stdout: out, stderr: err });
       });
     });
   }
 }
 
+function diagnosticError(diag) {
+  const err = new Error(diag.message);
+  err.code = diag.code;
+  if (diag.actionUrl) err.actionUrl = diag.actionUrl;
+  return err;
+}
+
 // Envelope do `agy -p --output-format json`: { status: 'SUCCESS', response, structured_output, … }.
-function parseResult(kind, stdout) {
-  if (/not (logged|signed) in|please (log|sign) in|authenticat/i.test(stdout) && !/"status":"SUCCESS"/.test(stdout)) {
-    throw new Error('O Antigravity CLI não está autenticado. Abra o Terminal, rode "agy", entre na sua conta e tente de novo.');
+function parseResult(kind, input, stderrArg = '') {
+  const stdout = typeof input === 'object' && input !== null ? String(input.stdout || '') : String(input || '');
+  const stderr = typeof input === 'object' && input !== null ? String(input.stderr || '') : String(stderrArg || '');
+  if (!/"status"\s*:\s*"SUCCESS"/.test(stdout)) {
+    const preDiag = classifyFailure({ text: `${stdout}\n${stderr}` });
+    if (preDiag && ['auth', 'verification', 'quota', 'rate_limit', 'capacity', 'service', 'model_unavailable'].includes(preDiag.code)) {
+      throw diagnosticError(preDiag);
+    }
   }
   let envelope;
   try { envelope = JSON.parse(stdout); } catch { envelope = extractJson(stdout) || { response: stdout }; }
   if (envelope.status && envelope.status !== 'SUCCESS') {
-    throw new Error(String(envelope.error || envelope.response || `O agy devolveu ${envelope.status}.`).slice(0, 300));
+    const raw = String(envelope.error || envelope.response || `O agy devolveu ${envelope.status}.`);
+    const diag = classifyFailure({ text: `${raw}\n${stderr}` });
+    if (diag) throw diagnosticError(diag);
+    throw new Error(raw.slice(0, 300));
   }
   const response = typeof envelope.response === 'string' ? envelope.response : '';
   const fromText = extractJson(response);

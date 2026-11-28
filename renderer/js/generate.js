@@ -79,7 +79,7 @@ export function openGenerate({ path, kind = 'cards' }) {
     if (state.data.settings.aiConsent) return run();
     clear(body).append(h('div', { class: 'notice' }, ico('info', 16),
       h('div', null,
-        h('p', null, 'O conteúdo deste arquivo será enviado ao provedor do modelo (Google ou Anthropic) através do seu Antigravity CLI (agy) para gerar o material. Evite arquivos com dados pessoais.'),
+        h('p', null, 'O conteúdo deste arquivo será enviado ao provedor do modelo (Google) através do seu Antigravity CLI (agy) para gerar o material. Evite arquivos com dados pessoais.'),
         h('label', { class: 'check' }, remember, 'Não avisar de novo'))));
     clear(footer).append(h('button', { class: 'btn', onClick: form }, 'Voltar'), h('button', { class: 'btn primary', onClick: run }, 'Continuar'));
     return undefined;
@@ -103,7 +103,32 @@ export function openGenerate({ path, kind = 'cards' }) {
       jobId = null;
       if (!m.el.isConnected) return;
       clear(body).append(h('div', { class: 'notice error' }, ico('alert', 16), h('p', null, err.message)));
-      clear(footer).append(h('button', { class: 'btn', onClick: () => m.close() }, 'Fechar'), h('button', { class: 'btn primary', onClick: form }, 'Tentar de novo'));
+      const extraBtn = err.actionUrl
+        ? h('button', { class: 'btn primary', onClick: () => api.shell.external(err.actionUrl) }, 'Abrir verificação')
+        : err.code === 'auth' && api.agent?.signIn
+          ? h('button', {
+            class: 'btn primary',
+            onClick: async (e) => {
+              const btn = e.currentTarget;
+              btn.disabled = true;
+              btn.textContent = 'Entrando…';
+              try {
+                await api.agent.signIn();
+                toast('Conta conectada.', { kind: 'success' });
+                run();
+              } catch (signErr) {
+                btn.disabled = false;
+                btn.textContent = 'Entrar na conta';
+                toast(signErr.message, { kind: 'error' });
+              }
+            },
+          }, 'Entrar na conta')
+          : null;
+      clear(footer).append(
+        h('button', { class: 'btn', onClick: () => m.close() }, 'Fechar'),
+        extraBtn ? h('button', { class: 'btn', onClick: form }, 'Tentar de novo') : '',
+        extraBtn || h('button', { class: 'btn primary', onClick: form }, 'Tentar de novo'),
+      );
     }
   };
 

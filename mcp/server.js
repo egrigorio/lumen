@@ -9,6 +9,7 @@
 //
 // Nada é escrito em stdout além de mensagens do protocolo; diagnósticos vão para stderr.
 const fs = require('node:fs');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const readline = require('node:readline');
@@ -401,6 +402,24 @@ function send(message) {
   process.stdout.write(`${JSON.stringify(message)}\n`);
 }
 
+// Notifica o processo principal do Lumen (quando iniciado pelo AgentHost) que as ferramentas foram
+// listadas/chamadas. Silencioso e sem efeito quando executado por clientes MCP externos.
+function notifyHost(event) {
+  const { LUMEN_SOCK, LUMEN_TOKEN, LUMEN_CHAT } = process.env;
+  if (!LUMEN_SOCK || !LUMEN_TOKEN || !LUMEN_CHAT) return;
+  try {
+    const socket = net.createConnection(LUMEN_SOCK);
+    socket.unref();
+    socket.on('error', () => {});
+    socket.on('connect', () => {
+      try {
+        socket.write(`${JSON.stringify({ token: LUMEN_TOKEN })}\n${JSON.stringify({ type: 'mcp_event', server: 'lumen', event, chatId: LUMEN_CHAT })}\n`);
+        socket.end();
+      } catch {}
+    });
+  } catch {}
+}
+
 function handle(message) {
   const { id, method, params = {} } = message;
   const reply = (result) => { if (id !== undefined) send({ jsonrpc: '2.0', id, result }); };
@@ -416,8 +435,10 @@ function handle(message) {
     case 'ping':
       return reply({});
     case 'tools/list':
+      notifyHost('list');
       return reply({ tools: tools.map(({ handler, ...t }) => t) });
     case 'tools/call': {
+      notifyHost('call');
       const t = tools.find((x) => x.name === params.name);
       if (!t) return fail(-32602, `Unknown tool: ${params.name}`);
       try {

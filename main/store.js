@@ -26,7 +26,7 @@ const DEFAULTS = () => ({
       studyTimer: true,
     },
     aiConsent: false,
-    aiModel: 'fast', // 'fast' (Gemini Flash) | 'quality' (Claude Sonnet) via agy
+    aiModel: 'fast', // 'fast' (Gemini 3.8 Flash) | 'quality' (Gemini 4 Neon) via agy
     subjects: {}, // id -> { name, emoji, color }
     ignoreNames: [
       'node_modules', '.git', 'build', '__pycache__', '.conda', '.cache', '.vscode', '__MACOSX',

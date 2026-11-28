@@ -2,7 +2,7 @@
 import { h, clear, ico, segmented, toast, debounce } from '../dom.js';
 import {
   state, on, subject, getSubjectIds, updateSettings, updateViewSetting, updateSubject,
-  isViewEnabled, SUBJECT_COLORS, activeSpace, activeMode, hasFeature, updateSpace, refreshIndex,
+  isViewEnabled, SUBJECT_COLORS, activeSpace, activeMode, hasFeature, updateSpace, refreshIndex, refreshAiStatus,
 } from '../state.js';
 import {
   ACCENT_PRESETS, FONT_SIZE_PRESETS, READING_SIZE_PRESETS, normalizeSettingsSearch,
@@ -70,7 +70,7 @@ function systemSchemeLabel() {
 }
 
 // ---------- Definição das seções ----------
-function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, onApplyUpdate }) {
+function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, onApplyUpdate, aiUi }) {
   const s = state.data.settings;
   const mode = activeMode();
   const sp = activeSpace();
@@ -468,24 +468,50 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
         {
           title: 'Antigravity CLI (agy)',
           desc: 'Integração local usada pelo assistente e pela geração de resumos, flashcards e quizzes.',
-          keywords: 'ia agy antigravity cli status assistente',
-          render: () => settingRow({
-            title: state.ai.available ? 'Antigravity CLI (agy) detectado' : 'Antigravity CLI (agy) não encontrado',
-            desc: state.ai.available
-              ? 'Resumos, flashcards e quizzes usam a sua sessão do agy. O arquivo escolhido é enviado ao provedor do modelo.'
-              : 'Instale o Antigravity CLI (agy) e entre na sua conta para gerar resumos, flashcards e quizzes.',
-            control: h('span', { class: `pill ${state.ai.available ? 'ok' : 'warn'}` }, state.ai.available ? 'Disponível' : 'Indisponível'),
-          }),
+          keywords: 'ia agy antigravity cli status conta login google autenticar',
+          render: () => {
+            const ai = state.ai || {};
+            const ver = ai.version ? ` v${ai.version}` : '';
+            const authLabel = ai.auth === 'authenticated'
+              ? `Conectado${ai.tier ? ` · ${ai.tier}` : ''}`
+              : ai.auth === 'unauthenticated'
+                ? 'Não conectado'
+                : 'Pronto (sessão do agy)';
+            const pillCls = !ai.available || ai.auth === 'unauthenticated' ? 'warn' : 'ok';
+            const pillText = !ai.available ? 'Indisponível' : ai.auth === 'unauthenticated' ? 'Desconectado' : 'Disponível';
+            const controls = [h('span', { class: `pill ${pillCls}` }, pillText)];
+            if (ai.available && api.agent?.signIn) {
+              if (aiUi.signingIn) {
+                controls.push(h('button', { type: 'button', class: 'btn small', onClick: aiUi.onCancelSignIn }, 'Cancelar'));
+              } else {
+                controls.push(h('button', {
+                  type: 'button',
+                  class: `btn small ${ai.auth === 'unauthenticated' ? 'primary' : ''}`,
+                  onClick: aiUi.onSignIn,
+                }, ai.auth === 'authenticated' ? 'Trocar conta' : 'Entrar com Google'));
+                if (ai.auth === 'authenticated' && api.agent?.signOut) {
+                  controls.push(h('button', { type: 'button', class: 'btn small', onClick: aiUi.onSignOut }, 'Sair'));
+                }
+              }
+            }
+            return settingRow({
+              title: ai.available ? `Antigravity CLI (agy)${ver}` : 'Antigravity CLI (agy) não encontrado',
+              desc: ai.available
+                ? `${authLabel}. O arquivo escolhido é enviado aos modelos do Google.`
+                : 'Instale o Antigravity CLI (agy) e entre com sua conta Google para usar o assistente e gerar materiais.',
+              control: h('div', { class: 'row' }, controls),
+            });
+          },
         },
         {
           title: 'Modelo padrão',
-          desc: 'Gemini Flash é mais rápido; Claude Sonnet escreve perguntas mais elaboradas.',
-          keywords: 'modelo gemini flash claude sonnet ia aiModel',
+          desc: 'Gemini 3.8 Flash é mais rápido; Gemini 4 Neon entrega respostas mais elaboradas.',
+          keywords: 'modelo gemini flash neon google ia aiModel',
           render: () => settingRow({
             title: 'Modelo padrão',
-            desc: 'Gemini Flash é mais rápido; Claude Sonnet escreve perguntas mais elaboradas.',
+            desc: 'Modelos do Google via Antigravity CLI. Gemini 3.8 Flash é mais rápido; Gemini 4 Neon é mais elaborado.',
             control: segmented(
-              [{ value: 'fast', label: 'Gemini Flash' }, { value: 'quality', label: 'Claude Sonnet' }],
+              [{ value: 'fast', label: 'Gemini 3.8 Flash' }, { value: 'quality', label: 'Gemini 4 Neon' }],
               s.aiModel === 'sonnet' || s.aiModel === 'quality' ? 'quality' : 'fast',
               (v) => updateSettings({ aiModel: v }),
             ),
@@ -606,6 +632,38 @@ export function openSettings({ section } = {}) {
   let currentSection = section || lastSection || 'appearance';
   let searchQuery = '';
   const updateState = { status: null, applying: false };
+  const aiUi = {
+    signingIn: false,
+    onSignIn: async () => {
+      aiUi.signingIn = true;
+      paintContent();
+      try {
+        await api.agent.signIn();
+        await refreshAiStatus();
+        toast('Conta Google conectada ao agy.', { kind: 'success' });
+      } catch (err) {
+        if (err.code !== 'cancelled') toast(err.message, { kind: 'error' });
+      } finally {
+        aiUi.signingIn = false;
+        if (activeDialog === dialog) paintContent();
+      }
+    },
+    onCancelSignIn: () => {
+      api.agent.cancelSignIn?.().catch(() => {});
+      aiUi.signingIn = false;
+      paintContent();
+    },
+    onSignOut: async () => {
+      try {
+        await api.agent.signOut();
+        await refreshAiStatus();
+        toast('Sessão encerrada.', { kind: 'success' });
+      } catch (err) {
+        toast(err.message, { kind: 'error' });
+      }
+      if (activeDialog === dialog) paintContent();
+    },
+  };
 
   const dialog = h('dialog', {
     class: 'settings-dialog',
@@ -671,6 +729,7 @@ export function openSettings({ section } = {}) {
     updateState,
     onCheckUpdate,
     onApplyUpdate,
+    aiUi,
   });
 
   const paintNav = (sections) => {
@@ -758,11 +817,15 @@ export function openSettings({ section } = {}) {
       if (!typingInContent) paintAll();
     }
   });
+  const offAi = on('ai', () => {
+    if (currentSection === 'ai' || searchQuery.trim()) paintContent();
+  });
   const offIndex = on('index', () => {
     if (currentSection === 'subjects' || searchQuery.trim()) paintContent();
   });
 
   window.addEventListener('lumen:update', onUpdate);
+  refreshAiStatus().catch(() => {});
   api.update.status().then((st) => {
     updateState.status = st;
     if (activeDialog === dialog && (currentSection === 'app' || searchQuery.trim())) paintContent();
@@ -770,6 +833,7 @@ export function openSettings({ section } = {}) {
 
   dialog.addEventListener('close', () => {
     offChange();
+    offAi();
     offIndex();
     window.removeEventListener('lumen:update', onUpdate);
     dialog.remove();

@@ -41,9 +41,19 @@ export function commit(what = 'data') {
 export async function init() {
   state.data = await api.data.load();
   state.ai = await api.ai.status().catch(() => ({ available: false }));
+  api.agent?.onAuthChanged?.((patch) => {
+    state.ai = { ...state.ai, ...patch };
+    emit('ai', state.ai);
+  });
   applyAppearance(state.data.settings);
   window.addEventListener('beforeunload', () => { persist.cancel(); api.data.saveSync(state.data); });
   await refreshIndex();
+}
+
+export async function refreshAiStatus() {
+  state.ai = await api.ai.status().catch(() => ({ available: false }));
+  emit('ai', state.ai);
+  return state.ai;
 }
 
 export async function refreshIndex() {

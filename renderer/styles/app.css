@@ -550,6 +550,8 @@ details.card summary { font-weight: 500; cursor: default; }
 .msg.note.edit .ico { margin-top: 2px; }
 .msg.note.error { color: var(--bad-text); }
 .msg.note.warn { color: var(--warn-text); }
+.msg.note .note-msg { flex: 1 1 auto; min-width: 0; }
+.msg.note .note-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; width: 100%; margin-top: 2px; }
 .msg.perm { display: flex; flex-direction: column; gap: 6px; font-size: 12px; background: var(--surface); border: 0.5px solid var(--border-strong); border-radius: 8px; padding: 8px 10px; }
 .msg.perm code { font-size: 11px; white-space: pre-wrap; word-break: break-all; background: var(--hover); padding: 4px 6px; border-radius: 4px; }
 .link-btn { border: 0; background: none; padding: 0; color: var(--accent-text); font-size: 12px; cursor: pointer; }
@@ -564,6 +566,9 @@ details.card summary { font-weight: 500; cursor: default; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .chat-compose { flex: none; border: 0.5px solid var(--border-strong); border-radius: 10px; background: var(--surface); padding: 7px 8px 6px; }
 .chat-compose:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.chat-queued { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text-2); background: var(--hover); border-radius: 6px; padding: 4px 7px; margin-bottom: 6px; }
+.chat-queued[hidden] { display: none; }
+.chat-queued-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-input { display: block; width: 100%; resize: none; border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: 13px; line-height: 1.4; max-height: 160px; padding: 0 2px; }
 .chat-compose-foot { display: flex; align-items: center; gap: 6px; margin-top: 6px; }
 .chat-ctx { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 50%; }
@@ -571,6 +576,7 @@ details.card summary { font-weight: 500; cursor: default; }
 .chat-model { border: 0; background: transparent; color: var(--text-2); font: inherit; font-size: 11px; max-width: 120px; border-radius: 5px; padding: 2px; }
 .chat-model:hover { background: var(--hover); color: var(--text); }
 .chat-send { flex: none; width: 26px; height: 26px; border-radius: 50%; border: 0; background: var(--accent); color: var(--on-accent); display: inline-flex; align-items: center; justify-content: center; }
+.chat-send[hidden] { display: none; }
 .chat-send.stop { background: var(--text-2); }
 .docx-page .ai-flash { animation: aiflash 2.4s ease-out; }
 @keyframes aiflash { 0%, 30% { background-color: rgba(26, 115, 232, 0.18); } 100% { background-color: transparent; } }

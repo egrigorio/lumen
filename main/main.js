@@ -5,12 +5,13 @@ const path = require('node:path');
 const { Readable } = require('node:stream');
 const { Store } = require('./store');
 const { Vault } = require('./vault');
-const { AI } = require('./ai');
+const { AI, findAgy } = require('./ai');
 const zip = require('./zip');
 const { compileTypst, upgradeTypst } = require('./typst');
 const docxFiles = require('./docx');
 const pptxFiles = require('./pptx');
 const { AgentHost } = require('./agent');
+const { AgyAuth } = require('./agy-auth');
 const { ChatStore } = require('./chats');
 const { Updater } = require('./updater');
 
@@ -37,6 +38,7 @@ let updater = null;
 let store = null;
 const vault = new Vault();
 const ai = new AI();
+const agyAuth = new AgyAuth();
 let agent = null;
 let chats = null;
 
@@ -344,7 +346,14 @@ function buildMenu() {
 
 function registerIpc() {
   const handle = (channel, fn) => ipcMain.handle(channel, async (_e, ...args) => {
-    try { return { ok: true, value: await fn(...args) }; } catch (err) { return { ok: false, error: err.message || String(err) }; }
+    try { return { ok: true, value: await fn(...args) }; } catch (err) {
+      return {
+        ok: false,
+        error: err.message || String(err),
+        ...(err.code ? { code: err.code } : {}),
+        ...(err.actionUrl ? { actionUrl: err.actionUrl } : {}),
+      };
+    }
   });
 
   handle('data:load', () => store.data);
@@ -444,6 +453,17 @@ function registerIpc() {
 
   handle('agent:status', () => agent.status());
   handle('agent:new', (opts) => agent.newChat({ ...opts, absPath: opts.path ? resolveFile(opts.path) : null }));
+  handle('agent:signIn', async () => {
+    const res = await agyAuth.signIn({ bin: findAgy() });
+    agent.onSignedIn();
+    return res;
+  });
+  handle('agent:cancelSignIn', () => agyAuth.cancelSignIn());
+  handle('agent:signOut', async () => {
+    const res = await agyAuth.signOut({ bin: findAgy() });
+    agent.onSignedOut();
+    return res;
+  });
   handle('ui:zoom', (dir) => setZoom(dir === 'in' ? zoomFactor + ZOOM_STEP : dir === 'out' ? zoomFactor - ZOOM_STEP : 1));
   handle('ui:captureRegion', async (rect) => {
     if (!win || win.isDestroyed()) throw new Error('Janela indisponível.');
@@ -498,6 +518,7 @@ function registerIpc() {
   handle('chats:save', (chat) => chats.save(chat));
   handle('chats:delete', (id) => chats.delete(id));
   handle('agent:prompt', (opts) => agent.prompt(opts));
+  handle('agent:steer', (opts) => agent.steer(opts));
   handle('agent:cancel', (chatId) => agent.cancel(chatId));
   handle('agent:config', (opts) => agent.setConfig(opts));
   handle('agent:close', (chatId) => agent.close(chatId));
@@ -524,7 +545,7 @@ function registerIpc() {
     };
   });
 
-  handle('ai:status', () => ai.status());
+  handle('ai:status', () => agent.status());
   handle('ai:generate', (opts) => ai.generate({ ...opts, absPath: resolveFile(opts.path), model: store.data.settings.aiModel || 'fast' }));
   handle('ai:cancel', (id) => ai.cancel(id));
 
@@ -575,7 +596,16 @@ if (!gotLock) {
     registerProtocol();
     updater = new Updater({ onStatus: (status) => send('update:status', status) });
     chats = new ChatStore(path.join(app.getPath('userData'), 'chats'));
-    agent = new AgentHost({ appRoot: APP_ROOT, isPackaged: app.isPackaged, resourcesPath: process.resourcesPath, dataFile: store.file, send, askRenderer, vault });
+    agent = new AgentHost({
+      appRoot: APP_ROOT,
+      isPackaged: app.isPackaged,
+      resourcesPath: process.resourcesPath,
+      dataFile: store.file,
+      userDataDir: app.getPath('userData'),
+      send,
+      askRenderer,
+      vault,
+    });
     registerIpc();
     buildMenu();
     createWindow();

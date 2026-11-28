@@ -73,9 +73,18 @@ function wireQuote() {
   document.addEventListener('scroll', hideQuoteBtn, true);
 }
 
-// Modelos padrão por configuração (antes da sessão existir, quando ainda não sabemos a lista do agy).
-const DEFAULT_MODEL = { fast: 'gemini-3.8-flash', quality: 'claude-sonnet-4-6' };
-const knownModels = () => { try { return JSON.parse(localStorage.getItem('lumen.agentModels')) || null; } catch { return null; } };
+// Modelos padrão do Google por configuração (antes da sessão existir, quando ainda não sabemos a lista do agy).
+const DEFAULT_MODEL = { fast: 'gemini-3.8-flash', quality: 'gemini-4-neon' };
+const isGoogleModel = (id) => /^(?:google\/)?gemini[-_]/i.test(String(id || '').trim());
+const filterGoogleOptions = (opts) => (Array.isArray(opts) ? opts.map((o) => {
+  if (!o || o.id !== 'model' || !Array.isArray(o.options)) return o;
+  const filtered = o.options.filter((m) => m && isGoogleModel(m.value));
+  if (!filtered.length) return o;
+  const hasCur = filtered.some((m) => m.value === o.currentValue);
+  const fallback = filtered.find((m) => /^gemini-3\.8-flash/i.test(m.value)) || filtered[0];
+  return { ...o, options: filtered, currentValue: hasCur ? o.currentValue : fallback.value };
+}) : []);
+const knownModels = () => { try { return filterGoogleOptions(JSON.parse(localStorage.getItem('lumen.agentModels')) || []); } catch { return []; } };
 
 const TOOL_LABEL = {
   doc_info: 'Vendo o arquivo e a seleção', doc_read: 'Lendo o documento', doc_edit: 'Editando o documento', doc_export_pdf: 'Exportando PDF',
@@ -115,7 +124,7 @@ function consent() {
       title: 'Usar o assistente?',
       width: 440,
       body: [
-        h('p', null, 'O assistente usa o Antigravity CLI (agy) com a sua conta. O que você escrever e o conteúdo do arquivo aberto são enviados ao provedor do modelo escolhido (Google ou Anthropic).'),
+        h('p', null, 'O assistente usa o Antigravity CLI (agy) com a sua conta. O que você escrever e o conteúdo do arquivo aberto são enviados ao provedor do modelo (Google).'),
         h('label', { class: 'row', style: { gap: '8px', marginTop: '10px' } }, remember, h('span', null, 'Não perguntar de novo')),
       ],
       footer: [
@@ -140,10 +149,12 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
   wireQuote();
   const vault = scope === 'vault';
   let chatId = null;
+  let lastSessionId = savedSession || null;
   let started = null; // promessa da sessão
   let running = false;
+  let wasCancelled = false;
   let current = null; // mensagem do assistente sendo escrita
-  let configOptions = knownModels() || [];
+  let configOptions = knownModels();
   const tools = new Map(); // toolCallId → elemento
   let stick = true; // acompanha o fim da lista enquanto o usuário não rolar para cima
   let quotes = []; // citações anexadas à próxima mensagem
@@ -153,25 +164,30 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
   let files = []; // arquivos do vault anexados como contexto (Início)
   if (context) { folders = (context.folders || []).slice(0, 5); files = (context.files || []).slice(0, 12); }
   let replay = ''; // histórico a mandar uma vez, se a sessão antiga não puder ser retomada
+  let queued = null; // { msg, quotes, area } aguardando fim do turno atual
   const turnBots = []; // respostas do assistente na mensagem em andamento (para o histórico)
   const pendingDiffs = new Set(); // revisões de diff abertas (para cancelar no dispose)
 
   const list = h('div', { class: 'chat-list', role: 'log', 'aria-live': 'polite' });
   const input = h('textarea', { class: 'chat-input', rows: 1, placeholder: vault ? activeMode().askPlaceholder : 'Pergunte ou peça uma alteração…', 'aria-label': 'Mensagem para o assistente' });
   const sendBtn = h('button', { class: 'chat-send', title: 'Enviar (↩)', 'aria-label': 'Enviar' }, ico('arrow-up', 15));
+  const steerBtn = h('button', { class: 'chat-send steer', type: 'button', hidden: true, title: 'Enviar durante a resposta (↩)', 'aria-label': 'Enviar durante a resposta' }, ico('arrow-up', 15));
   const ctxChip = h('span', { class: 'chat-ctx muted' });
   const modelSel = h('select', { class: 'chat-model', 'aria-label': 'Modelo', title: 'Modelo' });
-  const thinking = h('div', { class: 'chat-status muted', hidden: true }, h('span', { class: 'chat-dots' }, h('i'), h('i'), h('i')), h('span', null, 'Pensando…'));
+  const thinkingLabel = h('span', null, 'Pensando…');
+  const thinking = h('div', { class: 'chat-status muted', hidden: true }, h('span', { class: 'chat-dots' }, h('i'), h('i'), h('i')), thinkingLabel);
   const menuBtn = h('button', { class: 'icon-btn tiny', title: 'Mais ações', 'aria-label': 'Mais ações do assistente' }, ico('more', 15));
   const chevron = h('button', { class: 'icon-btn tiny insp-chevron', title: 'Recolher', 'aria-label': 'Recolher o assistente', 'aria-expanded': String(!collapsed) }, ico('chevron-down', 13));
 
   const jumpBtn = h('button', { class: 'chat-jump', type: 'button', hidden: true, title: 'Ir para o fim', 'aria-label': 'Ir para o fim da conversa' }, ico('chevron-down', 13), h('span', null, 'Novo conteúdo'));
   const attachBtn = h('button', { class: 'icon-btn tiny', title: vault ? 'Adicionar contexto' : 'Anexar pasta como contexto', 'aria-label': vault ? 'Adicionar contexto' : 'Anexar pasta como contexto' }, ico('plus', 14));
   const chips = h('div', { class: 'chat-chips', hidden: true });
+  const queuedBar = h('div', { class: 'chat-queued', hidden: true });
   const compose = h('div', { class: 'chat-compose' },
+    queuedBar,
     chips,
     input,
-    h('div', { class: 'chat-compose-foot' }, attachBtn, ctxChip, h('span', { class: 'spacer' }), modelSel, sendBtn));
+    h('div', { class: 'chat-compose-foot' }, attachBtn, ctxChip, h('span', { class: 'spacer' }), modelSel, steerBtn, sendBtn));
   const body = h('div', { class: 'chat-body' },
     h('div', { class: 'chat-list-wrap' }, list, jumpBtn), thinking, compose);
   const el = vault
@@ -191,9 +207,10 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
 
   // ----- Modelo -----
   function paintModels() {
-    const model = configOptions.find((o) => o.id === 'model');
+    const filtered = filterGoogleOptions(configOptions);
+    const model = filtered.find((o) => o.id === 'model');
     const wanted = model?.currentValue || DEFAULT_MODEL[state.data.settings.aiModel] || DEFAULT_MODEL.fast;
-    const options = model?.options || [{ value: DEFAULT_MODEL.fast, name: 'Gemini 3.8 Flash' }, { value: DEFAULT_MODEL.quality, name: 'Claude Sonnet 4.6' }];
+    const options = model?.options || [{ value: DEFAULT_MODEL.fast, name: 'Gemini 3.8 Flash' }, { value: DEFAULT_MODEL.quality, name: 'Gemini 4 Neon' }];
     clear(modelSel).append(...options.map((o) => h('option', { value: o.value, selected: o.value === wanted }, o.name.replace(/\s*\(.*\)$/, ''))));
   }
   paintModels();
@@ -387,12 +404,27 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     requestAnimationFrame(toEnd);
   } else emptyState();
 
+  function paintSteerBtn() {
+    steerBtn.hidden = !running || !input.value.trim();
+  }
+  function paintQueued() {
+    queuedBar.hidden = !queued;
+    if (!queued) { clear(queuedBar); return; }
+    const preview = queued.msg.replace(/\s+/g, ' ').slice(0, 70);
+    clear(queuedBar).append(
+      ico('clock', 11),
+      h('span', { class: 'chat-queued-text' }, `Na fila: ${preview}${queued.msg.length > 70 ? '…' : ''}`),
+      h('button', { type: 'button', class: 'icon-btn tiny', title: 'Remover da fila', 'aria-label': 'Remover mensagem da fila', onClick: () => { queued = null; paintQueued(); } }, ico('x', 11)),
+    );
+  }
   function setRunning(on) {
     running = on;
+    if (!on) thinkingLabel.textContent = 'Pensando…';
     thinking.hidden = !on;
     clear(sendBtn).append(ico(on ? 'stop' : 'arrow-up', 15));
     sendBtn.title = on ? 'Parar' : 'Enviar (↩)';
     sendBtn.classList.toggle('stop', on);
+    paintSteerBtn();
   }
 
   // ----- Eventos do agente -----
@@ -401,10 +433,16 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       switch (u.sessionUpdate) {
         case 'agent_message_chunk':
           if (u.content?.type === 'text') { assistantMsg().text += u.content.text; paintCurrent(); }
+          thinkingLabel.textContent = 'Pensando…';
           thinking.hidden = true;
           break;
         case 'agent_thought_chunk':
+          thinkingLabel.textContent = 'Pensando…';
           if (running) thinking.hidden = false;
+          break;
+        case 'lumen_status':
+          thinkingLabel.textContent = u.text || 'Pensando…';
+          if (running) thinking.hidden = !u.text;
           break;
         case 'tool_call':
         case 'tool_call_update': {
@@ -426,11 +464,11 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
           break;
         }
         case 'config_option_update':
-          configOptions = u.configOptions || configOptions;
+          configOptions = filterGoogleOptions(u.configOptions || configOptions);
           paintModels();
           break;
         case 'lumen_blocked':
-          note([ico('lock', 12), h('span', null, 'Bloqueado: o assistente não usa o terminal nem escreve arquivos.')], 'muted');
+          note([ico('lock', 12), h('span', null, 'Bloqueado: o assistente não usa o terminal, agendamentos nem escreve arquivos diretamente.')], 'muted');
           break;
         case 'lumen_zone_blocked':
           note([ico('lock', 12), h('span', null, 'Bloqueado: a atuação está restrita à zona selecionada.')], 'muted');
@@ -438,7 +476,11 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
         case 'lumen_stopped':
           started = null;
           chatId = null;
-          if (running) { setRunning(false); note('O agy foi encerrado. A próxima mensagem começa uma conversa nova.', 'warn'); }
+          if (u.sessionId) { lastSessionId = u.sessionId; savedSession = u.sessionId; }
+          if (running) {
+            setRunning(false);
+            note('O processo do agy foi encerrado. A próxima mensagem tenta retomar a conversa.', 'warn');
+          }
           break;
         default:
       }
@@ -715,92 +757,217 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     const initial = folders.slice();
     const modeId = activeMode().id;
     const fresh = () => api.agent.newChat({ chatId, path, model: modelSel.value, folders: initial, scope, mode: modeId });
-    // Conversa antiga: tenta retomar a sessão do agy; se não der, começa outra e manda o histórico uma vez.
-    const resume = savedSession
-      ? api.agent.resume({ chatId, sessionId: savedSession, model: modelSel.value, scope, mode: modeId }).catch(() => {
-        replay = formatReplay(history);
-        return fresh();
+    const sessionToResume = savedSession || lastSessionId;
+    // Conversa existente: tenta retomar; só recorre a replay + nova sessão se a sessão realmente não existir mais.
+    const resume = sessionToResume
+      ? api.agent.resume({ chatId, sessionId: sessionToResume, model: modelSel.value, scope, mode: modeId }).then((r) => {
+        if (r && r.resumed === false) {
+          replay = formatReplay(history);
+          return fresh();
+        }
+        return r;
       })
       : null;
-    if (savedSession) for (const f of initial) announced.add(f); // a sessão antiga já recebeu estas pastas
+    if (sessionToResume) for (const f of initial) announced.add(f);
     started = (resume || fresh()).then((r) => {
-      if (r.sessionId && r.sessionId !== savedSession) onSession?.(r.sessionId);
+      if (r.sessionId) {
+        if (r.sessionId !== lastSessionId) onSession?.(r.sessionId);
+        lastSessionId = r.sessionId;
+      }
       savedSession = null;
-      configOptions = r.configOptions?.length ? r.configOptions : configOptions;
+      configOptions = r.configOptions?.length ? filterGoogleOptions(r.configOptions) : configOptions;
       try { localStorage.setItem('lumen.agentModels', JSON.stringify(configOptions.filter((o) => o.id === 'model'))); } catch {}
-      for (const f of initial) announced.add(f); // já foram no prompt de sistema
+      for (const f of initial) announced.add(f);
       paintModels();
     });
     started.catch(() => { chats.delete(chatId); started = null; chatId = null; });
     return started;
   }
 
-  async function send(text) {
-    const msg = String(text ?? input.value).trim();
-    if (!msg || running) return;
-    if (!(await consent())) return;
-    if (list.querySelector('.chat-empty')) clear(list);
+  async function buildPromptPayload(msg, usedQuotes, usedArea) {
+    const info = vault ? null : (ctx.docApi?.info?.() || { arquivo: path, tipo: kind });
+    const folderTexts = [];
+    for (const f of folders) {
+      if (announced.has(f)) continue;
+      try { folderTexts.push(await api.agent.folder(f)); announced.add(f); } catch (err) { note(`Pasta "${f}": ${err.message}`, 'warn'); }
+    }
+    const prefix = buildPrefix({
+      info,
+      hasDocTools: Boolean(ctx.docApi),
+      quotes: usedQuotes,
+      folderTexts,
+      files,
+      replay,
+      area: usedArea ? { ...usedArea, hasImage: Boolean(usedArea.image?.data) } : null,
+    });
+    replay = '';
+    const images = usedArea?.image?.data ? [{ data: usedArea.image.data, mimeType: usedArea.image.mimeType || 'image/png' }] : [];
+    return {
+      text: `${prefix}\n\n${msg}`,
+      images,
+      restricted: Boolean(usedArea?.restricted),
+    };
+  }
+
+  function renderDiagnosticNote(diag, retryPayload) {
+    const actions = [];
+    if (diag.actionUrl) {
+      actions.push(h('button', { type: 'button', class: 'btn small primary', onClick: () => api.shell.external(diag.actionUrl) }, 'Abrir verificação'));
+    }
+    if (diag.code === 'auth' && api.agent.signIn) {
+      const signBtn = h('button', {
+        type: 'button',
+        class: 'btn small primary',
+        onClick: async () => {
+          signBtn.disabled = true;
+          signBtn.textContent = 'Entrando…';
+          try {
+            await api.agent.signIn();
+            toast('Conta conectada.', { kind: 'success' });
+            signBtn.replaceWith(h('span', { class: 'muted small' }, 'Conectado'));
+          } catch (e) {
+            signBtn.disabled = false;
+            signBtn.textContent = 'Entrar na conta';
+            toast(e.message, { kind: 'error' });
+          }
+        },
+      }, 'Entrar na conta');
+      actions.push(signBtn);
+    }
+    if (diag.recoverable !== false && retryPayload) {
+      actions.push(h('button', {
+        type: 'button',
+        class: 'link-btn',
+        onClick: () => {
+          if (!running) send(retryPayload.msg, { quotesOverride: retryPayload.quotes, areaOverride: retryPayload.area, skipUserBubble: true });
+        },
+      }, 'Tentar de novo'));
+    }
+    const cls = diag.code === 'verification' || diag.code === 'rate_limit' || diag.code === 'capacity' ? 'warn' : 'error';
+    const noteEl = note([
+      ico('alert', 13),
+      h('span', { class: 'note-msg' }, diag.message),
+      actions.length ? h('div', { class: 'note-actions' }, actions) : '',
+    ], cls);
+    return noteEl;
+  }
+
+  async function trySteerOrQueue() {
+    const msg = input.value.trim();
+    if (!msg || !running) return;
     input.value = '';
     autosize();
+    paintSteerBtn();
     onBeforeSendArea?.();
     const usedQuotes = quotes;
     const usedArea = area ? { ...area } : null;
     quotes = [];
     paintChips();
-    addUser(msg, usedQuotes, usedArea);
-    onRecord?.({ role: 'user', text: msg, quotes: usedQuotes, t: Date.now() });
+    const payload = await buildPromptPayload(msg, usedQuotes, usedArea);
+    try {
+      const r = chatId ? await api.agent.steer({ chatId, ...payload }) : { accepted: false };
+      if (r?.accepted) {
+        current = null;
+        addUser(msg, usedQuotes, usedArea);
+        onRecord?.({ role: 'user', text: msg, quotes: usedQuotes, t: Date.now() });
+        return;
+      }
+    } catch {}
+    queued = { msg, quotes: usedQuotes, area: usedArea };
+    paintQueued();
+  }
+
+  async function send(text, opts = {}) {
+    if (running && text === undefined && !opts.skipUserBubble) {
+      await trySteerOrQueue();
+      return;
+    }
+    const msg = String(text ?? input.value).trim();
+    if (!msg || running) return;
+    if (!(await consent())) return;
+    if (list.querySelector('.chat-empty')) clear(list);
+    if (text === undefined) { input.value = ''; autosize(); }
+    onBeforeSendArea?.();
+    const usedQuotes = opts.quotesOverride ?? quotes;
+    const usedArea = opts.areaOverride !== undefined ? opts.areaOverride : (area ? { ...area } : null);
+    if (!opts.quotesOverride) { quotes = []; paintChips(); }
+    if (!opts.skipUserBubble) {
+      addUser(msg, usedQuotes, usedArea);
+      onRecord?.({ role: 'user', text: msg, quotes: usedQuotes, t: Date.now() });
+    }
     current = null;
     turnBots.length = 0;
+    wasCancelled = false;
     setRunning(true);
+    let discardPartial = false;
+    const retryPayload = { msg, quotes: usedQuotes, area: usedArea };
     try {
       await ensureSession();
-      const info = vault ? null : (ctx.docApi?.info?.() || { arquivo: path, tipo: kind });
-      // Pastas anexadas depois de a sessão existir: a lista de arquivos vai uma vez, junto da mensagem.
-      const folderTexts = [];
-      for (const f of folders) {
-        if (announced.has(f)) continue;
-        try { folderTexts.push(await api.agent.folder(f)); announced.add(f); } catch (err) { note(`Pasta "${f}": ${err.message}`, 'warn'); }
+      const payload = await buildPromptPayload(msg, usedQuotes, usedArea);
+      const res = await api.agent.prompt({ chatId, ...payload });
+      if (res?.stopReason === 'cancelled') {
+        note('Interrompido.', 'muted');
+      } else if (res?.stopReason === 'max_tokens') {
+        note('A resposta foi cortada (limite do modelo).', 'warn');
+      } else if (res?.stopReason === 'error' && res.diagnostic) {
+        discardPartial = Boolean(res.diagnostic.discardPartial);
+        renderDiagnosticNote(res.diagnostic, retryPayload);
+      } else if (res?.mcpWarning) {
+        note([ico('alert', 13), h('span', null, 'As ferramentas do Lumen não responderam a tempo nesta sessão. A próxima mensagem vai reconectar automaticamente.')], 'warn');
       }
-      const prefix = buildPrefix({
-        info,
-        hasDocTools: Boolean(ctx.docApi),
-        quotes: usedQuotes,
-        folderTexts,
-        files,
-        replay,
-        area: usedArea ? { ...usedArea, hasImage: Boolean(usedArea.image?.data) } : null,
-      });
-      replay = '';
-      const images = usedArea?.image?.data ? [{ data: usedArea.image.data, mimeType: usedArea.image.mimeType || 'image/png' }] : [];
-      const res = await api.agent.prompt({
-        chatId,
-        text: `${prefix}\n\n${msg}`,
-        images,
-        restricted: Boolean(usedArea?.restricted),
-      });
-      if (res?.stopReason === 'cancelled') note('Interrompido.', 'muted');
-      else if (res?.stopReason === 'max_tokens') note('A resposta foi cortada (limite do modelo).', 'warn');
     } catch (err) {
-      note(err.message, 'error');
+      discardPartial = true;
+      renderDiagnosticNote({
+        code: err.code || 'unknown',
+        message: err.message,
+        actionUrl: err.actionUrl || null,
+        recoverable: true,
+      }, retryPayload);
     } finally {
       paintCurrent.flush?.();
+      if (discardPartial) {
+        for (const b of turnBots) {
+          if (!b.text.trim()) b.el.remove();
+        }
+        turnBots.length = 0;
+      }
       current = null;
       setRunning(false);
       for (const b of turnBots) if (b.text.trim()) onRecord?.({ role: 'bot', text: b.text, t: Date.now() });
       turnBots.length = 0;
+      if (!wasCancelled && queued) {
+        const next = queued;
+        queued = null;
+        paintQueued();
+        setTimeout(() => { send(next.msg, { quotesOverride: next.quotes, areaOverride: next.area }); }, 0);
+      }
     }
   }
 
   const autosize = () => { input.style.height = 'auto'; input.style.height = `${Math.min(160, input.scrollHeight)}px`; };
-  input.addEventListener('input', autosize);
+  input.addEventListener('input', () => { autosize(); paintSteerBtn(); });
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
-  sendBtn.addEventListener('click', () => { if (running) { if (chatId) api.agent.cancel(chatId); } else send(); });
+  steerBtn.addEventListener('click', () => { if (running) trySteerOrQueue(); });
+  sendBtn.addEventListener('click', () => {
+    if (running) {
+      wasCancelled = true;
+      queued = null;
+      paintQueued();
+      if (chatId) api.agent.cancel(chatId);
+    } else {
+      send();
+    }
+  });
 
   async function reset() {
+    queued = null;
+    paintQueued();
     if (chatId) { api.agent.close(chatId); chats.delete(chatId); }
     chatId = null;
+    lastSessionId = null;
+    savedSession = null;
     started = null;
     tools.clear();
     current = null;

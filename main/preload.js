@@ -2,7 +2,12 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const invoke = async (channel, ...args) => {
   const res = await ipcRenderer.invoke(channel, ...args);
-  if (!res.ok) throw new Error(res.error);
+  if (!res.ok) {
+    const err = new Error(res.error);
+    if (res.code) err.code = res.code;
+    if (res.actionUrl) err.actionUrl = res.actionUrl;
+    throw err;
+  }
   return res.value;
 };
 
@@ -68,11 +73,16 @@ contextBridge.exposeInMainWorld('lumen', {
     resume: (opts) => invoke('agent:resume', opts),
     folder: (rel) => invoke('agent:folder', rel),
     prompt: (opts) => invoke('agent:prompt', opts),
+    steer: (opts) => invoke('agent:steer', opts),
     cancel: (chatId) => invoke('agent:cancel', chatId),
     setConfig: (opts) => invoke('agent:config', opts),
     close: (chatId) => invoke('agent:close', chatId),
+    signIn: () => invoke('agent:signIn'),
+    cancelSignIn: () => invoke('agent:cancelSignIn'),
+    signOut: () => invoke('agent:signOut'),
     info: () => invoke('agent:info'),
     onUpdate: (fn) => ipcRenderer.on('agent:update', (_e, msg) => fn(msg)),
+    onAuthChanged: (fn) => ipcRenderer.on('agent:auth-changed', (_e, st) => fn(st)),
     // Pedidos do main que esperam resposta: o retorno de `fn` (ou a exceção) volta como resposta.
     onRequest: (channel, fn) => ['agent:tool', 'agent:permission'].includes(channel) && ipcRenderer.on(channel, async (_e, msg) => {
       try { ipcRenderer.send('agent:reply', { requestId: msg.requestId, result: await fn(msg) }); } catch (err) { ipcRenderer.send('agent:reply', { requestId: msg.requestId, error: err.message || String(err) }); }

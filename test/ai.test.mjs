@@ -78,7 +78,7 @@ test('opencode: parseOpenCodeOutput junta eventos text e propaga error', () => {
 test('opencode: AI.generate executa opencode run, lista modelos e anexa arquivo binário com -f', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-opencode-test-'));
   const logFile = path.join(dir, 'calls.jsonl');
-  const fakeBin = path.join(dir, 'opencode');
+  const fakeBin = path.join(dir, 'opencode.js');
   fs.writeFileSync(fakeBin, `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);

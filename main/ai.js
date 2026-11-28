@@ -72,25 +72,76 @@ function resolveModel(m, provider = 'agy') {
   return m;
 }
 
-function findBin(name, extraPaths = []) {
-  const candidates = [...extraPaths];
-  for (const dir of (process.env.PATH || '').split(':')) if (dir) candidates.push(path.join(dir, name));
-  return candidates.find((c) => { try { fs.accessSync(c, fs.constants.X_OK); return true; } catch { return false; } }) || null;
+function isExecutableFile(filePath, platform = process.platform) {
+  try {
+    if (!fs.statSync(filePath).isFile()) return false;
+    fs.accessSync(filePath, platform === 'win32' ? fs.constants.F_OK : fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function findBin(name, extraPaths = [], { platform = process.platform, envPath = process.env.PATH || '' } = {}) {
+  const delim = platform === 'win32' ? ';' : ':';
+  const exts = platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
+  const raw = [...extraPaths.filter(Boolean)];
+  for (const dir of String(envPath || '').split(delim)) if (dir) raw.push(path.join(dir, name));
+  const candidates = [];
+  for (const c of raw) {
+    if (platform === 'win32' && !/\.[a-z0-9]+$/i.test(c)) {
+      for (const ext of exts) candidates.push(`${c}${ext}`);
+    } else {
+      candidates.push(c);
+    }
+  }
+  return candidates.find((c) => isExecutableFile(c, platform)) || null;
+}
+
+function buildCliPath(bin, { platform = process.platform, envPath = process.env.PATH || '' } = {}) {
+  const delim = platform === 'win32' ? ';' : ':';
+  const parts = platform === 'win32'
+    ? [bin ? path.dirname(bin) : '', envPath]
+    : [bin ? path.dirname(bin) : '', '/opt/homebrew/bin', '/usr/local/bin', envPath];
+  return [...new Set(parts.filter(Boolean))].join(delim);
+}
+
+function spawnCli(bin, args, opts = {}) {
+  if (process.platform === 'win32') {
+    if (/\.m?js$/i.test(bin)) return spawn(process.execPath, [bin, ...args], opts);
+    if (/\.(cmd|bat)$/i.test(bin)) return spawn(bin, args, { ...opts, shell: true });
+  }
+  return spawn(bin, args, opts);
 }
 
 function findAgy() {
   const home = os.homedir();
-  return findBin('agy', [path.join(home, '.local/bin/agy'), '/opt/homebrew/bin/agy', '/usr/local/bin/agy']);
+  const extra = process.platform === 'win32'
+    ? [
+      path.join(home, '.local', 'bin', 'agy'),
+      process.env.APPDATA && path.join(process.env.APPDATA, 'npm', 'agy'),
+      process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs', 'antigravity', 'agy'),
+    ]
+    : [path.join(home, '.local/bin/agy'), '/opt/homebrew/bin/agy', '/usr/local/bin/agy'];
+  return findBin('agy', extra);
 }
 
 function findOpenCode() {
   const home = os.homedir();
-  return findBin('opencode', [
-    path.join(home, '.opencode/bin/opencode'),
-    path.join(home, '.local/bin/opencode'),
-    '/opt/homebrew/bin/opencode',
-    '/usr/local/bin/opencode',
-  ]);
+  const extra = process.platform === 'win32'
+    ? [
+      path.join(home, '.opencode', 'bin', 'opencode'),
+      path.join(home, '.local', 'bin', 'opencode'),
+      process.env.APPDATA && path.join(process.env.APPDATA, 'npm', 'opencode'),
+      process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'opencode', 'opencode'),
+    ]
+    : [
+      path.join(home, '.opencode/bin/opencode'),
+      path.join(home, '.local/bin/opencode'),
+      '/opt/homebrew/bin/opencode',
+      '/usr/local/bin/opencode',
+    ];
+  return findBin('opencode', extra);
 }
 
 function resolveProvider(preferred = 'auto', { agyBin = findAgy(), opencodeBin = findOpenCode() } = {}) {
@@ -104,11 +155,17 @@ function resolveProvider(preferred = 'auto', { agyBin = findAgy(), opencodeBin =
 function listOpenCodeModels(bin = findOpenCode()) {
   if (!bin) return Promise.resolve([]);
   return new Promise((resolve) => {
-    const env = { ...process.env, PATH: `${path.dirname(bin)}:/opt/homebrew/bin:/usr/local/bin:${process.env.PATH || ''}` };
-    execFile(bin, ['models'], { env, timeout: 10000, maxBuffer: 1024 * 1024 }, (err, stdout) => {
-      if (err) return resolve([]);
+    const env = { ...process.env, PATH: buildCliPath(bin) };
+    const child = spawnCli(bin, ['models'], { env, stdio: ['ignore', 'pipe', 'ignore'] });
+    let stdout = '';
+    const timer = setTimeout(() => { try { child.kill(); } catch {} resolve([]); }, 10000);
+    child.stdout.on('data', (d) => { if (stdout.length < 1024 * 1024) stdout += d; });
+    child.on('error', () => { clearTimeout(timer); resolve([]); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) return resolve([]);
       const list = String(stdout || '')
-        .split('\n')
+        .split(/\r?\n/)
         .map((line) => line.trim())
         .filter((line) => /^[a-z0-9_.-]+\/[a-z0-9_.:-]+$/i.test(line));
       resolve([...new Set(list)]);
@@ -251,9 +308,9 @@ class AI {
 
   #run(id, bin, args, cwd, label = 'agy') {
     return new Promise((resolve, reject) => {
-      const child = spawn(bin, args, {
+      const child = spawnCli(bin, args, {
         cwd,
-        env: { ...process.env, PATH: `${path.dirname(bin)}:/opt/homebrew/bin:/usr/local/bin:${process.env.PATH || ''}` },
+        env: { ...process.env, PATH: buildCliPath(bin) },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       this.running.set(id, child);
@@ -347,4 +404,4 @@ function isUseful(kind, d) {
   return Array.isArray(d.questions) && d.questions.length > 0;
 }
 
-module.exports = { AI, parseResult, parseOpenCodeOutput, resolveModel, resolveProvider, findAgy, findOpenCode, listOpenCodeModels };
+module.exports = { AI, parseResult, parseOpenCodeOutput, resolveModel, resolveProvider, findBin, buildCliPath, spawnCli, findAgy, findOpenCode, listOpenCodeModels };

@@ -71,6 +71,8 @@ jobs:
           name: lumen-windows
           path: |
             dist/*.exe
+            dist/*.exe.blockmap
+            dist/latest.yml
             !dist/*__uninstaller*.exe
 
   publish:

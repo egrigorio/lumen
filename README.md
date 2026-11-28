@@ -2,24 +2,39 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![CI](https://github.com/egrigorio/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/egrigorio/lumen/actions/workflows/ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/egrigorio/lumen?label=Download)](https://github.com/egrigorio/lumen/releases/latest)
 
-All-in-one study desktop app for macOS: organize your course materials, write linked notes, review spaced-repetition flashcards, take quizzes, and track your study progress in one place.
+All-in-one study desktop app for **macOS** and **Windows**: organize your course materials, write linked notes, review spaced-repetition flashcards, take quizzes, and track your study progress in one place.
+
+## Download
+
+Grab the latest pre-built installer from **[GitHub Releases](https://github.com/egrigorio/lumen/releases/latest)**:
+
+| Platform | File | How to install |
+| --- | --- | --- |
+| **macOS** (Apple Silicon) | `Lumen-macOS.zip` | Unzip and drag `Lumen.app` into `/Applications` |
+| **Windows** (Installer) | `Lumen Setup *.exe` | Run the installer and follow the wizard |
+| **Windows** (Portable) | `Lumen *.exe` | Run directly without installing |
+
+> **Unsigned open-source builds:** On first launch, macOS Gatekeeper or Windows SmartScreen may show a warning because the binaries are not code-signed yet. On macOS, right-click `Lumen.app` → **Open**; on Windows, click **More info → Run anyway**.
 
 ## Features
 
 - **Files & Notes**: Browse course folders (each top-level folder is a course), view PDFs, Word documents (`.docx`), presentations (`.pptx`), Typst, Jupyter notebooks, images, videos, audio, and source code; write Markdown notes with `[[wikilinks]]`, LaTeX (`KaTeX`), and backlinks.
 - **Spaced-Repetition Flashcards**: Write cards directly inside notes (`Question :: Answer`, `Q:/A:`, or `==cloze==`), or generate and sync `*.flashcards.json` decks with AI agents.
 - **Quizzes**: Multiple-choice quizzes generated from your study materials or existing flashcards.
-- **AI Agents & Built-in MCP Server**: Includes a zero-dependency stdio MCP server (`mcp/server.js`) so AI agents (Claude Code, Claude Desktop, Cursor, Antigravity CLI, etc.) can read your study vault and create flashcards or quizzes as JSON files that Lumen imports automatically.
+- **AI Agents & Built-in MCP Server**: Includes a zero-dependency stdio MCP server (`mcp/server.js`) so AI agents (Claude Code, Claude Desktop, Cursor, OpenCode, Antigravity CLI, etc.) can read your study vault and create flashcards or quizzes as JSON files that Lumen imports automatically.
 - **ZIP Viewer**: Inspect `.zip` archives directly without extracting them.
 - **Progress Tracking**: XP, levels, daily streaks, automatic study-time tracking, Pomodoro timer, per-course mastery, and weak-spot detection.
 
-## Requirements
+## Building from Source
 
-- **macOS** (primary target platform)
+### Requirements
+
+- **macOS** or **Windows**
 - **Node.js 20+** and `npm`
 
-## Getting Started
+### Run Locally
 
 ```bash
 git clone https://github.com/egrigorio/lumen.git
@@ -36,26 +51,25 @@ On first launch, select your study folder (each top-level subfolder becomes a co
 npm test
 ```
 
-### Build `Lumen.app`
+### Build Packages
 
 ```bash
-npm run dist
+npm run dist      # macOS (generates dist/*/Lumen.app)
+npm run dist:win  # Windows (generates NSIS installer & portable .exe in dist/)
 ```
-
-This generates an unsigned `Lumen.app` bundle inside `dist/`.
 
 ## Keyboard Shortcuts
 
-| Shortcut | Action |
-| --- | --- |
-| `⌘P` / `⌘K` | Quick-open file |
-| `⌘⇧F` | Full-text search across notes |
-| `⌘N` / `⌘⇧N` | New note / new flashcard |
-| `⌘R` | Review due flashcards |
-| `⌘E` | Toggle note read/edit mode |
-| `⌘1`–`⌘4` | Home, Flashcards, Quizzes, Progress |
-| `⌘\` / `⌥⌘I` | Toggle sidebar / inspector |
-| `Space`, `1`–`4` | Reveal answer and rate card during review |
+| macOS | Windows | Action |
+| --- | --- | --- |
+| `⌘P` / `⌘K` | `Ctrl+P` / `Ctrl+K` | Quick-open file |
+| `⌘⇧F` | `Ctrl+Shift+F` | Full-text search across notes |
+| `⌘N` / `⌘⇧N` | `Ctrl+N` / `Ctrl+Shift+N` | New note / new flashcard |
+| `⌘R` | `Ctrl+R` | Review due flashcards |
+| `⌘E` | `Ctrl+E` | Toggle note read/edit mode |
+| `⌘1`–`⌘4` | `Ctrl+1`–`Ctrl+4` | Home, Flashcards, Quizzes, Progress |
+| `⌘\` / `⌥⌘I` | `Ctrl+\` / `Ctrl+Alt+I` | Toggle sidebar / inspector |
+| `Space`, `1`–`4` | `Space`, `1`–`4` | Reveal answer and rate card during review |
 
 ## Architecture & Conventions
 

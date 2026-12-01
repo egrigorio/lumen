@@ -13,12 +13,14 @@ const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
 const WEB_TOOLS = [
   {
     name: 'web_browse',
-    description: 'Abre uma URL (http/https) usando a sessão autenticada do Lumen e retorna o título, texto da página e links de materiais encontrados (PDFs, slides, documentos, páginas). Se o site exigir login (SSO/2FA/usuário), abre automaticamente a janela segura de login para o usuário entrar.',
+    description: 'Abre uma URL (http/https) usando a sessão autenticada do Lumen (suporta SPAs e Shadow DOM) e retorna o título, texto da página, links e botões/cartões clicáveis. Se o site exigir login (SSO/Keycloak/2FA), abre automaticamente a janela segura de login. Use `clickText` para clicar em um curso, módulo ou botão sem href.',
     inputSchema: {
       type: 'object',
       required: ['url'],
       properties: {
         url: { type: 'string', description: 'URL completa (http:// ou https://) da página ou portal.' },
+        clickText: { type: 'string', description: 'Opcional: texto exato ou parcial de um botão/cartão/aba para clicar após abrir a página (ex.: "Internet Networks", "Course Resources").' },
+        waitMs: { type: 'number', description: 'Opcional: tempo extra em ms para aguardar carregamento dinâmico (padrão automático).' },
       },
     },
   },
@@ -215,8 +217,8 @@ class WebScraper {
     };
   }
 
-  async #loadPage(url) {
-    if (this.loadPageFn) return this.loadPageFn(url);
+  async #loadPage(url, opts = {}) {
+    if (this.loadPageFn) return this.loadPageFn(url, opts);
     return this.#defaultLoadPage(url);
   }
 
@@ -237,9 +239,19 @@ class WebScraper {
     };
   }
 
-  async browse({ url }) {
+  async browse({ url, clickText = '', waitMs = 0 }) {
     const targetUrl = validateHttpUrl(url);
-    let page = await this.#loadPage(targetUrl);
+    const loadOpts = { clickText: String(clickText || '').trim(), waitMs: Number(waitMs) || 0 };
+    let page;
+    try {
+      page = await this.#loadPage(targetUrl, loadOpts);
+    } catch (err) {
+      if (/ERR_ABORTED|-3\b/i.test(String(err?.message || ''))) {
+        page = { status: 401, url: targetUrl, finalUrl: err.url || targetUrl, title: '', text: '', links: [], buttons: [], hasPasswordInput: true };
+      } else {
+        throw err;
+      }
+    }
 
     if (isAuthRequiredResponse({
       status: page.status,
@@ -257,7 +269,7 @@ class WebScraper {
         throw new Error('Autenticação necessária no portal, mas o login não foi concluído pelo usuário.');
       }
       this.webAuth?.markAuthenticated(auth.finalUrl || targetUrl, auth.title || '');
-      page = await this.#loadPage(targetUrl);
+      page = await this.#loadPage(targetUrl, loadOpts);
       if (isAuthRequiredResponse({
         status: page.status,
         url: targetUrl,
@@ -276,6 +288,7 @@ class WebScraper {
       title: String(page.title || '').slice(0, 300),
       text: String(page.text || '').slice(0, MAX_TEXT_CHARS),
       links: Array.isArray(page.links) ? page.links.slice(0, MAX_LINKS) : [],
+      buttons: Array.isArray(page.buttons) ? page.buttons.slice(0, 60) : [],
     };
   }
 

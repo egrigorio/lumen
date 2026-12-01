@@ -14,6 +14,7 @@ const { AgentHost } = require('./agent');
 const { AgyAuthStore } = require('./agy-auth');
 const { WebAuthStore, isAuthRequiredResponse, normalizeOrigin } = require('./web-auth');
 const { WebScraper, WEB_PARTITION, uniqueDestPath } = require('./web-scraper');
+const { WebTabManager } = require('./web-tabs');
 const mcpInstaller = require('./mcp-installer');
 const { seedExampleSpaces } = require('./examples');
 const { askLumenHelp } = require('./help-agent');
@@ -43,6 +44,7 @@ let updater = null;
 let store = null;
 let agyAuth = null;
 let webAuth = null;
+let webTabs = null;
 let webScraper = null;
 const vault = new Vault();
 const ai = new AI({ getApiKey: () => agyAuth?.getApiKey?.() || null });
@@ -1081,9 +1083,18 @@ if (!gotLock) {
     store.load();
     agyAuth = new AgyAuthStore({ userData: app.getPath('userData') });
     webAuth = new WebAuthStore({ userData: app.getPath('userData') });
+    webTabs = new WebTabManager({
+      vault,
+      webAuth,
+      getMainWindow: () => win,
+      getSession: () => session.fromPartition(WEB_PARTITION),
+      uniqueDestPath,
+      onVaultChanged: (paths) => send('vault:changed', paths),
+    });
     webScraper = new WebScraper({
       vault,
       webAuth,
+      webTabs,
       getSession: () => session.fromPartition(WEB_PARTITION),
       loadPageFn: loadWebPageInSession,
       openLoginWindowFn: openWebLoginWindow,
@@ -1128,5 +1139,5 @@ if (!gotLock) {
   });
 }
 
-app.on('before-quit', () => { if (store) store.flushSync(); agent?.dispose(); });
+app.on('before-quit', () => { if (store) store.flushSync(); webTabs?.dispose(); agent?.dispose(); });
 app.on('window-all-closed', () => app.quit());

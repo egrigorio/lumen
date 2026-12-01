@@ -91,6 +91,8 @@ const TOOL_LABEL = {
   lumen_overview: 'Consultando a pasta de estudo', lumen_list_files: 'Listando arquivos', lumen_read_file: 'Lendo um material',
   lumen_search: 'Buscando nas notas', lumen_list_study_sets: 'Vendo os conjuntos de estudo',
   lumen_create_flashcards: 'Criando flashcards', lumen_create_quiz: 'Criando quiz', lumen_write_note: 'Salvando nota Markdown',
+  web_open: 'Abrindo página na aba do portal', web_snapshot: 'Lendo conteúdo da página', web_act: 'Interagindo com a página',
+  web_run_script: 'Extraindo conteúdo do módulo', web_close: 'Fechando aba do portal',
   web_browse: 'Consultando portal na web', web_download: 'Baixando material para a pasta', web_login: 'Abrindo janela de login do portal',
 };
 function toolLabel(call) {

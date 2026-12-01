@@ -12,8 +12,79 @@ const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
 
 const WEB_TOOLS = [
   {
+    name: 'web_open',
+    description: 'Abre ou navega uma aba viva persistente (com CDP, suporte a Shadow DOM, iframes e SSO/2FA automático) e retorna `tabId` + snapshot inicial com referências (`e1`, `e2`...).',
+    inputSchema: {
+      type: 'object',
+      required: ['url'],
+      properties: {
+        url: { type: 'string', description: 'URL completa (http:// ou https://) da página ou portal.' },
+      },
+    },
+  },
+  {
+    name: 'web_snapshot',
+    description: 'Lê o snapshot atual de uma aba viva (`tabId`), atravessando Shadow DOM e iframes, retornando texto visível e elementos acionáveis com `ref` (`e1`, `e2`...).',
+    inputSchema: {
+      type: 'object',
+      required: ['tabId'],
+      properties: {
+        tabId: { type: 'string', description: 'ID da aba retornado por web_open.' },
+      },
+    },
+  },
+  {
+    name: 'web_act',
+    description: 'Executa uma ação real via CDP na aba viva (`click`, `type`, `press`, `scroll`, `navigate`, `back`, `wait_for`). Se um clique iniciar um download, captura e salva automaticamente em `targetDir` no espaço ativo.',
+    inputSchema: {
+      type: 'object',
+      required: ['tabId', 'action'],
+      properties: {
+        tabId: { type: 'string', description: 'ID da aba viva.' },
+        action: { type: 'string', enum: ['click', 'type', 'press', 'scroll', 'navigate', 'back', 'wait_for'], description: 'Ação a executar.' },
+        ref: { type: 'string', description: 'Referência do elemento (ex.: "e12") obtida em web_open/web_snapshot.' },
+        text: { type: 'string', description: 'Texto do elemento (alternativa ao `ref`) ou texto para `wait_for`.' },
+        selector: { type: 'string', description: 'Dica de seletor/id (alternativa ao `ref`).' },
+        value: { type: 'string', description: 'Texto a digitar quando `action` for `type`.' },
+        key: { type: 'string', description: 'Tecla para `press` (ex.: "Enter", "Escape").' },
+        url: { type: 'string', description: 'URL de destino quando `action` for `navigate`.' },
+        direction: { type: 'string', enum: ['down', 'up'], description: 'Direção para `scroll`.' },
+        ms: { type: 'number', description: 'Tempo em ms para `wait_for`.' },
+        targetDir: { type: 'string', description: 'Pasta relativa no espaço ativo para salvar caso o clique dispare download.' },
+        filename: { type: 'string', description: 'Nome de arquivo opcional caso o clique dispare download.' },
+        overwrite: { type: 'boolean', description: 'Substituir arquivo existente no download.' },
+      },
+    },
+  },
+  {
+    name: 'web_run_script',
+    description: 'Executa um script JavaScript assíncrono controlado na aba viva (`tabId`) em 1 única chamada (ex.: percorrer subseções clicando em Next e coletando textos). Disponibiliza `page.snapshot()`, `page.click(refOuTexto)`, `page.type(refOuTexto, valor)`, `page.press(tecla)`, `page.scroll(dir)`, `page.waitFor(textoOuMs)`, `page.sleep(ms)`.',
+    inputSchema: {
+      type: 'object',
+      required: ['tabId', 'script'],
+      properties: {
+        tabId: { type: 'string', description: 'ID da aba viva.' },
+        script: { type: 'string', description: 'Corpo async JS usando `page.*` e `return resultado;`.' },
+        targetDir: { type: 'string', description: 'Pasta relativa no espaço ativo caso cliques no script disparem downloads.' },
+        maxSteps: { type: 'number', description: 'Limite de passos (padrão 25, máximo 50).' },
+        timeoutMs: { type: 'number', description: 'Timeout em ms (padrão 45000, máximo 90000).' },
+      },
+    },
+  },
+  {
+    name: 'web_close',
+    description: 'Fecha uma aba viva (`tabId`) quando terminar de usar.',
+    inputSchema: {
+      type: 'object',
+      required: ['tabId'],
+      properties: {
+        tabId: { type: 'string', description: 'ID da aba viva para fechar.' },
+      },
+    },
+  },
+  {
     name: 'web_browse',
-    description: 'Abre uma URL (http/https) usando a sessão autenticada do Lumen (suporta SPAs e Shadow DOM) e retorna o título, texto da página, links e botões/cartões clicáveis. Se o site exigir login (SSO/Keycloak/2FA), abre automaticamente a janela segura de login. Use `clickText` ou `clickSteps` (com `collectSteps: true`) para navegar e extrair subseções dinâmicas de um módulo.',
+    description: 'Atalho único para abrir uma URL e extrair texto/links/botões (para fluxos interativos em SPAs/iframes, prefira web_open + web_snapshot + web_act/web_run_script).',
     inputSchema: {
       type: 'object',
       required: ['url'],
@@ -23,37 +94,39 @@ const WEB_TOOLS = [
         clickSteps: {
           type: 'array',
           items: { type: 'string' },
-          description: 'Opcional: sequência de textos de botões/subseções para clicar em ordem na mesma página carregada (ex.: ["1.1 Network", "Next"]).',
+          description: 'Opcional: sequência de textos de botões/subseções para clicar em ordem.',
         },
-        collectSteps: { type: 'boolean', description: 'Se verdadeiro junto com clickSteps, coleta o texto e links de cada etapa em `sections`.' },
-        scrollToBottom: { type: 'boolean', description: 'Se verdadeiro, rola a página até o fim para carregar conteúdo lazy-load.' },
-        waitMs: { type: 'number', description: 'Opcional: tempo extra em ms para aguardar carregamento dinâmico.' },
+        collectSteps: { type: 'boolean', description: 'Se verdadeiro junto com clickSteps, coleta texto e links de cada etapa em `sections`.' },
+        scrollToBottom: { type: 'boolean', description: 'Se verdadeiro, rola a página até o fim.' },
+        waitMs: { type: 'number', description: 'Opcional: tempo extra em ms.' },
       },
     },
   },
   {
     name: 'web_download',
-    description: 'Baixa um arquivo ou material (PDF, PPTX, DOCX, ZIP, PKT, etc.) de uma URL autenticada ou via clique JS na página (`pageUrl` + `clickText`) usando a sessão do Electron, salvando diretamente na pasta do espaço ativo no Lumen.',
+    description: 'Baixa um arquivo ou material (PDF, PPTX, DOCX, ZIP, PKT, etc.) de uma URL autenticada ou via clique JS (`tabId` ou `pageUrl` + `clickText`) salvando diretamente na pasta do espaço ativo no Lumen.',
     inputSchema: {
       type: 'object',
       properties: {
-        url: { type: 'string', description: 'URL do arquivo para baixar (obrigatória se não informar pageUrl + clickText).' },
+        url: { type: 'string', description: 'URL do arquivo para baixar (obrigatória se não informar tabId/pageUrl + clickText).' },
+        tabId: { type: 'string', description: 'Opcional: ID de uma aba viva já aberta e logada para disparar o download.' },
         pageUrl: { type: 'string', description: 'Opcional: URL da página onde está o botão/link JS que dispara o download.' },
-        clickText: { type: 'string', description: 'Opcional: texto do botão/item na página (`pageUrl` ou `url`) que dispara o download via JavaScript (ex.: "Additional Materials").' },
+        clickText: { type: 'string', description: 'Opcional: texto do botão/item que dispara o download via JavaScript.' },
         targetDir: { type: 'string', description: 'Pasta relativa dentro do espaço ativo (ex.: "Internet Networks"). Criada automaticamente se não existir.' },
-        filename: { type: 'string', description: 'Nome de arquivo desejado (opcional; se omitido, usa o nome do servidor/URL).' },
+        filename: { type: 'string', description: 'Nome de arquivo desejado (opcional).' },
         overwrite: { type: 'boolean', description: 'Se verdadeiro, substitui arquivo existente com o mesmo nome.' },
       },
     },
   },
   {
     name: 'web_login',
-    description: 'Abre a janela segura de login do Lumen (sessão persistente com suporte a SSO e 2FA) para o usuário entrar em um portal antes de buscar ou baixar materiais.',
+    description: 'Abre a janela segura de login do Lumen (sessão persistente com suporte a SSO e 2FA, reusando a mesma aba viva se `tabId` for informado).',
     inputSchema: {
       type: 'object',
       required: ['url'],
       properties: {
         url: { type: 'string', description: 'URL do portal onde o usuário deve fazer login.' },
+        tabId: { type: 'string', description: 'Opcional: aba viva existente para exibir ao usuário.' },
       },
     },
   },
@@ -181,6 +254,7 @@ class WebScraper {
   constructor({
     vault,
     webAuth = null,
+    webTabs = null,
     getSession = null,
     fetchFn = null,
     loadPageFn = null,
@@ -190,6 +264,7 @@ class WebScraper {
   } = {}) {
     this.vault = vault;
     this.webAuth = webAuth;
+    this.webTabs = webTabs;
     this.getSession = getSession;
     this.fetchFn = fetchFn;
     this.loadPageFn = loadPageFn;
@@ -245,7 +320,8 @@ class WebScraper {
     return this.#defaultLoadPage(url);
   }
 
-  async login({ url }) {
+  async login({ url, tabId } = {}) {
+    if (this.webTabs) return this.webTabs.login({ url, tabId });
     const targetUrl = validateHttpUrl(url);
     if (!this.openLoginWindowFn) {
       throw new Error('Janela de login interativa indisponível neste ambiente.');
@@ -260,6 +336,31 @@ class WebScraper {
       authenticated: true,
       portal: originInfo?.origin || normalizeOrigin(targetUrl),
     };
+  }
+
+  openTab(opts) {
+    if (!this.webTabs) throw new Error('Gerenciador de abas vivas indisponível.');
+    return this.webTabs.open(opts);
+  }
+
+  snapshotTab(opts) {
+    if (!this.webTabs) throw new Error('Gerenciador de abas vivas indisponível.');
+    return this.webTabs.snapshot(opts);
+  }
+
+  actTab(opts) {
+    if (!this.webTabs) throw new Error('Gerenciador de abas vivas indisponível.');
+    return this.webTabs.act(opts);
+  }
+
+  runScriptTab(opts) {
+    if (!this.webTabs) throw new Error('Gerenciador de abas vivas indisponível.');
+    return this.webTabs.runScript(opts);
+  }
+
+  closeTab(opts) {
+    if (!this.webTabs) throw new Error('Gerenciador de abas vivas indisponível.');
+    return this.webTabs.close(opts?.tabId);
   }
 
   async browse({ url, clickText = '', clickSteps = [], collectSteps = false, scrollToBottom = false, waitMs = 0 }) {
@@ -357,8 +458,13 @@ class WebScraper {
     };
   }
 
-  async download({ url = '', pageUrl = '', clickText = '', targetDir = '', filename = '', overwrite = false }) {
+  async download({ url = '', tabId = '', pageUrl = '', clickText = '', targetDir = '', filename = '', overwrite = false }) {
     const cleanClick = String(clickText || '').trim();
+    if (tabId && cleanClick && this.webTabs) {
+      const res = await this.webTabs.act({ tabId, action: 'click', text: cleanClick, targetDir, filename, overwrite });
+      if (res?.downloaded) return { ok: true, ...res.downloaded };
+      throw new Error(`O clique em "${cleanClick}" na aba ${tabId} não iniciou um download.`);
+    }
     const targetUrl = url ? validateHttpUrl(url) : (pageUrl ? validateHttpUrl(pageUrl) : '');
     if (!targetUrl) {
       throw new Error('Informe `url` ou `pageUrl` + `clickText` para baixar o material.');

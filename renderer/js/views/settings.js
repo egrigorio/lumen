@@ -674,6 +674,44 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
           }),
         },
         {
+          title: 'Portais conectados (Web)',
+          desc: 'Sessões salvas de sites educacionais (como Cisco NetAcad) usadas pelo assistente para baixar materiais.',
+          keywords: 'portal web netacad login sessao cookies baixar materiais scrape',
+          render: () => {
+            const box = h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Carregando…'));
+            const load = () => {
+              api.web?.status?.().then((list) => {
+                if (!box.isConnected) return;
+                clear(box);
+                if (!Array.isArray(list) || !list.length) {
+                  box.append(h('span', { class: 'muted small' }, 'Nenhum portal conectado'));
+                  return;
+                }
+                for (const item of list) {
+                  box.append(h('button', {
+                    type: 'button',
+                    class: 'btn small',
+                    title: `Desconectar ${item.origin}`,
+                    onClick: async () => {
+                      await api.web.disconnect(item.origin);
+                      toast(`Sessão de ${item.label} encerrada.`);
+                      load();
+                    },
+                  }, `${item.label} ×`));
+                }
+              }).catch(() => {
+                if (box.isConnected) clear(box).append(h('span', { class: 'muted small' }, 'Indisponível'));
+              });
+            };
+            load();
+            return settingRow({
+              title: 'Portais web conectados',
+              desc: 'Quando o assistente busca materiais em um site autenticado, a sessão (SSO/2FA) fica salva com segurança aqui.',
+              control: box,
+            });
+          },
+        },
+        {
           title: 'Outros agentes (MCP)',
           desc: 'Ligue o Claude Code, o Cursor ou outro agente à sua pasta de estudo.',
           keywords: 'mcp agente claude code cursor servidor externo',

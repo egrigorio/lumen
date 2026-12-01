@@ -91,6 +91,7 @@ const TOOL_LABEL = {
   lumen_overview: 'Consultando a pasta de estudo', lumen_list_files: 'Listando arquivos', lumen_read_file: 'Lendo um material',
   lumen_search: 'Buscando nas notas', lumen_list_study_sets: 'Vendo os conjuntos de estudo',
   lumen_create_flashcards: 'Criando flashcards', lumen_create_quiz: 'Criando quiz',
+  web_browse: 'Consultando portal na web', web_download: 'Baixando material para a pasta', web_login: 'Abrindo janela de login do portal',
 };
 function toolLabel(call) {
   const name = String(call.name || '').replace(/^mcp_+lumen_doc_+|^mcp_+lumen_+/, '');

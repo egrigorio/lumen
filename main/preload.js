@@ -101,6 +101,11 @@ contextBridge.exposeInMainWorld('lumen', {
     generate: (opts) => invoke('ai:generate', opts),
     cancel: (id) => invoke('ai:cancel', id),
   },
+  web: {
+    status: () => invoke('web:status'),
+    login: (url) => invoke('web:login', { url }),
+    disconnect: (origin) => invoke('web:disconnect', origin),
+  },
   system: {
     activity: () => invoke('system:activity'),
     pathForFile: (file) => webUtils.getPathForFile(file),

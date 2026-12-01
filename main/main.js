@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, powerMonitor, protocol, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, nativeTheme, powerMonitor, protocol, session, shell } = require('electron');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const path = require('node:path');
@@ -12,6 +12,8 @@ const docxFiles = require('./docx');
 const pptxFiles = require('./pptx');
 const { AgentHost } = require('./agent');
 const { AgyAuthStore } = require('./agy-auth');
+const { WebAuthStore, isAuthRequiredResponse, normalizeOrigin } = require('./web-auth');
+const { WebScraper, WEB_PARTITION } = require('./web-scraper');
 const mcpInstaller = require('./mcp-installer');
 const { seedExampleSpaces } = require('./examples');
 const { askLumenHelp } = require('./help-agent');
@@ -40,6 +42,8 @@ let win = null;
 let updater = null;
 let store = null;
 let agyAuth = null;
+let webAuth = null;
+let webScraper = null;
 const vault = new Vault();
 const ai = new AI({ getApiKey: () => agyAuth?.getApiKey?.() || null });
 let agent = null;
@@ -629,6 +633,134 @@ function registerIpc() {
   }));
 
   handle('app:helpAsk', (payload) => askLumenHelp({ ...(payload || {}), ai, settings: store.data.settings }));
+
+  handle('web:status', () => (webAuth ? webAuth.getPublicStatus() : []));
+  handle('web:login', ({ url } = {}) => {
+    if (!webScraper) throw new Error('Web scraper indisponível.');
+    return webScraper.login({ url });
+  });
+  handle('web:disconnect', async (origin) => {
+    const norm = normalizeOrigin(origin) || String(origin || '').trim();
+    if (!norm) return { ok: false };
+    try {
+      const ses = session.fromPartition(WEB_PARTITION);
+      await ses.clearStorageData({ origin: norm });
+    } catch {}
+    webAuth?.clearOrigin(norm);
+    return { ok: true };
+  });
+}
+
+async function loadWebPageInSession(url) {
+  const loader = new BrowserWindow({
+    show: false,
+    width: 1200,
+    height: 800,
+    webPreferences: {
+      partition: WEB_PARTITION,
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+  });
+  let status = 200;
+  try {
+    loader.webContents.on('did-navigate', (_e, _u, httpResponseCode) => {
+      if (httpResponseCode) status = httpResponseCode;
+    });
+    await loader.loadURL(url);
+    await new Promise((r) => setTimeout(r, 700));
+    const finalUrl = loader.webContents.getURL() || url;
+    const title = loader.webContents.getTitle() || finalUrl;
+    const data = await loader.webContents.executeJavaScript(`(() => {
+      const hasPasswordInput = Boolean(document.querySelector('input[type="password"]'));
+      const text = (document.body?.innerText || '').slice(0, 25000);
+      const links = [];
+      const seen = new Set();
+      const pushLink = (rawHref, label) => {
+        if (!rawHref || links.length >= 150) return;
+        let abs = '';
+        try { abs = new URL(rawHref, location.href).href; } catch { return; }
+        if (!/^https?:\\/\\//i.test(abs) || seen.has(abs)) return;
+        seen.add(abs);
+        const clean = abs.split('#')[0].split('?')[0].toLowerCase();
+        const m = clean.match(/\\.([a-z0-9]{1,8})$/);
+        const ext = m ? m[1] : '';
+        const kind = ['pdf','pptx','ppt','docx','doc','xlsx','zip','md','txt','ipynb','csv'].includes(ext)
+          ? ext
+          : (/pdf/i.test(label || '') ? 'pdf' : 'page');
+        links.push({ text: String(label || '').replace(/\\s+/g, ' ').trim().slice(0, 140) || abs, url: abs, kind });
+      };
+      for (const a of document.querySelectorAll('a[href]')) pushLink(a.getAttribute('href'), a.innerText || a.getAttribute('title') || a.getAttribute('aria-label'));
+      for (const el of document.querySelectorAll('iframe[src], embed[src], object[data]')) pushLink(el.getAttribute('src') || el.getAttribute('data'), el.getAttribute('title') || 'Material incorporado');
+      return { hasPasswordInput, text, links };
+    })()`);
+    return { status, url, finalUrl, title, ...data };
+  } finally {
+    if (!loader.isDestroyed()) loader.destroy();
+  }
+}
+
+function openWebLoginWindow(targetUrl) {
+  return new Promise((resolve) => {
+    const authWin = new BrowserWindow({
+      width: 980,
+      height: 740,
+      parent: win && !win.isDestroyed() ? win : undefined,
+      title: 'Entrar no portal — Feche esta janela após concluir o login',
+      autoHideMenuBar: true,
+      webPreferences: {
+        partition: WEB_PARTITION,
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+      },
+    });
+    const targetOrigin = normalizeOrigin(targetUrl);
+    let lastUrl = targetUrl;
+    let lastTitle = '';
+    let visitedLogin = false;
+    let settled = false;
+
+    const finish = async (authenticated) => {
+      if (settled) return;
+      settled = true;
+      resolve({ authenticated, finalUrl: lastUrl, title: lastTitle });
+    };
+
+    authWin.webContents.on('did-navigate', (_e, navUrl) => {
+      lastUrl = navUrl || lastUrl;
+      lastTitle = authWin.webContents.getTitle() || lastTitle;
+      if (isAuthRequiredResponse({ url: targetUrl, finalUrl: lastUrl, title: lastTitle })) {
+        visitedLogin = true;
+      }
+    });
+
+    authWin.webContents.on('did-finish-load', async () => {
+      lastUrl = authWin.webContents.getURL() || lastUrl;
+      lastTitle = authWin.webContents.getTitle() || lastTitle;
+      if (visitedLogin && targetOrigin && normalizeOrigin(lastUrl) === targetOrigin) {
+        try {
+          const hasPass = await authWin.webContents.executeJavaScript(`Boolean(document.querySelector('input[type="password"]'))`);
+          if (!hasPass && !isAuthRequiredResponse({ url: targetUrl, finalUrl: lastUrl, title: lastTitle })) {
+            authWin.close();
+          }
+        } catch {}
+      }
+    });
+
+    authWin.on('closed', async () => {
+      let hasCookies = false;
+      try {
+        const cookies = await session.fromPartition(WEB_PARTITION).cookies.get({ url: targetUrl });
+        hasCookies = Array.isArray(cookies) && cookies.length > 0;
+      } catch {}
+      const stillLogin = isAuthRequiredResponse({ url: targetUrl, finalUrl: lastUrl, title: lastTitle });
+      finish(Boolean(hasCookies || (visitedLogin && !stillLogin)));
+    });
+
+    authWin.loadURL(targetUrl).catch(() => finish(false));
+  });
 }
 
 app.setName('Lumen');
@@ -664,6 +796,15 @@ if (!gotLock) {
     store = new Store(app.getPath('userData'));
     store.load();
     agyAuth = new AgyAuthStore({ userData: app.getPath('userData') });
+    webAuth = new WebAuthStore({ userData: app.getPath('userData') });
+    webScraper = new WebScraper({
+      vault,
+      webAuth,
+      getSession: () => session.fromPartition(WEB_PARTITION),
+      loadPageFn: loadWebPageInSession,
+      openLoginWindowFn: openWebLoginWindow,
+      onVaultChanged: (paths) => send('vault:changed', paths),
+    });
     if (seedExampleSpaces({ userDataDir: app.getPath('userData'), data: store.data })) store.flush();
     loadZoom();
     const theme = store.data.settings.theme;
@@ -690,6 +831,7 @@ if (!gotLock) {
       askRenderer,
       vault,
       agyAuth,
+      webScraper,
       getProvider: () => store.data.settings.aiProvider || 'auto',
     });
     registerIpc();

@@ -8,7 +8,7 @@ function getSafeStorage() {
   try { return require('electron').safeStorage; } catch { return null; }
 }
 
-const AUTH_URL_RE = /(\/login|\/signin|\/sign-in|\/auth|\/oauth|\/saml|\/sso|id\.cisco\.com|login\.microsoftonline\.com|accounts\.google\.com)/i;
+const AUTH_URL_RE = /(\/login|\/signin|\/sign-in|\/auth|\/oauth|\/saml|\/sso|\/realms\/|keycloak|prompt=none|oauth2\/authorize|\/\/(auth|login|sso|id)\.|id\.cisco\.com|login\.microsoftonline\.com|accounts\.google\.com)/i;
 const AUTH_TEXT_RE = /(sign in to your account|entrar na sua conta|faça login|fazer login|log in to continue|authentication required|session expired|sessão expirada|acesso negado)/i;
 
 function normalizeOrigin(rawUrl) {

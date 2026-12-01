@@ -83,12 +83,55 @@ test('WebAuthStore sem safeStorage mantém credenciais só em memória e nunca g
   }
 });
 
-test('isAuthRequiredResponse detecta 401/403, redirect de SSO e formulário de senha', () => {
+test('isAuthRequiredResponse detecta 401/403, redirect de SSO, Keycloak e formulário de senha', () => {
   assert.equal(isAuthRequiredResponse({ status: 401 }), true);
   assert.equal(isAuthRequiredResponse({ status: 403 }), true);
   assert.equal(isAuthRequiredResponse({ url: 'https://www.netacad.com/course', finalUrl: 'https://id.cisco.com/oauth2/authorize' }), true);
+  assert.equal(isAuthRequiredResponse({ url: 'https://www.netacad.com/dashboard', finalUrl: 'https://auth.netacad.com/realms/netacad/protocol/openid-connect/auth?prompt=none' }), true);
   assert.equal(isAuthRequiredResponse({ status: 200, hasPasswordInput: true }), true);
   assert.equal(isAuthRequiredResponse({ status: 200, url: 'https://www.netacad.com/course', finalUrl: 'https://www.netacad.com/course', title: 'CCNA 1', bodyText: 'Conteúdo do módulo' }), false);
+});
+
+test('WebScraper: browse trata ERR_ABORTED de redirect SSO, abre login e repassa clickText', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-scraper-aborted-'));
+  const vault = new Vault();
+  let loggedIn = false;
+  let passedClickText = '';
+  try {
+    vault.configure({ root: dir });
+    const scraper = new WebScraper({
+      vault,
+      loadPageFn: async (url, opts) => {
+        passedClickText = opts?.clickText || '';
+        if (!loggedIn) {
+          const err = new Error('ERR_ABORTED (-3) loading auth.netacad.com');
+          err.url = 'https://auth.netacad.com/realms/netacad';
+          throw err;
+        }
+        return {
+          status: 200,
+          url,
+          finalUrl: url,
+          title: 'Dashboard',
+          text: 'Curso Internet Networks',
+          links: [],
+          buttons: [{ text: 'Internet Networks' }],
+          hasPasswordInput: false,
+        };
+      },
+      openLoginWindowFn: async (url) => {
+        loggedIn = true;
+        return { authenticated: true, finalUrl: url, title: 'Dashboard' };
+      },
+    });
+    const res = await scraper.browse({ url: 'https://www.netacad.com/dashboard', clickText: 'Internet Networks' });
+    assert.equal(passedClickText, 'Internet Networks');
+    assert.equal(res.buttons[0].text, 'Internet Networks');
+  } finally {
+    vault.watcher?.close();
+    clearTimeout(vault.debounce);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('WebScraper: browse abre janela de login quando necessário, re-tenta e extrai links', async () => {

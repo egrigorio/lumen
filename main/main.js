@@ -651,11 +651,11 @@ function registerIpc() {
   });
 }
 
-async function loadWebPageInSession(url) {
+async function loadWebPageInSession(url, { clickText = '', waitMs = 0 } = {}) {
   const loader = new BrowserWindow({
     show: false,
-    width: 1200,
-    height: 800,
+    width: 1280,
+    height: 860,
     webPreferences: {
       partition: WEB_PARTITION,
       nodeIntegration: false,
@@ -664,37 +664,174 @@ async function loadWebPageInSession(url) {
     },
   });
   let status = 200;
+  let lastUrl = url;
+  const waitStopLoading = (timeoutMs = 10000) => new Promise((resolve) => {
+    let done = false;
+    const finish = () => { if (!done) { done = true; clearTimeout(timer); resolve(); } };
+    const timer = setTimeout(finish, timeoutMs);
+    loader.webContents.once('did-stop-loading', finish);
+  });
+
+  const extractScript = `(() => {
+    const roots = [];
+    const seenRoots = new Set();
+    const collectRoots = (root) => {
+      if (!root || seenRoots.has(root)) return;
+      seenRoots.add(root);
+      roots.push(root);
+      let all = [];
+      try { all = root.querySelectorAll('*'); } catch { return; }
+      for (const el of all) {
+        if (el.shadowRoot) collectRoots(el.shadowRoot);
+        if (el.tagName === 'IFRAME') {
+          try { if (el.contentDocument) collectRoots(el.contentDocument); } catch {}
+        }
+      }
+    };
+    collectRoots(document);
+
+    let hasPasswordInput = false;
+    const textChunks = [];
+    const links = [];
+    const seenLinks = new Set();
+    const buttons = [];
+    const seenBtns = new Set();
+
+    const pushLink = (rawHref, label) => {
+      if (!rawHref || links.length >= 150) return;
+      let abs = '';
+      try { abs = new URL(rawHref, location.href).href; } catch { return; }
+      if (!/^https?:\\/\\//i.test(abs) || seenLinks.has(abs)) return;
+      seenLinks.add(abs);
+      const clean = abs.split('#')[0].split('?')[0].toLowerCase();
+      const m = clean.match(/\\.([a-z0-9]{1,8})$/);
+      const ext = m ? m[1] : '';
+      const kind = ['pdf','pptx','ppt','docx','doc','xlsx','zip','md','txt','ipynb','csv'].includes(ext)
+        ? ext
+        : (/pdf/i.test(label || '') ? 'pdf' : 'page');
+      links.push({ text: String(label || '').replace(/\\s+/g, ' ').trim().slice(0, 140) || abs, url: abs, kind });
+    };
+
+    const collectText = (node) => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        const t = node.nodeValue?.replace(/\\s+/g, ' ').trim();
+        if (t) textChunks.push(t);
+        return;
+      }
+      if (node.nodeType !== 1 && node.nodeType !== 11) return;
+      if (node.nodeType === 1) {
+        const tag = node.tagName;
+        if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || node.hidden) return;
+        if (node.shadowRoot) collectText(node.shadowRoot);
+        if (tag === 'IFRAME') {
+          try { if (node.contentDocument?.body) collectText(node.contentDocument.body); } catch {}
+        }
+      }
+      for (const child of node.childNodes) collectText(child);
+    };
+    if (document.body) collectText(document.body);
+
+    for (const root of roots) {
+      try {
+        if (root.querySelector('input[type="password"]')) hasPasswordInput = true;
+        for (const a of root.querySelectorAll('a[href], [data-href], [data-url]')) {
+          const href = a.getAttribute('href') || a.getAttribute('data-href') || a.getAttribute('data-url');
+          pushLink(href, a.innerText || a.textContent || a.getAttribute('title') || a.getAttribute('aria-label'));
+        }
+        for (const el of root.querySelectorAll('iframe[src], embed[src], object[data]')) {
+          pushLink(el.getAttribute('src') || el.getAttribute('data'), el.getAttribute('title') || 'Material incorporado');
+        }
+        for (const b of root.querySelectorAll('button, [role="button"], [role="link"], a:not([href])')) {
+          if (buttons.length >= 60) break;
+          const label = String(b.innerText || b.textContent || b.getAttribute('aria-label') || b.getAttribute('title') || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
+          if (!label || seenBtns.has(label)) continue;
+          seenBtns.add(label);
+          buttons.push({ text: label });
+        }
+      } catch {}
+    }
+    return {
+      hasPasswordInput,
+      text: textChunks.join(' ').slice(0, 25000),
+      links,
+      buttons,
+    };
+  })()`;
+
   try {
-    loader.webContents.on('did-navigate', (_e, _u, httpResponseCode) => {
+    loader.webContents.on('did-navigate', (_e, navUrl, httpResponseCode) => {
+      if (navUrl) lastUrl = navUrl;
       if (httpResponseCode) status = httpResponseCode;
     });
-    await loader.loadURL(url);
-    await new Promise((r) => setTimeout(r, 700));
-    const finalUrl = loader.webContents.getURL() || url;
+    loader.webContents.on('did-redirect-navigation', (_e, navUrl) => {
+      if (navUrl) lastUrl = navUrl;
+    });
+    loader.webContents.on('did-start-navigation', (_e, navUrl, _inPage, isMainFrame) => {
+      if (isMainFrame && navUrl) lastUrl = navUrl;
+    });
+
+    try {
+      await loader.loadURL(url);
+    } catch (err) {
+      if (!/ERR_ABORTED|-3\b/i.test(String(err?.message || ''))) throw err;
+      await waitStopLoading(8000);
+    }
+
+    const extraWait = Math.min(Math.max(Number(waitMs) || 0, 0), 8000);
+    if (extraWait) await new Promise((r) => setTimeout(r, extraWait));
+
+    // Aguarda SPAs / Web Components (Shadow DOM) renderizarem conteúdo dinâmico.
+    let data = { hasPasswordInput: false, text: '', links: [], buttons: [] };
+    for (let attempt = 0; attempt < 15; attempt += 1) {
+      const currentUrl = loader.webContents.getURL() || lastUrl;
+      if (isAuthRequiredResponse({ status, url, finalUrl: currentUrl, title: loader.webContents.getTitle() })) {
+        break;
+      }
+      try { data = await loader.webContents.executeJavaScript(extractScript); } catch {}
+      if (data.hasPasswordInput || data.text.length > 150 || data.links.length > 0 || data.buttons.length > 2) {
+        if (attempt >= 2) break;
+      }
+      await new Promise((r) => setTimeout(r, 400));
+    }
+
+    if (clickText) {
+      const clicked = await loader.webContents.executeJavaScript(`((needle) => {
+        const q = String(needle || '').toLowerCase().trim();
+        if (!q) return false;
+        const roots = [];
+        const seen = new Set();
+        const walk = (r) => {
+          if (!r || seen.has(r)) return;
+          seen.add(r);
+          roots.push(r);
+          try {
+            for (const el of r.querySelectorAll('*')) {
+              if (el.shadowRoot) walk(el.shadowRoot);
+              if (el.tagName === 'IFRAME') { try { if (el.contentDocument) walk(el.contentDocument); } catch {} }
+            }
+          } catch {}
+        };
+        walk(document);
+        for (const r of roots) {
+          for (const el of r.querySelectorAll('a, button, [role="button"], [role="link"]')) {
+            const txt = String(el.innerText || el.textContent || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+            if (txt && (txt === q || txt.includes(q))) {
+              el.click();
+              return true;
+            }
+          }
+        }
+        return false;
+      })(${JSON.stringify(clickText)})`);
+      if (clicked) {
+        await new Promise((r) => setTimeout(r, 2000));
+        try { data = await loader.webContents.executeJavaScript(extractScript); } catch {}
+      }
+    }
+
+    const finalUrl = loader.webContents.getURL() || lastUrl || url;
     const title = loader.webContents.getTitle() || finalUrl;
-    const data = await loader.webContents.executeJavaScript(`(() => {
-      const hasPasswordInput = Boolean(document.querySelector('input[type="password"]'));
-      const text = (document.body?.innerText || '').slice(0, 25000);
-      const links = [];
-      const seen = new Set();
-      const pushLink = (rawHref, label) => {
-        if (!rawHref || links.length >= 150) return;
-        let abs = '';
-        try { abs = new URL(rawHref, location.href).href; } catch { return; }
-        if (!/^https?:\\/\\//i.test(abs) || seen.has(abs)) return;
-        seen.add(abs);
-        const clean = abs.split('#')[0].split('?')[0].toLowerCase();
-        const m = clean.match(/\\.([a-z0-9]{1,8})$/);
-        const ext = m ? m[1] : '';
-        const kind = ['pdf','pptx','ppt','docx','doc','xlsx','zip','md','txt','ipynb','csv'].includes(ext)
-          ? ext
-          : (/pdf/i.test(label || '') ? 'pdf' : 'page');
-        links.push({ text: String(label || '').replace(/\\s+/g, ' ').trim().slice(0, 140) || abs, url: abs, kind });
-      };
-      for (const a of document.querySelectorAll('a[href]')) pushLink(a.getAttribute('href'), a.innerText || a.getAttribute('title') || a.getAttribute('aria-label'));
-      for (const el of document.querySelectorAll('iframe[src], embed[src], object[data]')) pushLink(el.getAttribute('src') || el.getAttribute('data'), el.getAttribute('title') || 'Material incorporado');
-      return { hasPasswordInput, text, links };
-    })()`);
     return { status, url, finalUrl, title, ...data };
   } finally {
     if (!loader.isDestroyed()) loader.destroy();
@@ -741,8 +878,11 @@ function openWebLoginWindow(targetUrl) {
       lastTitle = authWin.webContents.getTitle() || lastTitle;
       if (visitedLogin && targetOrigin && normalizeOrigin(lastUrl) === targetOrigin) {
         try {
+          await new Promise((r) => setTimeout(r, 1200));
+          if (authWin.isDestroyed()) return;
+          const nowUrl = authWin.webContents.getURL() || lastUrl;
           const hasPass = await authWin.webContents.executeJavaScript(`Boolean(document.querySelector('input[type="password"]'))`);
-          if (!hasPass && !isAuthRequiredResponse({ url: targetUrl, finalUrl: lastUrl, title: lastTitle })) {
+          if (!hasPass && !isAuthRequiredResponse({ url: targetUrl, finalUrl: nowUrl, title: authWin.webContents.getTitle() })) {
             authWin.close();
           }
         } catch {}

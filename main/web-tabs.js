@@ -3,7 +3,6 @@
 // realiza cliques/digitação reais via CDP e captura downloads (`will-download`) direto para o espaço ativo.
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const { normalizeOrigin, isAuthRequiredResponse } = require('./web-auth');
 
 const WEB_PARTITION = 'persist:lumen-web';
@@ -424,12 +423,6 @@ function createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDes
       });
     },
 
-    downloadUrl: async (tab, url, opts) => {
-      return this.captureDownloadDuring
-        ? null
-        : undefined;
-    },
-
     showForLogin: (tab, targetUrl) => new Promise((resolve) => {
       const win = tab.win;
       const parent = getMainWindow?.();
@@ -780,67 +773,103 @@ class WebTabManager {
     throw new Error(`Ação "${action}" não suportada. Use: click, type, press, scroll, navigate, back ou wait_for.`);
   }
 
-  async runScript({ tabId, script, targetDir = '', maxSteps = 25, timeoutMs = 45000 }) {
+  async runScript({ tabId, steps = [], repeat = null, targetDir = '', maxSteps = 25, timeoutMs = 45000 }) {
     const tab = this.#getTab(tabId);
-    const code = String(script || '').trim();
-    if (!code) throw new Error('Informe o script a executar.');
+    const topSteps = Array.isArray(steps) ? steps : [];
+    const hasRepeat = Boolean(repeat && typeof repeat === 'object' && Array.isArray(repeat.steps) && repeat.steps.length);
+    if (!topSteps.length && !hasRepeat) {
+      throw new Error('Informe um array `steps` (e/ou `repeat.steps`) de ações declarativas para executar.');
+    }
+
     const stepCap = Math.min(Math.max(Number(maxSteps) || 25, 1), 50);
     const timeCap = Math.min(Math.max(Number(timeoutMs) || 45000, 1000), 90000);
+    const deadline = Date.now() + timeCap;
     let stepsUsed = 0;
-    const startedAt = Date.now();
+    const collected = [];
 
-    const guard = () => {
-      if (Date.now() - startedAt > timeCap) throw new Error('Tempo limite do web_run_script excedido.');
+    const checkBudget = () => {
+      if (Date.now() > deadline) throw new Error('Tempo limite do web_run_script excedido.');
       stepsUsed += 1;
       if (stepsUsed > stepCap) throw new Error(`Limite de ${stepCap} passos do web_run_script excedido.`);
     };
 
-    const page = {
-      snapshot: async () => { guard(); return this.snapshot({ tabId: tab.id }); },
-      click: async (target) => {
-        guard();
-        const opts = typeof target === 'string'
-          ? (/^e\d+$/.test(target) ? { ref: target } : { text: target })
-          : (target || {});
-        return this.act({ tabId: tab.id, action: 'click', targetDir, ...opts });
-      },
-      type: async (target, value) => {
-        guard();
-        const opts = typeof target === 'string'
-          ? (/^e\d+$/.test(target) ? { ref: target } : { text: target })
-          : (target || {});
-        return this.act({ tabId: tab.id, action: 'type', value, ...opts });
-      },
-      press: async (key) => { guard(); return this.act({ tabId: tab.id, action: 'press', key }); },
-      scroll: async (direction = 'down') => { guard(); return this.act({ tabId: tab.id, action: 'scroll', direction }); },
-      waitFor: async (textOrMs) => {
-        guard();
-        return typeof textOrMs === 'number'
-          ? this.act({ tabId: tab.id, action: 'wait_for', ms: textOrMs })
-          : this.act({ tabId: tab.id, action: 'wait_for', text: textOrMs });
-      },
-      sleep: async (ms) => {
-        guard();
-        await new Promise((r) => setTimeout(r, Math.min(Math.max(Number(ms) || 200, 50), 3000)));
-      },
+    const runOneStep = async (step) => {
+      if (!step || typeof step !== 'object') throw new Error('Cada passo em `steps` deve ser um objeto.');
+      checkBudget();
+      const action = String(step.action || '').trim().toLowerCase();
+
+      if (action === 'snapshot') {
+        const snap = await this.snapshot({ tabId: tab.id });
+        collected.push({ step: stepsUsed, action: 'snapshot', title: snap.title, url: snap.url, text: snap.text });
+        return snap;
+      }
+      if (action === 'sleep') {
+        const ms = Math.min(Math.max(Number(step.ms) || 300, 50), 3000);
+        await new Promise((r) => setTimeout(r, ms));
+        return null;
+      }
+      if (['click', 'type', 'press', 'scroll', 'navigate', 'back', 'wait_for'].includes(action)) {
+        const res = await this.act({
+          ref: step.ref,
+          text: step.text,
+          selector: step.selector,
+          value: step.value,
+          key: step.key,
+          url: step.url,
+          direction: step.direction,
+          ms: step.ms,
+          filename: step.filename || '',
+          overwrite: Boolean(step.overwrite),
+          // Campos fixos por último para nunca serem sobrescritos.
+          tabId: tab.id,
+          action,
+          targetDir,
+        });
+        if (step.collect || res.downloaded) {
+          collected.push({
+            step: stepsUsed,
+            action,
+            title: res.snapshot?.title || '',
+            url: res.snapshot?.url || '',
+            ...(step.collect ? { text: res.snapshot?.text || '' } : {}),
+            ...(res.downloaded ? { downloaded: res.downloaded } : {}),
+          });
+        }
+        return res.snapshot || null;
+      }
+      throw new Error(`Ação "${step.action}" não permitida em web_run_script. Use: snapshot, click, type, press, scroll, navigate, back, wait_for ou sleep.`);
     };
 
-    const context = vm.createContext({ page, JSON, Math, String, Number, Array, Object });
-    const wrapped = `(async () => {\n${code}\n})()`;
-    const fnPromise = vm.runInContext(wrapped, context, { timeout: 2000 });
-    let result = await Promise.race([
-      fnPromise,
-      new Promise((_, reject) => setTimeout(() => reject(new Error('Tempo limite do web_run_script excedido.')), timeCap)),
-    ]);
+    for (const s of topSteps) {
+      await runOneStep(s);
+    }
 
-    const serialized = JSON.stringify(result ?? null);
-    if (serialized && serialized.length > MAX_SCRIPT_RESULT_CHARS) {
+    if (hasRepeat) {
+      const times = Math.min(Math.max(Number(repeat.times) || 1, 1), stepCap);
+      const untilText = repeat.untilText ? String(repeat.untilText).toLowerCase() : '';
+      const stopWhenNoChange = Boolean(repeat.stopWhenNoChange);
+      let prevSig = '';
+      for (let i = 0; i < times; i += 1) {
+        let lastSnap = null;
+        for (const s of repeat.steps) {
+          lastSnap = await runOneStep(s);
+        }
+        if (lastSnap) {
+          if (untilText && String(lastSnap.text || '').toLowerCase().includes(untilText)) break;
+          const sig = `${lastSnap.url}|${lastSnap.title}|${String(lastSnap.text || '').slice(0, 300)}`;
+          if (stopWhenNoChange && prevSig && sig === prevSig) break;
+          prevSig = sig;
+        }
+      }
+    }
+
+    let result = collected;
+    const serialized = JSON.stringify(result);
+    if (serialized.length > MAX_SCRIPT_RESULT_CHARS) {
       result = { truncated: true, preview: serialized.slice(0, MAX_SCRIPT_RESULT_CHARS) };
-    } else {
-      result = serialized ? JSON.parse(serialized) : null;
     }
     const finalSnap = await this.snapshot({ tabId: tab.id });
-    return { ok: true, stepsUsed, result: result ?? null, snapshot: finalSnap };
+    return { ok: true, stepsUsed, result, snapshot: finalSnap };
   }
 
   close(tabId) {

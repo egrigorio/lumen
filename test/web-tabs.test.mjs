@@ -155,7 +155,7 @@ test('WebTabManager: open abre na mesma aba após SSO, snapshot atribui refs e a
   }
 });
 
-test('WebTabManager: runScript coleta múltiplas seções em 1 chamada e respeita maxSteps', async () => {
+test('WebTabManager: runScript declarativo coleta múltiplas seções com repeat, respeita maxSteps e recusa ação inválida', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-web-script-'));
   const vault = new Vault();
   const driver = makeFakeDriver(dir);
@@ -166,23 +166,33 @@ test('WebTabManager: runScript coleta múltiplas seções em 1 chamada e respeit
 
     const run = await tabs.runScript({
       tabId: open.tabId,
-      script: `
-        const out = [];
-        for (let i = 0; i < 2; i++) {
-          const s = await page.snapshot();
-          out.push(s.text);
-          await page.click('Next');
-        }
-        return out;
-      `,
+      repeat: {
+        times: 2,
+        steps: [
+          { action: 'snapshot' },
+          { action: 'click', text: 'Next' },
+        ],
+      },
       maxSteps: 10,
     });
     assert.equal(run.ok, true);
-    assert.deepEqual(run.result, ['Conteúdo da seção 1', 'Conteúdo da seção 2']);
+    assert.deepEqual(run.result.map((r) => r.text), ['Conteúdo da seção 1', 'Conteúdo da seção 2']);
 
     await assert.rejects(
-      () => tabs.runScript({ tabId: open.tabId, script: 'await page.snapshot(); await page.snapshot();', maxSteps: 1 }),
+      () => tabs.runScript({
+        tabId: open.tabId,
+        steps: [{ action: 'snapshot' }, { action: 'snapshot' }],
+        maxSteps: 1,
+      }),
       /Limite de 1 passos/,
+    );
+
+    await assert.rejects(
+      () => tabs.runScript({
+        tabId: open.tabId,
+        steps: [{ action: 'eval_js' }],
+      }),
+      /não permitida/,
     );
     tabs.dispose();
   } finally {

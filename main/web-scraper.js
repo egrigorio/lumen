@@ -58,16 +58,24 @@ const WEB_TOOLS = [
   },
   {
     name: 'web_run_script',
-    description: 'Executa um script JavaScript assíncrono controlado na aba viva (`tabId`) em 1 única chamada (ex.: percorrer subseções clicando em Next e coletando textos). Disponibiliza `page.snapshot()`, `page.click(refOuTexto)`, `page.type(refOuTexto, valor)`, `page.press(tecla)`, `page.scroll(dir)`, `page.waitFor(textoOuMs)`, `page.sleep(ms)`.',
+    description: 'Executa uma sequência declarativa de ações JSON na aba viva (`tabId`) em 1 única chamada (sem eval/JS arbitrário). Aceita `steps` e/ou `repeat` (`{ times, untilText?, stopWhenNoChange?, steps }`) com ações `snapshot`, `click`, `type`, `press`, `scroll`, `navigate`, `back`, `wait_for` e `sleep` (use `collect: true` em um passo ou `action: "snapshot"` para coletar texto de cada seção).',
     inputSchema: {
       type: 'object',
-      required: ['tabId', 'script'],
+      required: ['tabId'],
       properties: {
         tabId: { type: 'string', description: 'ID da aba viva.' },
-        script: { type: 'string', description: 'Corpo async JS usando `page.*` e `return resultado;`.' },
-        targetDir: { type: 'string', description: 'Pasta relativa no espaço ativo caso cliques no script disparem downloads.' },
-        maxSteps: { type: 'number', description: 'Limite de passos (padrão 25, máximo 50).' },
-        timeoutMs: { type: 'number', description: 'Timeout em ms (padrão 45000, máximo 90000).' },
+        steps: {
+          type: 'array',
+          items: { type: 'object' },
+          description: 'Lista de passos declarativos, ex.: [{ "action": "snapshot" }, { "action": "click", "text": "Next" }].',
+        },
+        repeat: {
+          type: 'object',
+          description: 'Loop declarativo opcional: { "times": 10, "stopWhenNoChange": true, "untilText": "Fim", "steps": [{ "action": "snapshot" }, { "action": "click", "text": "Next" }] }.',
+        },
+        targetDir: { type: 'string', description: 'Pasta relativa no espaço ativo caso cliques disparem downloads.' },
+        maxSteps: { type: 'number', description: 'Limite total de passos (padrão 25, máximo 50).' },
+        timeoutMs: { type: 'number', description: 'Timeout total em ms (padrão 45000, máximo 90000).' },
       },
     },
   },

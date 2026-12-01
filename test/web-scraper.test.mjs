@@ -308,10 +308,99 @@ test('AgentHost expõe WEB_TOOLS na Home (scope vault), roteia chamadas via MCP 
     const blocked = await callDoc('tools/call', { name: 'web_browse', arguments: { url: 'https://portal.edu' } });
     assert.equal(blocked.result.isError, true);
     assert.match(blocked.result.content[0].text, /restrição de zona/);
+
+    const blockedNote = await callDoc('tools/call', { name: 'lumen_write_note', arguments: { path: 'Redes/Resumo.md', content: '# Teste' } });
+    assert.equal(blockedNote.result.isError, true);
+    assert.match(blockedNote.result.content[0].text, /restrição de zona/);
+
+    const writeRes = await callVault('tools/call', { name: 'lumen_write_note', arguments: { path: 'Internet Networks/Modulo-1.md', content: '# Módulo 1\nConteúdo' } });
+    assert.equal(writeRes.result.isError, undefined);
+    assert.equal(fs.readFileSync(path.join(dir, 'Internet Networks', 'Modulo-1.md'), 'utf8'), '# Módulo 1\nConteúdo');
   } finally {
     childVault.kill();
     childDoc.kill();
     host.dispose();
+    vault.watcher?.close();
+    clearTimeout(vault.debounce);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WebScraper: lumen_write_note valida extensão .md, suporta append e bloqueia saída do vault', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-write-note-'));
+  const vault = new Vault();
+  const changed = [];
+  try {
+    vault.configure({ root: dir });
+    const scraper = new WebScraper({ vault, onVaultChanged: (p) => changed.push(...p) });
+
+    await assert.rejects(() => scraper.writeNote({ path: 'Internet Networks/script.js', content: 'alert(1)' }), /Apenas arquivos Markdown/);
+    await assert.rejects(() => scraper.writeNote({ path: '../fora.md', content: 'x' }), /Caminho fora da pasta de estudo/);
+
+    const r1 = await scraper.writeNote({ path: 'Internet Networks/Notas.md', content: '# Parte 1' });
+    assert.equal(r1.ok, true);
+    assert.equal(r1.path, 'Internet Networks/Notas.md');
+
+    await scraper.writeNote({ path: 'Internet Networks/Notas.md', content: '## Parte 2', append: true });
+    assert.equal(fs.readFileSync(path.join(dir, 'Internet Networks', 'Notas.md'), 'utf8'), '# Parte 1\n\n## Parte 2');
+    assert.deepEqual(changed, ['Internet Networks/Notas.md', 'Internet Networks/Notas.md']);
+  } finally {
+    vault.watcher?.close();
+    clearTimeout(vault.debounce);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('WebScraper: download via clique JS (pageUrl + clickText) e clickSteps/collectSteps no browse', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-js-dl-'));
+  const vault = new Vault();
+  let dlAuthed = false;
+  try {
+    vault.configure({ root: dir });
+    const scraper = new WebScraper({
+      vault,
+      loadPageFn: async (url, opts) => ({
+        status: 200,
+        url,
+        finalUrl: url,
+        title: 'Módulo 1',
+        text: 'Texto final',
+        links: [],
+        buttons: [],
+        sections: opts.collectSteps ? [{ step: '1.1', title: '1.1', text: 'Seção 1.1', links: [] }] : [],
+        hasPasswordInput: false,
+      }),
+      openLoginWindowFn: async (url) => {
+        dlAuthed = true;
+        return { authenticated: true, finalUrl: url, title: 'Portal' };
+      },
+      downloadViaBrowserFn: async ({ destDirAbs, clickText }) => {
+        if (!dlAuthed) return { ok: false, needsAuth: true };
+        assert.equal(clickText, 'Additional Materials');
+        const destAbs = path.join(destDirAbs, 'packet-tracer.pkt');
+        fs.writeFileSync(destAbs, 'PKT-DATA');
+        return { ok: true, destAbs, bytes: 8, contentType: 'application/octet-stream' };
+      },
+    });
+
+    const browseRes = await scraper.browse({
+      url: 'https://www.netacad.com/launch',
+      clickSteps: ['1.1'],
+      collectSteps: true,
+      scrollToBottom: true,
+    });
+    assert.equal(browseRes.sections.length, 1);
+    assert.equal(browseRes.sections[0].text, 'Seção 1.1');
+
+    const dlRes = await scraper.download({
+      pageUrl: 'https://www.netacad.com/launch',
+      clickText: 'Additional Materials',
+      targetDir: 'Internet Networks',
+    });
+    assert.equal(dlRes.ok, true);
+    assert.equal(dlRes.path, 'Internet Networks/packet-tracer.pkt');
+    assert.ok(fs.existsSync(path.join(dir, 'Internet Networks', 'packet-tracer.pkt')));
+  } finally {
     vault.watcher?.close();
     clearTimeout(vault.debounce);
     fs.rmSync(dir, { recursive: true, force: true });

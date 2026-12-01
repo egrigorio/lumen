@@ -13,7 +13,8 @@ const pptxFiles = require('./pptx');
 const { AgentHost } = require('./agent');
 const { AgyAuthStore } = require('./agy-auth');
 const { WebAuthStore, isAuthRequiredResponse, normalizeOrigin } = require('./web-auth');
-const { WebScraper, WEB_PARTITION } = require('./web-scraper');
+const { WebScraper, WEB_PARTITION, uniqueDestPath } = require('./web-scraper');
+const { WebTabManager } = require('./web-tabs');
 const mcpInstaller = require('./mcp-installer');
 const { seedExampleSpaces } = require('./examples');
 const { askLumenHelp } = require('./help-agent');
@@ -43,6 +44,7 @@ let updater = null;
 let store = null;
 let agyAuth = null;
 let webAuth = null;
+let webTabs = null;
 let webScraper = null;
 const vault = new Vault();
 const ai = new AI({ getApiKey: () => agyAuth?.getApiKey?.() || null });
@@ -651,7 +653,43 @@ function registerIpc() {
   });
 }
 
-async function loadWebPageInSession(url, { clickText = '', waitMs = 0 } = {}) {
+async function clickElementInWebContents(webContents, needle) {
+  return webContents.executeJavaScript(`((qRaw) => {
+    const q = String(qRaw || '').toLowerCase().trim();
+    if (!q) return false;
+    const roots = [];
+    const seen = new Set();
+    const walk = (r) => {
+      if (!r || seen.has(r)) return;
+      seen.add(r);
+      roots.push(r);
+      try {
+        for (const el of r.querySelectorAll('*')) {
+          if (el.shadowRoot) walk(el.shadowRoot);
+          if (el.tagName === 'IFRAME') { try { if (el.contentDocument) walk(el.contentDocument); } catch {} }
+        }
+      } catch {}
+    };
+    walk(document);
+    const candidates = [];
+    for (const r of roots) {
+      for (const el of r.querySelectorAll('a, button, [role="button"], [role="link"], li, [tabindex]')) {
+        const txt = String(el.innerText || el.textContent || el.getAttribute('aria-label') || el.getAttribute('title') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
+        if (!txt) continue;
+        if (txt === q) { el.click(); return true; }
+        if (txt.includes(q)) candidates.push({ el, len: txt.length });
+      }
+    }
+    if (candidates.length) {
+      candidates.sort((a, b) => a.len - b.len);
+      candidates[0].el.click();
+      return true;
+    }
+    return false;
+  })(${JSON.stringify(needle)})`);
+}
+
+async function loadWebPageInSession(url, { clickText = '', clickSteps = [], collectSteps = false, scrollToBottom = false, waitMs = 0 } = {}) {
   const loader = new BrowserWindow({
     show: false,
     width: 1280,
@@ -795,46 +833,154 @@ async function loadWebPageInSession(url, { clickText = '', waitMs = 0 } = {}) {
       await new Promise((r) => setTimeout(r, 400));
     }
 
-    if (clickText) {
-      const clicked = await loader.webContents.executeJavaScript(`((needle) => {
-        const q = String(needle || '').toLowerCase().trim();
-        if (!q) return false;
-        const roots = [];
-        const seen = new Set();
-        const walk = (r) => {
-          if (!r || seen.has(r)) return;
-          seen.add(r);
-          roots.push(r);
-          try {
-            for (const el of r.querySelectorAll('*')) {
-              if (el.shadowRoot) walk(el.shadowRoot);
-              if (el.tagName === 'IFRAME') { try { if (el.contentDocument) walk(el.contentDocument); } catch {} }
-            }
-          } catch {}
-        };
-        walk(document);
-        for (const r of roots) {
-          for (const el of r.querySelectorAll('a, button, [role="button"], [role="link"]')) {
-            const txt = String(el.innerText || el.textContent || el.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim().toLowerCase();
-            if (txt && (txt === q || txt.includes(q))) {
-              el.click();
-              return true;
-            }
-          }
-        }
-        return false;
-      })(${JSON.stringify(clickText)})`);
-      if (clicked) {
-        await new Promise((r) => setTimeout(r, 2000));
-        try { data = await loader.webContents.executeJavaScript(extractScript); } catch {}
+    if (scrollToBottom) {
+      await loader.webContents.executeJavaScript(`window.scrollTo(0, document.body?.scrollHeight || 0)`).catch(() => {});
+      await new Promise((r) => setTimeout(r, 800));
+      try { data = await loader.webContents.executeJavaScript(extractScript); } catch {}
+    }
+
+    const steps = [...(Array.isArray(clickSteps) ? clickSteps : []), ...(clickText ? [clickText] : [])]
+      .map((s) => String(s || '').trim())
+      .filter(Boolean);
+    const sections = [];
+    if (steps.length && collectSteps) {
+      sections.push({
+        step: 'Inicial',
+        title: loader.webContents.getTitle() || url,
+        text: data.text,
+        links: data.links,
+      });
+    }
+
+    for (const stepText of steps) {
+      const clicked = await clickElementInWebContents(loader.webContents, stepText).catch(() => false);
+      if (!clicked) continue;
+      await new Promise((r) => setTimeout(r, 1500));
+      try { data = await loader.webContents.executeJavaScript(extractScript); } catch {}
+      if (collectSteps) {
+        sections.push({
+          step: stepText,
+          title: loader.webContents.getTitle() || stepText,
+          text: data.text,
+          links: data.links,
+        });
       }
     }
 
     const finalUrl = loader.webContents.getURL() || lastUrl || url;
     const title = loader.webContents.getTitle() || finalUrl;
-    return { status, url, finalUrl, title, ...data };
+    return { status, url, finalUrl, title, ...data, ...(sections.length ? { sections } : {}) };
   } finally {
     if (!loader.isDestroyed()) loader.destroy();
+  }
+}
+
+async function downloadViaBrowserInSession({ url = '', pageUrl = '', clickText = '', destDirAbs, filename = '', overwrite = false }) {
+  const ses = session.fromPartition(WEB_PARTITION);
+  const dlWin = new BrowserWindow({
+    show: false,
+    width: 1200,
+    height: 800,
+    webPreferences: {
+      partition: WEB_PARTITION,
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+  });
+
+  let status = 200;
+  let lastUrl = pageUrl || url;
+  const waitStopLoading = (timeoutMs = 10000) => new Promise((resolve) => {
+    let done = false;
+    const finish = () => { if (!done) { done = true; clearTimeout(timer); resolve(); } };
+    const timer = setTimeout(finish, timeoutMs);
+    dlWin.webContents.once('did-stop-loading', finish);
+  });
+
+  let onWillDownload = null;
+  try {
+    dlWin.webContents.on('did-navigate', (_e, navUrl, httpResponseCode) => {
+      if (navUrl) lastUrl = navUrl;
+      if (httpResponseCode) status = httpResponseCode;
+    });
+    dlWin.webContents.on('did-redirect-navigation', (_e, navUrl) => {
+      if (navUrl) lastUrl = navUrl;
+    });
+
+    const loadTarget = pageUrl || (url ? new URL(url).origin : '');
+    if (loadTarget) {
+      try {
+        await dlWin.loadURL(loadTarget);
+      } catch (err) {
+        if (!/ERR_ABORTED|-3\b/i.test(String(err?.message || ''))) throw err;
+        await waitStopLoading(8000);
+      }
+      await new Promise((r) => setTimeout(r, 1200));
+      const nowUrl = dlWin.webContents.getURL() || lastUrl;
+      const hasPass = await dlWin.webContents.executeJavaScript(`Boolean(document.querySelector('input[type="password"]'))`).catch(() => false);
+      if (isAuthRequiredResponse({ status, url: loadTarget, finalUrl: nowUrl, title: dlWin.webContents.getTitle(), hasPasswordInput: hasPass })) {
+        return { ok: false, needsAuth: true };
+      }
+    }
+
+    const dlResult = await new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) { settled = true; reject(new Error('Tempo esgotado aguardando o início do download no portal.')); }
+      }, 45000);
+
+      onWillDownload = (_event, item, webContents) => {
+        if (webContents !== dlWin.webContents) return;
+        const suggested = filename || item.getFilename() || 'material';
+        const destAbs = uniqueDestPath(destDirAbs, suggested, overwrite);
+        const tmpAbs = `${destAbs}.lumen-tmp`;
+        const contentType = item.getMimeType?.() || 'application/octet-stream';
+        item.setSavePath(tmpAbs);
+        item.once('done', (_ev, state) => {
+          clearTimeout(timer);
+          if (settled) return;
+          settled = true;
+          if (state === 'completed') {
+            try {
+              fs.renameSync(tmpAbs, destAbs);
+              const stat = fs.statSync(destAbs);
+              resolve({ ok: true, destAbs, bytes: stat.size, contentType });
+            } catch (err) {
+              reject(err);
+            }
+          } else {
+            try { fs.unlinkSync(tmpAbs); } catch {}
+            reject(new Error(`Download interrompido (${state}).`));
+          }
+        });
+      };
+
+      ses.on('will-download', onWillDownload);
+
+      if (clickText) {
+        clickElementInWebContents(dlWin.webContents, clickText).then((clicked) => {
+          if (!clicked && !settled) {
+            clearTimeout(timer);
+            settled = true;
+            reject(new Error(`Não foi possível encontrar o botão "${clickText}" na página para baixar.`));
+          }
+        }).catch((err) => {
+          if (!settled) { clearTimeout(timer); settled = true; reject(err); }
+        });
+      } else if (url) {
+        dlWin.webContents.downloadURL(url);
+      } else {
+        clearTimeout(timer);
+        settled = true;
+        reject(new Error('Nenhuma URL ou botão informado para download.'));
+      }
+    });
+
+    return dlResult;
+  } finally {
+    if (onWillDownload) ses.removeListener('will-download', onWillDownload);
+    if (!dlWin.isDestroyed()) dlWin.destroy();
   }
 }
 
@@ -937,12 +1083,22 @@ if (!gotLock) {
     store.load();
     agyAuth = new AgyAuthStore({ userData: app.getPath('userData') });
     webAuth = new WebAuthStore({ userData: app.getPath('userData') });
+    webTabs = new WebTabManager({
+      vault,
+      webAuth,
+      getMainWindow: () => win,
+      getSession: () => session.fromPartition(WEB_PARTITION),
+      uniqueDestPath,
+      onVaultChanged: (paths) => send('vault:changed', paths),
+    });
     webScraper = new WebScraper({
       vault,
       webAuth,
+      webTabs,
       getSession: () => session.fromPartition(WEB_PARTITION),
       loadPageFn: loadWebPageInSession,
       openLoginWindowFn: openWebLoginWindow,
+      downloadViaBrowserFn: downloadViaBrowserInSession,
       onVaultChanged: (paths) => send('vault:changed', paths),
     });
     if (seedExampleSpaces({ userDataDir: app.getPath('userData'), data: store.data })) store.flush();
@@ -983,5 +1139,5 @@ if (!gotLock) {
   });
 }
 
-app.on('before-quit', () => { if (store) store.flushSync(); agent?.dispose(); });
+app.on('before-quit', () => { if (store) store.flushSync(); webTabs?.dispose(); agent?.dispose(); });
 app.on('window-all-closed', () => app.quit());

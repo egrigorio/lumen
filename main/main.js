@@ -13,6 +13,7 @@ const pptxFiles = require('./pptx');
 const { AgentHost } = require('./agent');
 const { AgyAuthStore } = require('./agy-auth');
 const { WebAuthStore, isAuthRequiredResponse, normalizeOrigin } = require('./web-auth');
+const { SiteHintsStore } = require('./site-hints');
 const { WebScraper, WEB_PARTITION, uniqueDestPath } = require('./web-scraper');
 const { WebTabManager } = require('./web-tabs');
 const mcpInstaller = require('./mcp-installer');
@@ -45,6 +46,7 @@ let updater = null;
 let store = null;
 let agyAuth = null;
 let webAuth = null;
+let siteHints = null;
 let webTabs = null;
 let webScraper = null;
 const vault = new Vault();
@@ -677,6 +679,14 @@ function registerIpc() {
     webAuth?.clearOrigin(norm);
     return { ok: true };
   });
+  handle('web:dockState', () => (webTabs ? webTabs.getDockState() : { visible: false, mode: 'agent', tabId: null, url: '', title: '', action: '', canGoBack: false, hasTab: false }));
+  handle('web:setDockBounds', (bounds) => (webTabs ? webTabs.setDockBounds(bounds) : null));
+  handle('web:setDockVisible', ({ visible, mode } = {}) => (webTabs ? webTabs.setDockVisible(Boolean(visible), { mode }) : null));
+  handle('web:dockBack', () => (webTabs ? webTabs.dockGoBack() : { ok: false }));
+  handle('web:dockReload', () => (webTabs ? webTabs.dockReload() : { ok: false }));
+  handle('web:resumeTakeover', () => (webTabs ? webTabs.resumeTakeover() : { ok: false }));
+  handle('web:hints', () => (siteHints ? siteHints.list() : []));
+  handle('web:clearHint', (domain) => ({ ok: Boolean(siteHints?.clear(domain)) }));
 }
 
 async function clickElementInWebContents(webContents, needle) {
@@ -1109,18 +1119,22 @@ if (!gotLock) {
     store.load();
     agyAuth = new AgyAuthStore({ userData: app.getPath('userData') });
     webAuth = new WebAuthStore({ userData: app.getPath('userData') });
+    siteHints = new SiteHintsStore({ userData: app.getPath('userData') });
     webTabs = new WebTabManager({
       vault,
       webAuth,
+      siteHints,
       getMainWindow: () => win,
       getSession: () => session.fromPartition(WEB_PARTITION),
       uniqueDestPath,
       onVaultChanged: (paths) => send('vault:changed', paths),
+      onDockState: (st) => send('web:dockState', st),
     });
     webScraper = new WebScraper({
       vault,
       webAuth,
       webTabs,
+      siteHints,
       getSession: () => session.fromPartition(WEB_PARTITION),
       loadPageFn: loadWebPageInSession,
       openLoginWindowFn: openWebLoginWindow,

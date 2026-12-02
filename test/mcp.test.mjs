@@ -158,14 +158,15 @@ test('initialize negotiates the protocol version and describes the server', () =
   assert.ok(['2025-06-18', '2025-03-26', '2024-11-05'].includes(fallback.protocolVersion));
 }));
 
-test('tools/list exposes the seven lumen tools with object input schemas', () => withServer(async (child) => {
+test('tools/list exposes the ten lumen tools with object input schemas', () => withServer(async (child) => {
   const names = [
     'lumen_overview', 'lumen_list_files', 'lumen_read_file', 'lumen_search',
-    'lumen_list_study_sets', 'lumen_create_flashcards', 'lumen_create_quiz',
+    'lumen_list_study_sets', 'lumen_list_dir', 'lumen_mkdir', 'lumen_move_file',
+    'lumen_create_flashcards', 'lumen_create_quiz',
   ];
   const { tools } = await rpc(child, 'tools/list');
   const byName = new Map(tools.map((t) => [t.name, t]));
-  assert.equal(tools.length, 7);
+  assert.equal(tools.length, names.length);
   for (const name of names) {
     assert.ok(byName.has(name), `missing tool ${name}`);
     assert.equal(byName.get(name).inputSchema.type, 'object');

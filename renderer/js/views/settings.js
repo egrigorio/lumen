@@ -678,26 +678,71 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
           desc: 'Sessões salvas de sites educacionais (como Cisco NetAcad) usadas pelo assistente para baixar materiais.',
           keywords: 'portal web netacad login sessao cookies baixar materiais scrape',
           render: () => {
-            const box = h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Carregando…'));
+            const box = h('div', { class: 'web-portals-box' }, h('span', { class: 'muted small' }, 'Carregando…'));
+            const domainOf = (origin) => {
+              try { return new URL(String(origin || '')).hostname.toLowerCase().replace(/^www\./, ''); } catch { return String(origin || '').toLowerCase().replace(/^www\./, ''); }
+            };
             const load = () => {
-              api.web?.status?.().then((list) => {
+              Promise.all([
+                api.web?.status?.().catch(() => []),
+                api.web?.hints?.().catch(() => []),
+              ]).then(([list, hints]) => {
                 if (!box.isConnected) return;
                 clear(box);
-                if (!Array.isArray(list) || !list.length) {
+                const portals = Array.isArray(list) ? list : [];
+                const hintList = Array.isArray(hints) ? hints : [];
+                const hintByDomain = new Map(hintList.map((hi) => [hi.domain, hi]));
+                const renderedHintDomains = new Set();
+
+                if (!portals.length && !hintList.length) {
                   box.append(h('span', { class: 'muted small' }, 'Nenhum portal conectado'));
                   return;
                 }
-                for (const item of list) {
-                  box.append(h('button', {
-                    type: 'button',
-                    class: 'btn small',
-                    title: `Desconectar ${item.origin}`,
-                    onClick: async () => {
-                      await api.web.disconnect(item.origin);
-                      toast(`Sessão de ${item.label} encerrada.`);
-                      load();
-                    },
-                  }, `${item.label} ×`));
+
+                for (const item of portals) {
+                  const dom = domainOf(item.origin);
+                  const hintRec = hintByDomain.get(dom);
+                  if (hintRec) renderedHintDomains.add(dom);
+                  box.append(h('div', { class: 'web-portal-item' },
+                    h('div', { class: 'row', style: { gap: '6px', alignItems: 'center' } },
+                      h('button', {
+                        type: 'button',
+                        class: 'btn small',
+                        title: `Desconectar ${item.origin}`,
+                        onClick: async () => {
+                          await api.web.disconnect(item.origin);
+                          toast(`Sessão de ${item.label} encerrada.`);
+                          load();
+                        },
+                      }, `${item.label} ×`)),
+                    hintRec && h('div', { class: 'site-hint-preview' },
+                      h('span', { class: 'site-hint-text', title: hintRec.hint }, hintRec.hint),
+                      h('button', {
+                        type: 'button',
+                        class: 'btn tiny',
+                        onClick: async () => {
+                          await api.web.clearHint(hintRec.domain);
+                          toast(`Dica de navegação de ${hintRec.domain} removida.`);
+                          load();
+                        },
+                      }, 'Limpar dica'))));
+                }
+
+                for (const hintRec of hintList) {
+                  if (renderedHintDomains.has(hintRec.domain)) continue;
+                  box.append(h('div', { class: 'web-portal-item' },
+                    h('span', { class: 'muted small' }, hintRec.domain),
+                    h('div', { class: 'site-hint-preview' },
+                      h('span', { class: 'site-hint-text', title: hintRec.hint }, hintRec.hint),
+                      h('button', {
+                        type: 'button',
+                        class: 'btn tiny',
+                        onClick: async () => {
+                          await api.web.clearHint(hintRec.domain);
+                          toast(`Dica de navegação de ${hintRec.domain} removida.`);
+                          load();
+                        },
+                      }, 'Limpar dica'))));
                 }
               }).catch(() => {
                 if (box.isConnected) clear(box).append(h('span', { class: 'muted small' }, 'Indisponível'));
@@ -706,7 +751,7 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
             load();
             return settingRow({
               title: 'Portais web conectados',
-              desc: 'Quando o assistente busca materiais em um site autenticado, a sessão (SSO/2FA) fica salva com segurança aqui.',
+              desc: 'Quando o assistente busca materiais em um site autenticado, a sessão (SSO/2FA) e eventuais dicas de navegação ficam salvas com segurança aqui.',
               control: box,
             });
           },

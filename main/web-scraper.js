@@ -151,6 +151,19 @@ const WEB_TOOLS = [
       },
     },
   },
+  {
+    name: 'web_save_site_hint',
+    description: 'Salva uma dica curta de navegação/estrutura para um domínio (ex.: caminho até os módulos, presença de iframe, botão de download) para poupar tokens em visitas futuras. Nunca salve senhas, tokens ou credenciais.',
+    inputSchema: {
+      type: 'object',
+      required: ['hint'],
+      properties: {
+        url: { type: 'string', description: 'URL do portal (ex.: https://netacad.com/...).' },
+        domain: { type: 'string', description: 'Domínio do portal (alternativa à URL, ex.: netacad.com).' },
+        hint: { type: 'string', description: 'Dica concisa de navegação/estrutura (máx. 800 caracteres, sem segredos).' },
+      },
+    },
+  },
 ];
 
 function validateHttpUrl(rawUrl) {
@@ -263,6 +276,7 @@ class WebScraper {
     vault,
     webAuth = null,
     webTabs = null,
+    siteHints = null,
     getSession = null,
     fetchFn = null,
     loadPageFn = null,
@@ -273,12 +287,19 @@ class WebScraper {
     this.vault = vault;
     this.webAuth = webAuth;
     this.webTabs = webTabs;
+    this.siteHints = siteHints;
     this.getSession = getSession;
     this.fetchFn = fetchFn;
     this.loadPageFn = loadPageFn;
     this.openLoginWindowFn = openLoginWindowFn;
     this.downloadViaBrowserFn = downloadViaBrowserFn;
     this.onVaultChanged = onVaultChanged || (() => {});
+  }
+
+  saveSiteHint({ url = '', domain = '', hint = '' } = {}) {
+    if (!this.siteHints) throw new Error('Armazenamento de Site Hints indisponível.');
+    const rec = this.siteHints.save(domain || url, hint);
+    return { ok: true, ...rec };
   }
 
   #resolveFetch() {
@@ -432,6 +453,8 @@ class WebScraper {
     if (Array.isArray(page.sections) && page.sections.length) {
       out.sections = page.sections;
     }
+    const hintRec = this.siteHints?.get(out.url || targetUrl);
+    if (hintRec) out.siteHint = hintRec.hint;
     return out;
   }
 

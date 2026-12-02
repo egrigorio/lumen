@@ -178,10 +178,8 @@ function seedExampleSpaces({ userDataDir, data }) {
 
   const examplesRoot = path.join(userDataDir, 'examples');
   const studyPath = path.join(examplesRoot, 'estudo');
-  const workPath = path.join(examplesRoot, 'trabalho');
 
   createStudyExample(studyPath);
-  createWorkExample(workPath);
 
   const now = Date.now();
   data.spaces = [
@@ -193,15 +191,6 @@ function seedExampleSpaces({ userDataDir, data }) {
       isExample: true,
       createdAt: now,
       lastOpenedAt: now,
-    },
-    {
-      id: 'example-work',
-      mode: 'work',
-      name: 'Trabalho (Exemplo)',
-      path: workPath,
-      isExample: true,
-      createdAt: now - 1000,
-      lastOpenedAt: now - 1000,
     },
   ];
   data.settings.examplesSeeded = true;

@@ -487,7 +487,7 @@ function handleCommand(id) {
     if (id === 'open-file') {
       return api.app.openDialog().then(async (files) => {
         if (!files.length) return;
-        const first = store.spaces()[0];
+        const first = store.spaces('study')[0];
         if (first) { await enterSpace(first.id); files.forEach((f) => openFile(f)); }
       });
     }
@@ -658,11 +658,19 @@ async function main() {
   window.addEventListener('dragover', (e) => e.preventDefault());
   window.addEventListener('drop', (e) => e.preventDefault());
 
-  enterHub();
+  const studySpaces = store.spaces('study').slice().sort((a, b) => (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0));
+  const active = store.activeSpace();
+  const bootSpace = (active && active.mode === 'study') ? active : studySpaces[0] || null;
+  if (bootSpace) {
+    await enterSpace(bootSpace.id);
+  } else {
+    enterHub();
+  }
 
   const openExternalOrVaultFile = async (p) => {
     if (inHub) {
-      const target = store.activeSpace() || store.spaces()[0];
+      const act = store.activeSpace();
+      const target = (act && act.mode === 'study') ? act : store.spaces('study')[0];
       if (target) await enterSpace(target.id);
       else return;
     }

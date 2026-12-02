@@ -12,10 +12,12 @@ import {
 const require = createRequire(import.meta.url);
 const { Store } = require('../main/store.js');
 
-test('MODES e MODE_LIST expõem Estudo e Trabalho com capacidades distintas', () => {
-  assert.deepEqual(MODE_LIST.map((m) => m.id), ['study', 'work']);
+test('MODES mantém Estudo ativo e Trabalho desativado em MODE_LIST', () => {
+  assert.deepEqual(MODE_LIST.map((m) => m.id), ['study']);
   assert.equal(getMode('study').label, 'Estudo');
+  assert.equal(getMode('study').enabled, true);
   assert.equal(getMode('work').label, 'Trabalho');
+  assert.equal(getMode('work').enabled, false);
   assert.equal(getMode('desconhecido').id, 'study');
 
   assert.equal(modeHasFeature('study', 'review'), true);

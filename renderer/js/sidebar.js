@@ -360,7 +360,7 @@ export async function initSidebar(root, { onOpenHub, onSwitchSpace } = {}) {
     onClick: () => openHubCb(),
     onContextmenu: (e) => {
       const cur = activeSpace();
-      const others = spaces().filter((s) => s.id !== cur?.id);
+      const others = spaces('study').filter((s) => s.id !== cur?.id);
       contextMenu(e, [
         ...others.map((s) => ({ label: `${s.name} (${getMode(s.mode).label})`, icon: getMode(s.mode).icon, run: () => switchSpaceCb(s.id) })),
         others.length && '-',

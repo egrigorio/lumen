@@ -1,16 +1,21 @@
-// Diálogo "Gerar resumo / flashcards / quiz" e "Perguntar ao agy" (pedido livre sobre o material): gera com o Antigravity CLI (agy) deste Mac e, como alternativa,
-// monta um prompt para colar no agente de IA do usuário (que cria um conjunto JSON importado automaticamente).
-import { h, clear, ico, modal, toast, uid, baseName, isModKey, fmtShortcut } from './dom.js';
+// Diálogo limpo "Gerar resumo / flashcards / quiz" e "Perguntar à IA" sobre um material aberto.
+import { h, clear, ico, modal, toast, uid, baseName, isModKey } from './dom.js';
 import { state, subjectOf, subject, addCards, addQuiz, updateSettings } from './state.js';
 import { openView, openFile } from './router.js';
 import { renderMarkdown } from './md.js';
-import { generatePrompt, copyText, summaryNotePath, askNotePath } from './agent-prompts.js';
+import { copyText, summaryNotePath, askNotePath } from './agent-prompts.js';
 import { openAgyAuthModal, isAuthRequiredError } from './views/agy-auth-modal.js';
+import { openCreateQuizModal } from './views/quiz.js';
+import { openSettings } from './views/settings.js';
 
 const api = window.lumen;
 
-export function openGenerate({ path, kind = 'cards' }) {
-  const sid = subjectOf(path) || '_';
+export function openGenerate({ path = null, subjectId = null, kind = 'cards' }) {
+  if (kind === 'quiz' && !path) {
+    openCreateQuizModal({ subjectId });
+    return;
+  }
+  const sid = subjectId || subjectOf(path) || '_';
   const name = baseName(path);
   const providerLabel = state.ai.provider === 'opencode' ? 'OpenCode' : state.ai.provider === 'claude' ? 'Claude' : 'Antigravity';
   const body = h('div', { class: 'gen' });
@@ -18,7 +23,7 @@ export function openGenerate({ path, kind = 'cards' }) {
   let jobId = null;
   const m = modal({
     title: { cards: 'Gerar flashcards', quiz: 'Gerar quiz', summary: 'Gerar resumo', ask: `Perguntar ao ${providerLabel}` }[kind],
-    width: kind === 'summary' || kind === 'ask' ? 680 : 560,
+    width: kind === 'summary' || kind === 'ask' ? 640 : 480,
     body,
     footer,
     onClose: () => { if (jobId) api.ai.cancel(jobId); },
@@ -35,43 +40,34 @@ export function openGenerate({ path, kind = 'cards' }) {
   const focus = h('input', { class: 'input', placeholder: 'Opcional — ex.: "capítulo 3", "configurações", "perguntas de prova"' });
   const remember = h('input', { type: 'checkbox' });
 
-  const promptBox = h('textarea', { class: 'textarea prompt-box', rows: 9, readOnly: true, 'aria-label': 'Prompt para o agente' });
-  const currentPrompt = () => generatePrompt({ kind, path, count: Number(count.value), focus: focus.value.trim(), language: language.value, vaultPath: state.data.settings.vaultPath, ask: ask.value.trim() });
-  const refreshPrompt = () => { promptBox.value = currentPrompt(); };
-  for (const el of [count, language]) el.addEventListener('change', refreshPrompt);
-  focus.addEventListener('input', refreshPrompt);
-  ask.addEventListener('input', refreshPrompt);
   // ⌘↩ / Ctrl+Enter no campo do pedido envia ao CLI.
   ask.addEventListener('keydown', (e) => { if (e.key === 'Enter' && isModKey(e) && state.ai.available) { e.preventDefault(); confirmDirect(); } });
 
   const form = () => {
-    refreshPrompt();
+    const hasCli = state.ai.available;
     clear(body).append(
       h('div', { class: 'gen-source' }, ico('file-text', 16), h('div', null, h('strong', null, name), h('div', { class: 'muted small' }, `${subject(sid).emoji} ${subject(sid).name}`))),
       ...(isAsk ? [h('label', { class: 'field' }, h('span', null, 'O que você quer fazer ou perguntar?'), ask)] : []),
       h('div', { class: 'row gap' },
         !textual && h('label', { class: 'field grow' }, h('span', null, 'Quantidade'), count),
         h('label', { class: 'field grow' }, h('span', null, 'Língua'), language)),
-      ...(isAsk ? [] : [h('label', { class: 'field' }, h('span', null, 'Foco'), focus)]),
-      h('p', { class: 'muted small' }, state.ai.available
-        ? `O ${providerLabel} deste Mac lê o material e gera o resultado. Prefere usar outro agente? Copie o prompt abaixo.`
-        : 'Nenhum agente de IA conectado: configure o Claude, o Antigravity ou o agente padrão (OpenCode) nas Configurações, ou copie o prompt abaixo.'),
-      h('label', { class: 'field' }, h('span', null, 'Prompt para outro agente'), promptBox),
-      h('p', { class: 'muted small' }, textual
-        ? (isSummary ? 'O agente salva o resumo como nota na pasta lumen da cadeira. ' : '')
-        : 'Cole no seu agente de IA (Claude Code, Claude Desktop, Cursor…). Quando ele terminar, o conjunto aparece aqui sozinho. ',
-        h('a', { class: 'inline-link', onClick: () => { m.close(); openView('agent'); } }, 'Conectar um agente')),
+      ...(isAsk ? [] : [h('label', { class: 'field' }, h('span', null, 'Foco (opcional)'), focus)]),
+      !hasCli && h('div', { class: 'notice' }, ico('info', 16),
+        h('div', null,
+          h('p', null, 'Nenhum provedor de IA conectado. Configure Claude, Antigravity ou OpenCode nas Configurações.'),
+          h('button', { type: 'button', class: 'link-btn', onClick: () => { m.close(); openSettings('ai'); } }, 'Abrir Configurações'))),
     );
-    const copy = async () => {
-      if (await copyText(currentPrompt())) toast('Prompt copiado. Cole no seu agente.', { kind: 'success' });
-      else { promptBox.focus(); promptBox.select(); toast(fmtShortcut('Não foi possível copiar; selecione o texto e use ⌘C.'), { kind: 'error' }); }
-    };
-    const hasCli = state.ai.available;
     clear(footer).append(
-      h('button', { class: hasCli ? 'btn' : 'btn primary', autofocus: !hasCli, onClick: copy }, ico('copy', 13), 'Copiar prompt'),
-      h('span', { class: 'spacer' }),
-      h('button', { class: 'btn', onClick: () => m.close() }, 'Fechar'),
-      hasCli ? h('button', { class: 'btn primary', autofocus: !isAsk, title: `Usa o ${providerLabel} deste Mac (⌘↩)`, onClick: confirmDirect }, ico('sparkles', 13), isAsk ? `Enviar ao ${providerLabel}` : `Gerar com ${providerLabel}`) : '');
+      h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Cancelar'),
+      h('button', {
+        type: 'button',
+        class: 'btn primary',
+        disabled: !hasCli,
+        autofocus: !isAsk && hasCli,
+        title: `Usa o ${providerLabel} (⌘↩)`,
+        onClick: confirmDirect,
+      }, ico('sparkles', 13), isAsk ? `Enviar ao ${providerLabel}` : `Gerar com ${providerLabel}`),
+    );
     if (isAsk) requestAnimationFrame(() => ask.focus());
   };
 

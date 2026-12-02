@@ -45,6 +45,7 @@ const DEFAULTS = () => ({
   quizAttempts: [],
   days: {}, // 'YYYY-MM-DD' -> { xp, seconds, reviews, correct, quizQ, quizCorrect, bySubject: { id: seconds } }
   fileMeta: {}, // relPath -> { status, confidence, lastOpened, seconds, starred }
+  subjectIndex: {}, // `${spaceId}::${subjectId}` -> { files, fileTopics, topics, hasExams, examFiles, updatedAt }
   achievements: {}, // id -> timestamp
 });
 

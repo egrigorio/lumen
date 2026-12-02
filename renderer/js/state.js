@@ -5,6 +5,7 @@ import { newSrs, schedule, isDue } from './lib/srs.js';
 import { hashKey } from './lib/cards-parser.js';
 import { getMode, modeHasFeature } from './lib/modes.js';
 import { getAccentPreset, getFontSizePreset, getReadingSizePreset, isViewFlagEnabled, DEFAULT_VIEWS } from './lib/preferences.js';
+import { aggregateTopicStats } from './lib/quiz-metrics.js';
 
 const api = window.lumen;
 const listeners = new Map();
@@ -574,6 +575,34 @@ export function recordQuizAttempt(quiz, answers) {
   checkAchievements();
   commit('quiz');
   return { score, total: answers.length };
+}
+
+export function getSubjectIndexCache(subjectId) {
+  const map = state.data?.subjectIndex || {};
+  const key = `${currentSpaceId()}::${subjectId}`;
+  return map[key] || { files: {}, fileTopics: {}, topics: [], hasExams: false, examFiles: [], updatedAt: 0 };
+}
+
+export async function refreshSubjectIndex(subjectId) {
+  if (!subjectId || !api.vault?.indexSubject) return getSubjectIndexCache(subjectId);
+  const res = await api.vault.indexSubject(subjectId);
+  if (!state.data.subjectIndex || typeof state.data.subjectIndex !== 'object') state.data.subjectIndex = {};
+  state.data.subjectIndex[`${currentSpaceId()}::${subjectId}`] = {
+    files: res.files || {},
+    fileTopics: res.fileTopics || {},
+    topics: Array.isArray(res.topics) ? res.topics : [],
+    hasExams: Boolean(res.hasExams),
+    examFiles: Array.isArray(res.examFiles) ? res.examFiles : [],
+    updatedAt: res.updatedAt || Date.now(),
+  };
+  return state.data.subjectIndex[`${currentSpaceId()}::${subjectId}`];
+}
+
+export function topicStatsForSubject(subjectId) {
+  return aggregateTopicStats(state.data?.quizAttempts || [], {
+    spaceId: currentSpaceId(),
+    subjectId,
+  });
 }
 
 // Quiz local a partir de flashcards: as respostas de outros cartões servem de distratores.

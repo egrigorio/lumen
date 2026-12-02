@@ -12,6 +12,7 @@ import { createPptxIn } from './pptx-editor.js';
 import { attachFolderToChat } from './assistant.js';
 import { askInHome } from './home-chat.js';
 import { openCardEditor } from './views/cards.js';
+import { openCreateQuizModal } from './views/quiz.js';
 
 const api = window.lumen;
 // Progresso e Agente de IA saíram da navegação: ficam no rodapé (sequência) e em Configurações.
@@ -229,12 +230,13 @@ function flashcardSets() {
 
 function createMenu(event, kind) {
   const sid = subjectOf(currentDir()) || currentDir() || null;
-  contextMenu(event, kind === 'cards' ? [
+  if (kind === 'quiz') {
+    openCreateQuizModal({ subjectId: sid });
+    return;
+  }
+  contextMenu(event, [
     { label: 'Gerar com o assistente…', icon: 'sparkles', run: () => askInHome('Crie flashcards sobre ') },
     { label: 'Escrever um cartão', icon: 'edit', run: () => openCardEditor({ subjectId: sid }) },
-  ] : [
-    { label: 'Gerar com o assistente…', icon: 'sparkles', run: () => askInHome('Crie um quiz de 10 perguntas sobre ') },
-    { label: 'Prática rápida dos flashcards', icon: 'play', run: () => openView('quiz') },
   ]);
 }
 

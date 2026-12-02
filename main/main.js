@@ -451,21 +451,37 @@ function registerIpc() {
   handle('vault:createNote', (dir, name) => vault.createNote(dir, name));
   handle('vault:createFolder', (dir, name) => vault.createFolder(dir, name));
   handle('vault:index', () => vault.getIndex());
-  handle('vault:indexSubject', async (subjectId) => {
-    const cleanId = String(subjectId || '').trim();
-    if (!cleanId) return { files: {}, fileTopics: {}, topics: [], hasExams: false, examFiles: [], reindexedCount: 0, updatedAt: Date.now() };
+  handle('vault:indexSubject', async (arg) => {
+    const isObj = arg && typeof arg === 'object';
+    const cleanId = String(isObj ? arg.subjectId : arg || '').trim();
+    const forceSynthesize = Boolean(isObj && arg.force);
+    const useAi = !(isObj && arg.useAi === false);
+    if (!cleanId) return { files: {}, fileTopics: {}, topics: [], hasExams: false, examFiles: [], reindexedCount: 0, aiSynthesized: false, updatedAt: Date.now() };
     const spaceId = store.data.activeSpaceId || 'study-default';
     const cacheKey = `${spaceId}::${cleanId}`;
     if (!store.data.subjectIndex || typeof store.data.subjectIndex !== 'object') store.data.subjectIndex = {};
     const prev = store.data.subjectIndex[cacheKey] || null;
     const subjectName = store.data.settings?.subjects?.[cleanId]?.name || cleanId;
-    const next = await indexSubjectIncremental({ vault, subjectId: cleanId, subjectName, cacheEntry: prev });
+    const provider = store.data.settings?.aiProvider || 'auto';
+    const aiReady = useAi && Boolean(ai.status(provider).available);
+    const model = provider === 'opencode' ? store.data.settings?.opencodeModel : 'fast';
+    const next = await indexSubjectIncremental({
+      vault,
+      subjectId: cleanId,
+      subjectName,
+      cacheEntry: prev,
+      forceSynthesize,
+      synthesizeTopics: aiReady
+        ? ({ subjectName: sn, files, headings }) => ai.synthesizeTopics({ subjectName: sn, files, headings, provider, model })
+        : null,
+    });
     store.data.subjectIndex[cacheKey] = {
       files: next.files,
       fileTopics: next.fileTopics,
       topics: next.topics,
       hasExams: next.hasExams,
       examFiles: next.examFiles,
+      aiSynthesized: Boolean(next.aiSynthesized),
       updatedAt: next.updatedAt,
     };
     store.replace(store.data);

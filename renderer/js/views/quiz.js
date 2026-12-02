@@ -51,12 +51,12 @@ export function openCreateQuizModal({ subjectId = null, topics: initialTopics = 
     onClose: () => { if (jobId) api.ai.cancel(jobId); },
   });
 
-  const loadSubjectIndex = async (sid) => {
+  const loadSubjectIndex = async (sid, { force = false } = {}) => {
     loadingIndex = true;
     indexData = getSubjectIndexCache(sid);
     paintForm();
     try {
-      const fresh = await refreshSubjectIndex(sid);
+      const fresh = await refreshSubjectIndex(sid, { force });
       if (selectedSubject === sid && m.el.isConnected) {
         indexData = fresh;
         if (!indexData.hasExams) useExams = false;
@@ -210,6 +210,13 @@ export function openCreateQuizModal({ subjectId = null, topics: initialTopics = 
                 h('button', {
                   type: 'button',
                   class: 'btn ghost small',
+                  disabled: loadingIndex,
+                  title: 'Re-sintetizar tópicos da cadeira',
+                  onClick: () => loadSubjectIndex(selectedSubject, { force: true }),
+                }, ico('refresh', 12), loadingIndex ? 'Atualizando…' : 'Atualizar tópicos'),
+                h('button', {
+                  type: 'button',
+                  class: 'btn ghost small',
                   onClick: () => { chosenTopics = new Set(topicPool); paintForm(); },
                 }, 'Selecionar todos'),
                 h('button', {
@@ -349,12 +356,22 @@ export function renderQuizList(container) {
   container.append(page);
 
   let mapSubjectId = getSubjectIds()[0] || null;
+  let refreshingTopics = false;
   const indexedThisVisit = new Set();
 
-  const ensureMapIndexed = (sid) => {
-    if (!sid || indexedThisVisit.has(sid)) return;
+  const ensureMapIndexed = (sid, { force = false } = {}) => {
+    if (!sid || (!force && indexedThisVisit.has(sid))) return;
     indexedThisVisit.add(sid);
-    refreshSubjectIndex(sid).then(() => { if (page.isConnected) paint(); }).catch(() => {});
+    if (force) {
+      refreshingTopics = true;
+      paint();
+    }
+    refreshSubjectIndex(sid, { force })
+      .catch(() => {})
+      .finally(() => {
+        if (force) refreshingTopics = false;
+        if (page.isConnected) paint();
+      });
   };
 
   const paint = () => {
@@ -409,7 +426,15 @@ export function renderQuizList(container) {
       const mapSection = h('section', { class: 'topic-map' },
         h('div', { class: 'section-head topic-map-head' },
           h('h2', null, 'Mapa de tópicos'),
-          switcher));
+          h('div', { class: 'row', style: { gap: '8px', alignItems: 'center' } },
+            h('button', {
+              type: 'button',
+              class: 'btn ghost small',
+              disabled: refreshingTopics,
+              title: 'Re-sintetizar tópicos desta cadeira',
+              onClick: () => ensureMapIndexed(mapSubjectId, { force: true }),
+            }, ico('refresh', 12), refreshingTopics ? 'Atualizando…' : 'Atualizar tópicos'),
+            switcher)));
 
       if (rows.length) {
         mapSection.append(h('div', { class: 'list topic-map-list' }, rows.map((row) => h('div', { class: 'list-row topic-map-row' },

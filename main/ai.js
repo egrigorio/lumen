@@ -58,6 +58,18 @@ const SCHEMAS = {
       },
     },
   },
+  topics: {
+    type: 'object',
+    required: ['topics'],
+    properties: {
+      topics: {
+        type: 'array',
+        items: { type: 'string' },
+        minItems: 1,
+        maxItems: 20,
+      },
+    },
+  },
 };
 
 // Modelos oferecidos nas Configurações (ids de `agy models`). Valores antigos ('haiku', 'sonnet') são mapeados.
@@ -272,6 +284,17 @@ ${source}
 Escreva em ${lang}. Use Markdown simples (e LaTeX entre $...$ para fórmulas) quando ajudar.${topicFilterLine}${examLine}${focusLine}
 `;
   const topicLine = '\n"topic" é o tema/seção do material a que a pergunta pertence (2 a 5 palavras, consistente entre itens).';
+  if (kind === 'topics') {
+    return `${common}
+
+Analise a estrutura de arquivos e títulos da cadeira acima e sintetize uma lista limpa de 5 a 15 tópicos reais de estudo agrupados por área/módulo.
+Regras:
+- Agrupe subseções próximas em tópicos de estudo coerentes e práticos (2 a 6 palavras por tópico).
+- REMOVA completamente seções meta/administrativas ou introdutórias (ex.: Introduction, Why should I take this module, Module Objectives, Overview, Summary, Conclusion, Quiz, Check Your Understanding, References, Table of Contents, Packet Tracer Overview, Glossário).
+- REMOVA numerações quebradas de subseção (ex.: "1.0.1", "1.1.3") e duplicatas.
+- Mantenha o idioma principal dos materiais.
+- Devolva apenas o objeto JSON com o campo "topics" (lista de strings).`;
+  }
   if (kind === 'ask') {
     return `${common}
 
@@ -349,7 +372,21 @@ class AI {
     if (child) child.kill('SIGTERM');
   }
 
-  async generate({ id, kind, absPath, subjectDir, subjectName = '', topics = [], examMode = 'none', examFiles = [], count = 12, language, focus, ask, model, provider: preferred = 'auto' }) {
+  async synthesizeTopics({ subjectName = '', files = [], headings = [], provider = 'auto', model = 'fast' } = {}) {
+    const fileLines = (Array.isArray(files) ? files : []).slice(0, 60).map((f) => `- ${f}`).join('\n');
+    const headingLines = (Array.isArray(headings) ? headings : []).slice(0, 120).map((h) => `- ${h}`).join('\n');
+    const inlineSource = `Estrutura da cadeira "${subjectName || 'Cadeira'}":\n<material>\nArquivos:\n${fileLines || '(nenhum)'}\n\nTítulos encontrados:\n${headingLines || '(nenhum)'}\n</material>`;
+    const res = await this.generate({
+      id: `topics-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      kind: 'topics',
+      inlineSource,
+      model,
+      provider,
+    });
+    return Array.isArray(res?.topics) ? res.topics : [];
+  }
+
+  async generate({ id, kind, absPath, subjectDir, subjectName = '', inlineSource = '', topics = [], examMode = 'none', examFiles = [], count = 12, language, focus, ask, model, provider: preferred = 'auto' }) {
     const bins = this.#bins();
     const provider = resolveProvider(preferred, bins);
     if (!provider) {
@@ -368,7 +405,9 @@ class AI {
     try {
       let source;
       let attachedFile = null;
-      if (subjectDir && !absPath) {
+      if (inlineSource && !absPath && !subjectDir) {
+        source = String(inlineSource).slice(0, MAX_INLINE_CHARS);
+      } else if (subjectDir && !absPath) {
         const collected = [];
         const walk = async (dir, relBase = '') => {
           let entries;
@@ -579,6 +618,21 @@ function parseResult(kind, stdout, provider = 'agy') {
   const data = isUseful(kind, so) ? so : isUseful(kind, fromText) ? fromText : so || fromText;
   if (!data) throw new Error(`Não foi possível interpretar a resposta do ${cliName}.`);
 
+  if (kind === 'topics') {
+    const seen = new Set();
+    const topics = (data.topics || [])
+      .map((t) => String(t || '').trim())
+      .filter((t) => {
+        if (!t || t.length < 2) return false;
+        const k = t.toLowerCase();
+        if (seen.has(k)) return false;
+        seen.add(k);
+        return true;
+      })
+      .slice(0, 20);
+    if (!topics.length) throw new Error(`O ${cliName} não devolveu nenhum tópico.`);
+    return { topics };
+  }
   if (kind === 'summary' || kind === 'ask') {
     const markdown = String(data.markdown || '').trim();
     if (!markdown) throw new Error(kind === 'ask' ? `O ${cliName} não devolveu nenhuma resposta.` : `O ${cliName} não devolveu nenhum resumo.`);
@@ -601,6 +655,7 @@ function parseResult(kind, stdout, provider = 'agy') {
 
 function isUseful(kind, d) {
   if (!d || typeof d !== 'object') return false;
+  if (kind === 'topics') return Array.isArray(d.topics) && d.topics.length > 0;
   if (kind === 'summary' || kind === 'ask') return typeof d.markdown === 'string' && d.markdown.trim().length > 0;
   if (kind === 'cards') return Array.isArray(d.cards) && d.cards.length > 0;
   return Array.isArray(d.questions) && d.questions.length > 0;

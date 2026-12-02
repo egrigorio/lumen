@@ -72,12 +72,43 @@ const SCHEMAS = {
   },
 };
 
-// Modelos oferecidos nas Configurações (ids de `agy models`). Valores antigos ('haiku', 'sonnet') são mapeados.
-const MODELS = { fast: 'gemini-3.8-flash-medium', quality: 'claude-sonnet-4-6' };
-function resolveModel(m, provider = 'agy') {
+// Modelos padrão por tier. Quando o CLI expõe lista de modelos (ex.: `agy models`), o preset
+// 'fast' seleciona dinamicamente o modelo mais básico/rápido entre os recentes disponíveis.
+const MODELS = { fast: 'gemini-2.5-flash', quality: 'claude-sonnet-4-6' };
+const DISCONTINUED_MODEL_RE = /gemini-3\.8-flash/i;
+
+function extractModelVersion(id) {
+  const m = String(id || '').match(/(\d+)(?:\.(\d+))?/);
+  if (!m) return 0;
+  return Number(m[1]) + (m[2] ? Number(m[2]) / 100 : 0);
+}
+
+function pickFastModel(availableModels = [], provider = 'agy') {
+  const list = (Array.isArray(availableModels) ? availableModels : [])
+    .map((m) => (typeof m === 'string' ? m.trim() : String(m?.value || m?.id || '').trim()))
+    .filter((id) => id && !DISCONTINUED_MODEL_RE.test(id));
+  if (!list.length) {
+    if (provider === 'claude') return 'haiku';
+    if (provider === 'opencode') return null;
+    return MODELS.fast;
+  }
+  const score = (id) => {
+    const low = id.toLowerCase();
+    const ver = extractModelVersion(low);
+    const isBasic = /(flash-lite|flash|haiku|mini|nano|free|fast)/i.test(low);
+    const isHeavy = /(opus|ultra|pro|sonnet|reasoning|max)/i.test(low) && !isBasic;
+    // Prioriza tier básico/leve recente (ex.: gemini-2.5-flash, gemini-3.0-flash, haiku) sobre modelos pesados.
+    return (isBasic ? 1000 : isHeavy ? 100 : 400) + ver * 10 - (/(lite|nano)/i.test(low) ? 0.5 : 0);
+  };
+  return list.slice().sort((a, b) => score(b) - score(a) || a.localeCompare(b))[0];
+}
+
+function resolveModel(m, provider = 'agy', availableModels = null) {
   if (provider === 'opencode') {
     const clean = String(m || '').trim();
-    if (!clean || ['fast', 'quality', 'haiku', 'sonnet'].includes(clean)) return null;
+    if (!clean || ['fast', 'quality', 'haiku', 'sonnet'].includes(clean)) {
+      return Array.isArray(availableModels) && availableModels.length ? pickFastModel(availableModels, 'opencode') : null;
+    }
     return clean;
   }
   if (provider === 'claude') {
@@ -87,9 +118,12 @@ function resolveModel(m, provider = 'agy') {
     if (clean === 'opus' || /^claude-/i.test(clean)) return clean;
     return 'sonnet';
   }
-  if (!m || m === 'haiku' || m === 'fast') return MODELS.fast;
-  if (m === 'sonnet' || m === 'quality') return MODELS.quality;
-  return m;
+  const clean = String(m || '').trim();
+  if (!clean || clean === 'haiku' || clean === 'fast' || DISCONTINUED_MODEL_RE.test(clean)) {
+    return Array.isArray(availableModels) && availableModels.length ? pickFastModel(availableModels, 'agy') : MODELS.fast;
+  }
+  if (clean === 'sonnet' || clean === 'quality') return MODELS.quality;
+  return clean;
 }
 
 function isExecutableFile(filePath, platform = process.platform) {
@@ -247,6 +281,27 @@ async function installOpenCode({ platform = process.platform, spawnFn = spawn, f
   throw new Error(`Não foi possível instalar o OpenCode automaticamente: ${lastErr?.message || 'erro desconhecido'}.`);
 }
 
+function listAgyModels(bin = findAgy()) {
+  if (!bin) return Promise.resolve([]);
+  return new Promise((resolve) => {
+    const env = { ...process.env, PATH: buildCliPath(bin) };
+    const child = spawnCli(bin, ['models'], { env, stdio: ['ignore', 'pipe', 'ignore'] });
+    let stdout = '';
+    const timer = setTimeout(() => { try { child.kill(); } catch {} resolve([]); }, 8000);
+    child.stdout.on('data', (d) => { if (stdout.length < 512 * 1024) stdout += d; });
+    child.on('error', () => { clearTimeout(timer); resolve([]); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) return resolve([]);
+      const list = String(stdout || '')
+        .split(/\r?\n/)
+        .map((line) => line.trim().replace(/^[-*•]\s*/, '').split(/\s+/)[0])
+        .filter((id) => /^[a-z][a-z0-9_.-]{2,}$/i.test(id) && !/^(fetching|available|models|error|please|usage)$/i.test(id));
+      resolve([...new Set(list)]);
+    });
+  });
+}
+
 function listOpenCodeModels(bin = findOpenCode()) {
   if (!bin) return Promise.resolve([]);
   return new Promise((resolve) => {
@@ -343,6 +398,17 @@ class AI {
     this.claudeBin = claudeBin || null;
     this.opencodeBin = opencodeBin || null;
     this.getApiKey = typeof getApiKey === 'function' ? getApiKey : () => null;
+    this._agyModelsCache = { list: null, at: 0 };
+  }
+
+  async #getAgyModels(bin) {
+    const now = Date.now();
+    if (this._agyModelsCache.list && now - this._agyModelsCache.at < 10 * 60 * 1000) {
+      return this._agyModelsCache.list;
+    }
+    const list = await listAgyModels(bin);
+    this._agyModelsCache = { list, at: now };
+    return list;
   }
 
   #bins() {
@@ -501,7 +567,10 @@ class AI {
         const text = parseOpenCodeOutput(stdout);
         return parseResult(kind, JSON.stringify({ status: 'SUCCESS', response: text }), 'opencode');
       }
-      const args = ['-p', prompt, '--output-format', 'json', '--model', resolveModel(model, 'agy'), '--disable-slash-commands',
+      const needsDynamicFast = !model || model === 'fast' || model === 'haiku' || DISCONTINUED_MODEL_RE.test(String(model));
+      const agyModels = needsDynamicFast ? await this.#getAgyModels(bin) : null;
+      const chosenAgyModel = resolveModel(model, 'agy', agyModels);
+      const args = ['-p', prompt, '--output-format', 'json', '--model', chosenAgyModel, '--disable-slash-commands',
         '--sandbox', '--json-schema', JSON.stringify(SCHEMAS[kind]), '--print-timeout', `${Math.round(TIMEOUT_MS / 1000)}s`];
       const stdout = await this.#run(id, bin, args, work, 'agy');
       return parseResult(kind, stdout, 'agy');
@@ -662,6 +731,6 @@ function isUseful(kind, d) {
 }
 
 module.exports = {
-  AI, parseResult, parseOpenCodeOutput, parseClaudeOutput, resolveModel, resolveProvider,
-  findBin, buildCliPath, spawnCli, findAgy, findClaude, findOpenCode, listOpenCodeModels, installOpenCode,
+  AI, parseResult, parseOpenCodeOutput, parseClaudeOutput, resolveModel, pickFastModel, resolveProvider,
+  findBin, buildCliPath, spawnCli, findAgy, findClaude, findOpenCode, listAgyModels, listOpenCodeModels, installOpenCode,
 };

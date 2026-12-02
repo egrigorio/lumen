@@ -87,7 +87,7 @@ function wireQuote() {
 }
 
 // Modelos padrão por configuração (antes da sessão existir, quando ainda não sabemos a lista do agente).
-const DEFAULT_MODEL = { fast: 'gemini-3.8-flash', quality: 'claude-sonnet-4-6' };
+const DEFAULT_MODEL = { fast: 'gemini-2.5-flash', quality: 'claude-sonnet-4-6' };
 const currentProvider = () => (state.ai?.provider === 'opencode' ? 'opencode' : state.ai?.provider === 'claude' ? 'claude' : 'agy');
 const modelsStorageKey = (provider = currentProvider()) => `lumen.agentModels.${provider}`;
 const knownModels = (provider = currentProvider()) => {
@@ -328,8 +328,13 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
       paintEffort();
       return;
     }
-    const wanted = model?.currentValue || DEFAULT_MODEL[state.data.settings.aiModel] || DEFAULT_MODEL.fast;
-    const options = model?.options || [{ value: DEFAULT_MODEL.fast, name: 'Gemini 3.8 Flash' }, { value: DEFAULT_MODEL.quality, name: 'Claude Sonnet 4.6' }];
+    const rawOptions = (model?.options || [{ value: DEFAULT_MODEL.fast, name: 'Gemini 2.5 Flash' }, { value: DEFAULT_MODEL.quality, name: 'Claude Sonnet 4.6' }])
+      .filter((o) => !/gemini-3\.8-flash/i.test(String(o?.value || '')));
+    const options = rawOptions.length ? rawOptions : [{ value: DEFAULT_MODEL.fast, name: 'Gemini 2.5 Flash' }, { value: DEFAULT_MODEL.quality, name: 'Claude Sonnet 4.6' }];
+    const rawWanted = model?.currentValue && !/gemini-3\.8-flash/i.test(model.currentValue)
+      ? model.currentValue
+      : (DEFAULT_MODEL[state.data.settings.aiModel] || DEFAULT_MODEL.fast);
+    const wanted = options.some((o) => o.value === rawWanted) ? rawWanted : options[0].value;
     clear(modelSel).append(...options.map((o) => h('option', { value: o.value, selected: o.value === wanted }, o.name.replace(/\s*\(.*\)$/, ''))));
     paintModelLogo();
     paintEffort();

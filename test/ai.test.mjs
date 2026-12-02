@@ -10,7 +10,9 @@ const {
   parseResult,
   parseOpenCodeOutput,
   resolveModel,
+  pickFastModel,
   resolveProvider,
+  listAgyModels,
   listOpenCodeModels,
 } = createRequire(import.meta.url)('../main/ai.js');
 
@@ -149,6 +151,54 @@ process.exit(1);
     assert.strictEqual(pdfCall[0], 'run');
     assert.ok(!pdfCall.includes('-m'));
     assert.ok(pdfCall.includes('-f'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('agy: pickFastModel e resolveModel substituem 3.8-flash descontinuado pelo modelo básico recente disponível', async () => {
+  assert.strictEqual(resolveModel('gemini-3.8-flash-medium', 'agy'), 'gemini-2.5-flash');
+  assert.strictEqual(resolveModel('fast', 'agy'), 'gemini-2.5-flash');
+  assert.strictEqual(
+    pickFastModel(['gemini-3.8-flash-medium', 'claude-opus-4-6', 'gemini-2.5-flash', 'gemini-3.0-flash'], 'agy'),
+    'gemini-3.0-flash',
+  );
+  assert.strictEqual(
+    resolveModel('fast', 'agy', ['claude-sonnet-4-6', 'gemini-2.5-flash']),
+    'gemini-2.5-flash',
+  );
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-agy-models-'));
+  const logFile = path.join(dir, 'agy-calls.jsonl');
+  const fakeAgy = path.join(dir, 'agy.js');
+  fs.writeFileSync(fakeAgy, `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(logFile)}, JSON.stringify(args) + '\\n');
+if (args[0] === 'models') {
+  console.log('Available models:\\n- claude-sonnet-4-6\\n- gemini-3.0-flash\\n- gemini-2.5-flash\\n');
+  process.exit(0);
+}
+console.log(JSON.stringify({
+  status: 'SUCCESS',
+  structured_output: { title: 'Quiz', questions: [{ q: 'Q?', options: ['A', 'B', 'C', 'D'], answer: 0, explain: 'E', topic: 'T' }] },
+}));
+`, { mode: 0o755 });
+
+  try {
+    const listed = await listAgyModels(fakeAgy);
+    assert.deepStrictEqual(listed, ['claude-sonnet-4-6', 'gemini-3.0-flash', 'gemini-2.5-flash']);
+
+    const ai = new AI({ agyBin: fakeAgy, claudeBin: null, opencodeBin: null });
+    const mdPath = path.join(dir, 'nota.md');
+    fs.writeFileSync(mdPath, '# Redes\nTCP e UDP.');
+    await ai.generate({ id: 'job-agy-1', kind: 'quiz', absPath: mdPath, model: 'fast', provider: 'agy' });
+
+    const calls = fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const genCall = calls[calls.length - 1];
+    assert.strictEqual(calls[0][0], 'models');
+    const modelIdx = genCall.indexOf('--model');
+    assert.strictEqual(genCall[modelIdx + 1], 'gemini-3.0-flash');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

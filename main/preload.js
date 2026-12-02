@@ -27,6 +27,7 @@ contextBridge.exposeInMainWorld('lumen', {
     createNote: (dir, name) => invoke('vault:createNote', dir, name),
     createFolder: (dir, name) => invoke('vault:createFolder', dir, name),
     index: () => invoke('vault:index'),
+    indexSubject: (subjectId) => invoke('vault:indexSubject', subjectId),
     search: (q) => invoke('vault:search', q),
     backlinks: (rel) => invoke('vault:backlinks', rel),
     importFiles: (dir, sources) => invoke('vault:import', dir, sources),

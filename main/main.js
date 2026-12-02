@@ -17,6 +17,7 @@ const { WebScraper, WEB_PARTITION, uniqueDestPath } = require('./web-scraper');
 const { WebTabManager } = require('./web-tabs');
 const mcpInstaller = require('./mcp-installer');
 const { seedExampleSpaces } = require('./examples');
+const { indexSubjectIncremental } = require('./subject-index');
 const { askLumenHelp } = require('./help-agent');
 const { ChatStore } = require('./chats');
 const { Updater } = require('./updater');
@@ -448,6 +449,26 @@ function registerIpc() {
   handle('vault:createNote', (dir, name) => vault.createNote(dir, name));
   handle('vault:createFolder', (dir, name) => vault.createFolder(dir, name));
   handle('vault:index', () => vault.getIndex());
+  handle('vault:indexSubject', async (subjectId) => {
+    const cleanId = String(subjectId || '').trim();
+    if (!cleanId) return { files: {}, fileTopics: {}, topics: [], hasExams: false, examFiles: [], reindexedCount: 0, updatedAt: Date.now() };
+    const spaceId = store.data.activeSpaceId || 'study-default';
+    const cacheKey = `${spaceId}::${cleanId}`;
+    if (!store.data.subjectIndex || typeof store.data.subjectIndex !== 'object') store.data.subjectIndex = {};
+    const prev = store.data.subjectIndex[cacheKey] || null;
+    const subjectName = store.data.settings?.subjects?.[cleanId]?.name || cleanId;
+    const next = await indexSubjectIncremental({ vault, subjectId: cleanId, subjectName, cacheEntry: prev });
+    store.data.subjectIndex[cacheKey] = {
+      files: next.files,
+      fileTopics: next.fileTopics,
+      topics: next.topics,
+      hasExams: next.hasExams,
+      examFiles: next.examFiles,
+      updatedAt: next.updatedAt,
+    };
+    store.replace(store.data);
+    return next;
+  });
   handle('vault:search', (q) => vault.search(q));
   handle('vault:backlinks', (rel) => vault.backlinks(rel));
   handle('vault:import', async (dirRel, sources) => {
@@ -624,6 +645,11 @@ function registerIpc() {
     const model = effective === 'opencode'
       ? (store.data.settings.opencodeModel || '')
       : (store.data.settings.aiModel || 'fast');
+    if (opts.subjectId && !opts.path) {
+      const subjectDir = vault.resolve(opts.subjectId);
+      const subjectName = store.data.settings?.subjects?.[opts.subjectId]?.name || opts.subjectId;
+      return ai.generate({ ...opts, subjectDir, subjectName, provider, model });
+    }
     return ai.generate({ ...opts, absPath: resolveFile(opts.path), provider, model });
   });
   handle('ai:cancel', (id) => ai.cancel(id));

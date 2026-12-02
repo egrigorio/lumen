@@ -19,6 +19,7 @@ import { resetHomeChats } from './home-chat.js';
 import { initStudyFiles, withStudySyncHeld } from './studyfiles.js';
 import { pendingDocxSaves } from './docx-editor.js';
 import { pendingPptxSaves } from './pptx-editor.js';
+import { createWebDock } from './web-dock.js';
 import { kindOf } from './lib/filetypes.js';
 
 const api = window.lumen;
@@ -605,7 +606,8 @@ async function main() {
       els.focus,
       h('button', { class: 'search-chip', title: 'Abrir rapidamente (⌘P)', onClick: () => openPalette('files', { onSpaces: enterHub }) }, ico('search', 14), h('span', null, 'Buscar'), h('kbd', null, fmtShortcut('⌘P'))),
       els.inspectorToggle));
-  root.append(els.hub, els.sidebar, h('main', { id: 'main' }, toolbar, h('div', { id: 'stage' }, setupPanes(), inspectorResizer(), els.inspector)));
+  els.webDock = createWebDock();
+  root.append(els.hub, els.sidebar, h('main', { id: 'main' }, toolbar, h('div', { id: 'stage' }, setupPanes(), inspectorResizer(), els.inspector, els.webDock.el)));
 
   setupTabDnd();
   setFocusLength(store.state.data.settings.focusMinutes || 25);

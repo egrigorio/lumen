@@ -106,6 +106,19 @@ contextBridge.exposeInMainWorld('lumen', {
     status: () => invoke('web:status'),
     login: (url) => invoke('web:login', { url }),
     disconnect: (origin) => invoke('web:disconnect', origin),
+    dockState: () => invoke('web:dockState'),
+    setDockBounds: (bounds) => invoke('web:setDockBounds', bounds),
+    setDockVisible: (visible, mode = null) => invoke('web:setDockVisible', { visible: Boolean(visible), mode }),
+    dockBack: () => invoke('web:dockBack'),
+    dockReload: () => invoke('web:dockReload'),
+    resumeTakeover: () => invoke('web:resumeTakeover'),
+    onDockState: (fn) => {
+      const listener = (_e, st) => fn(st);
+      ipcRenderer.on('web:dockState', listener);
+      return () => ipcRenderer.removeListener('web:dockState', listener);
+    },
+    hints: () => invoke('web:hints'),
+    clearHint: (domain) => invoke('web:clearHint', domain),
   },
   system: {
     activity: () => invoke('system:activity'),

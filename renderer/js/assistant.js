@@ -100,13 +100,18 @@ const knownModels = (provider = currentProvider()) => {
 
 const TOOL_LABEL = {
   doc_info: 'Vendo o arquivo e a seleção', doc_read: 'Lendo o documento', doc_edit: 'Editando o documento', doc_export_pdf: 'Exportando PDF',
-  lumen_overview: 'Consultando a pasta de estudo', lumen_list_files: 'Listando arquivos', lumen_read_file: 'Lendo um material',
+  lumen_overview: 'Consultando a pasta de estudo', lumen_list_files: 'Listando arquivos', lumen_list_dir: 'Listando pasta',
+  lumen_mkdir: 'Criando pasta', lumen_move_file: 'Organizando arquivo', lumen_read_file: 'Lendo um material',
   lumen_search: 'Buscando nas notas', lumen_list_study_sets: 'Vendo os conjuntos de estudo',
   lumen_create_flashcards: 'Criando flashcards', lumen_create_quiz: 'Criando quiz', lumen_write_note: 'Salvando nota Markdown',
   web_open: 'Abrindo página na aba do portal', web_snapshot: 'Lendo conteúdo da página', web_act: 'Interagindo com a página',
-  web_run_script: 'Extraindo conteúdo do módulo', web_close: 'Fechando aba do portal',
+  web_run_script: 'Extraindo conteúdo do módulo', web_close: 'Fechando aba do portal', web_save_site_hint: 'Salvando dica de navegação',
   web_browse: 'Consultando portal na web', web_download: 'Baixando material para a pasta', web_login: 'Abrindo janela de login do portal',
 };
+const WEB_LIVE_TOOLS = new Set(['web_open', 'web_snapshot', 'web_act', 'web_run_script', 'web_download', 'web_browse', 'web_login']);
+function shortDomain(rawUrl) {
+  try { return new URL(String(rawUrl || '')).hostname.replace(/^www\./, ''); } catch { return ''; }
+}
 function toolLabel(call) {
   const name = String(call.name || '').replace(/^mcp_+lumen_doc_+|^mcp_+lumen_+/, '');
   return TOOL_LABEL[name] || call.title || name || 'Ferramenta';
@@ -216,8 +221,42 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
     input,
     imgFileInput,
     h('div', { class: 'chat-compose-foot' }, attachBtn, ctxChip, h('span', { class: 'spacer' }), modelWrap, effortSel, sendBtn));
+  const webLiveText = h('span', { class: 'chat-web-live-text' });
+  const webLiveBtn = h('button', {
+    type: 'button',
+    class: 'btn tiny',
+    onClick: () => api.web?.setDockVisible?.(!webDockState.visible),
+  }, 'Ver ao vivo');
+  const webLiveBar = h('div', { class: 'chat-web-live', hidden: true },
+    ico('external', 13),
+    webLiveText,
+    webLiveBtn);
+  let webDockState = { visible: false, mode: 'agent', url: '', action: '', hasTab: false };
+  let webToolActive = false;
+
+  function paintWebLive() {
+    const isTakeover = webDockState.mode === 'takeover';
+    const show = isTakeover || (running && (webToolActive || webDockState.hasTab));
+    webLiveBar.hidden = !show;
+    webLiveBar.classList.toggle('takeover', isTakeover);
+    if (!show) return;
+    const domain = shortDomain(webDockState.url) || 'Portal web';
+    if (isTakeover) {
+      webLiveText.textContent = `Login necessário em ${domain} — conclua no painel ao lado.`;
+    } else {
+      const act = webDockState.action || 'Navegando…';
+      webLiveText.textContent = `${domain} · ${act}`;
+    }
+    webLiveBtn.textContent = webDockState.visible ? 'Ocultar' : 'Ver ao vivo';
+  }
+
+  const unsubWebDock = api.web?.onDockState?.((st) => {
+    webDockState = { ...webDockState, ...(st || {}) };
+    paintWebLive();
+  }) || null;
+
   const body = h('div', { class: 'chat-body' },
-    h('div', { class: 'chat-list-wrap' }, list, jumpBtn), thinking, compose);
+    h('div', { class: 'chat-list-wrap' }, list, jumpBtn), thinking, webLiveBar, compose);
   const el = vault
     ? h('section', { class: 'assistant home-chat' }, body)
     : h('section', { class: `insp-section assistant ${collapsed ? 'collapsed' : ''}` },
@@ -750,11 +789,13 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
 
   function setRunning(on) {
     running = on;
+    if (!on) webToolActive = false;
     thinking.hidden = !on;
     clear(sendBtn).append(ico(on ? 'stop' : 'arrow-up', 15));
     sendBtn.title = on ? 'Parar resposta' : 'Enviar (↩)';
     sendBtn.setAttribute('aria-label', on ? 'Parar resposta' : 'Enviar');
     sendBtn.classList.toggle('stop', on);
+    paintWebLive();
   }
 
   function createToolGroup() {
@@ -849,7 +890,15 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
             tools.set(u.toolCallId, entry);
           }
           const status = u.status || 'in_progress';
+          const rawToolName = String(u.name || '').replace(/^mcp_+lumen_doc_+|^mcp_+lumen_+/, '');
           const label = toolLabel(u);
+          if (WEB_LIVE_TOOLS.has(rawToolName)) {
+            webToolActive = true;
+            const rawUrl = u?.rawInput?.url || u?.args?.url || '';
+            if (rawUrl && !webDockState.url) webDockState.url = rawUrl;
+            if (status !== 'completed') webDockState.action = label;
+            paintWebLive();
+          }
           const shortLabel = label.length > 90 ? `${label.slice(0, 90)}…` : label;
           entry.item.status = status;
           entry.item.label = shortLabel;
@@ -1439,6 +1488,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     // Chamado quando o arquivo terminou de carregar (ctx.docApi passa a existir).
     ready() { if (list.querySelector('.chat-empty')) emptyState(); ctx.docApi?.setZone?.(area); paintCtx(); },
     dispose() {
+      unsubWebDock?.();
       for (const cancel of [...pendingDiffs]) cancel();
       document.removeEventListener('selectionchange', onSel);
       instances.delete(self);

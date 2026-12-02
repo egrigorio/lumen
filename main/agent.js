@@ -281,7 +281,7 @@ class AgentHost {
             reply({ result: { tools } });
           } else if (msg.type === 'call') {
             if (!chat) { reply({ error: 'Esta conversa foi encerrada.' }); continue; }
-            const webToolNames = ['web_open', 'web_snapshot', 'web_act', 'web_run_script', 'web_close', 'web_browse', 'web_download', 'web_login', 'lumen_write_note'];
+            const webToolNames = ['web_open', 'web_snapshot', 'web_act', 'web_run_script', 'web_close', 'web_browse', 'web_download', 'web_login', 'lumen_write_note', 'web_save_site_hint'];
             if (this.webScraper && webToolNames.includes(msg.name)) {
               if (chat.restricted) {
                 reply({ error: 'Ferramentas da web e escrita de notas estão bloqueadas quando a restrição de zona está ativa.' });
@@ -297,6 +297,7 @@ class AgentHost {
               else if (msg.name === 'web_browse') run = this.webScraper.browse(args);
               else if (msg.name === 'web_download') run = this.webScraper.download(args);
               else if (msg.name === 'lumen_write_note') run = this.webScraper.writeNote(args);
+              else if (msg.name === 'web_save_site_hint') run = Promise.resolve(this.webScraper.saveSiteHint(args));
               else run = this.webScraper.login(args);
               run.then((result) => reply({ result })).catch((err) => reply({ error: err.message || String(err) }));
               continue;
@@ -522,7 +523,7 @@ class AgentHost {
     const deny = options.find((o) => o.kind === 'reject_once') || options.find((o) => /reject/.test(o.kind));
     const chat = chatId ? this.chats.get(chatId) : null;
     if (/^mcp_lumen_doc_/.test(name) && allow) { this.#respond(m.id, { outcome: { outcome: 'selected', optionId: allow.optionId } }); return; }
-    if (chat?.restricted && (/^mcp_lumen_lumen_(read_file|search|list_files|overview)$/.test(name) || toolCall?.kind === 'read' || /^(read_file|view_file|grep_search|find_by_name|list_dir)$/.test(name))) {
+    if (chat?.restricted && (/^mcp_lumen_lumen_(read_file|search|list_files|overview|list_dir|mkdir|move_file)$/.test(name) || toolCall?.kind === 'read' || /^(read_file|view_file|grep_search|find_by_name|list_dir)$/.test(name))) {
       this.#respond(m.id, { outcome: deny ? { outcome: 'selected', optionId: deny.optionId } : { outcome: 'cancelled' } });
       if (chatId) this.send('agent:update', { chatId, update: { sessionUpdate: 'lumen_zone_blocked', title: toolCall?.title || name } });
       return;
@@ -759,15 +760,16 @@ class AgentHost {
       'mcp__lumen_doc__web_open', 'mcp__lumen_doc__web_snapshot', 'mcp__lumen_doc__web_act',
       'mcp__lumen_doc__web_run_script', 'mcp__lumen_doc__web_close', 'mcp__lumen_doc__web_browse',
       'mcp__lumen_doc__web_download', 'mcp__lumen_doc__web_login', 'mcp__lumen_doc__lumen_write_note',
+      'mcp__lumen_doc__web_save_site_hint',
     ];
     if (chat.restricted) {
-      disallowed.push('Read', 'Grep', 'Glob', 'mcp__lumen__lumen_read_file', 'mcp__lumen__lumen_search', 'mcp__lumen__lumen_list_files', 'mcp__lumen__lumen_overview', ...webMcpTools);
+      disallowed.push('Read', 'Grep', 'Glob', 'mcp__lumen__lumen_read_file', 'mcp__lumen__lumen_search', 'mcp__lumen__lumen_list_files', 'mcp__lumen__lumen_overview', 'mcp__lumen__lumen_list_dir', 'mcp__lumen__lumen_mkdir', 'mcp__lumen__lumen_move_file', ...webMcpTools);
     }
     args.push('--disallowedTools', disallowed.join(','));
 
     const allowed = ['mcp__lumen_doc__doc_info', 'mcp__lumen_doc__doc_read', 'mcp__lumen_doc__doc_edit', 'mcp__lumen_doc__doc_export_pdf'];
     if (!chat.restricted) {
-      allowed.push('mcp__lumen__lumen_overview', 'mcp__lumen__lumen_list_files', 'mcp__lumen__lumen_read_file', 'mcp__lumen__lumen_search', 'mcp__lumen__lumen_create_flashcards', 'mcp__lumen__lumen_create_quiz', 'Read');
+      allowed.push('mcp__lumen__lumen_overview', 'mcp__lumen__lumen_list_files', 'mcp__lumen__lumen_list_dir', 'mcp__lumen__lumen_mkdir', 'mcp__lumen__lumen_move_file', 'mcp__lumen__lumen_read_file', 'mcp__lumen__lumen_search', 'mcp__lumen__lumen_create_flashcards', 'mcp__lumen__lumen_create_quiz', 'Read');
       if (this.webScraper) {
         allowed.push(...webMcpTools);
       }

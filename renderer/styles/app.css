@@ -2216,7 +2216,167 @@ dialog.viz-modal::backdrop {
   max-height: 75vh;
 }
 
+/* ---------- Fase 3: Mini-navegador acoplado (#web-dock), acompanhamento ao vivo e Site Hints ---------- */
+.web-dock {
+  width: 440px;
+  min-width: 320px;
+  max-width: 52vw;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  border-left: 0.5px solid var(--border-strong);
+  background: var(--surface);
+  z-index: 15;
+}
+.web-dock[hidden] { display: none; }
+.web-dock.takeover {
+  border-left-color: var(--accent);
+}
+.web-dock-bar {
+  height: 42px;
+  flex: none;
+  padding: 0 8px;
+  background: var(--surface-2);
+  border-bottom: 0.5px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.web-dock-nav {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+.web-dock-url {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-2);
+  padding: 0 4px;
+}
+.web-dock-host {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-dock-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+.web-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.web-status-pill.agent {
+  background: var(--hover);
+  color: var(--text-2);
+}
+.web-status-pill.takeover {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.web-spin {
+  display: inline-flex;
+  animation: webdockspin 1.1s linear infinite;
+}
+@keyframes webdockspin {
+  to { transform: rotate(360deg); }
+}
+.web-dock-viewport {
+  flex: 1;
+  min-height: 0;
+  background: var(--bg);
+}
+
+@media (max-width: 960px) {
+  .web-dock {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(440px, 88vw);
+    max-width: 88vw;
+    box-shadow: -8px 0 28px rgba(0, 0, 0, 0.22);
+  }
+}
+
+/* Barra ao vivo de navegação web acima do composer */
+.chat-web-live {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  border: 0.5px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+.chat-web-live[hidden] { display: none; }
+.chat-web-live.takeover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+.chat-web-live-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Portais conectados + Site Hints em Configurações */
+.web-portals-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 340px;
+}
+.web-portal-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  width: 100%;
+}
+.site-hint-preview {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  border: 0.5px solid var(--border);
+}
+.site-hint-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 @media (prefers-reduced-motion: reduce) {
   dialog.agy-auth-dialog { animation: none; }
   .msg-actions { transition: none; }
+  .web-spin { animation: none; }
 }

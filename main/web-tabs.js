@@ -155,8 +155,10 @@ const WAIT_STABLE_SCRIPT = `(() => new Promise((resolve) => {
   bump();
 }))()`;
 
-function createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDestPath }) {
-  const { BrowserWindow } = require('electron');
+function createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDestPath, onNavChange = null }) {
+  const { BrowserWindow, WebContentsView } = require('electron');
+
+  const isViewAlive = (view) => Boolean(view && view.webContents && !view.webContents.isDestroyed());
 
   const attachCdp = async (win) => {
     const dbg = win.webContents.debugger;
@@ -226,6 +228,37 @@ function createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDes
 
   return {
     createWindow: () => {
+      const parent = getMainWindow?.();
+      if (typeof WebContentsView === 'function' && parent && !parent.isDestroyed() && parent.contentView) {
+        const view = new WebContentsView({
+          webPreferences: {
+            partition: WEB_PARTITION,
+            nodeIntegration: false,
+            contextIsolation: true,
+            sandbox: true,
+          },
+        });
+        view.setVisible?.(false);
+        view.setBounds({ x: 0, y: 0, width: 0, height: 0 });
+        parent.contentView.addChildView(view);
+        view._lumenDocked = true;
+        view._lumenParent = parent;
+        view.webContents.on('did-navigate', () => {
+          onNavChange?.({
+            url: view.webContents.getURL(),
+            title: view.webContents.getTitle(),
+            canGoBack: view.webContents.canGoBack(),
+          });
+        });
+        view.webContents.on('did-navigate-in-page', () => {
+          onNavChange?.({
+            url: view.webContents.getURL(),
+            title: view.webContents.getTitle(),
+            canGoBack: view.webContents.canGoBack(),
+          });
+        });
+        return view;
+      }
       const win = new BrowserWindow({
         show: false,
         width: 1280,
@@ -241,6 +274,33 @@ function createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDes
       return win;
     },
 
+    setDockBounds: (tab, bounds, visible) => {
+      const view = tab?.win;
+      if (!isViewAlive(view)) return;
+      if (view._lumenDocked) {
+        const b = bounds && visible && bounds.width > 0 && bounds.height > 0
+          ? {
+            x: Math.max(0, Math.round(bounds.x || 0)),
+            y: Math.max(0, Math.round(bounds.y || 0)),
+            width: Math.max(0, Math.round(bounds.width || 0)),
+            height: Math.max(0, Math.round(bounds.height || 0)),
+          }
+          : { x: 0, y: 0, width: 0, height: 0 };
+        view.setBounds(b);
+        view.setVisible?.(Boolean(visible && b.width > 0 && b.height > 0));
+      } else if (visible) {
+        view.show?.();
+      } else {
+        view.hide?.();
+      }
+    },
+
+    reload: (tab) => {
+      if (isViewAlive(tab?.win)) tab.win.webContents.reload();
+    },
+
+    canGoBack: (tab) => (isViewAlive(tab?.win) ? Boolean(tab.win.webContents.canGoBack()) : false),
+
     navigate: async (tab, url) => {
       const win = tab.win;
       let status = 200;
@@ -254,7 +314,7 @@ function createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDes
       win.webContents.on('did-redirect-navigation', onRedir);
       try {
         try {
-          await win.loadURL(url);
+          await win.webContents.loadURL(url);
         } catch (err) {
           if (!/ERR_ABORTED|-3\b/i.test(String(err?.message || ''))) throw err;
           await waitStopLoading(win, 8000);
@@ -423,10 +483,11 @@ function createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDes
       });
     },
 
-    showForLogin: (tab, targetUrl) => new Promise((resolve) => {
+    showForLogin: (tab, targetUrl, { registerResume = null } = {}) => new Promise((resolve) => {
       const win = tab.win;
+      const isDocked = Boolean(win._lumenDocked);
       const parent = getMainWindow?.();
-      if (parent && !parent.isDestroyed() && win.setParentWindow) {
+      if (!isDocked && parent && !parent.isDestroyed() && win.setParentWindow) {
         try { win.setParentWindow(parent); } catch {}
       }
       const targetOrigin = normalizeOrigin(targetUrl);
@@ -438,12 +499,15 @@ function createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDes
       const finish = (authenticated) => {
         if (settled) return;
         settled = true;
-        win.webContents.removeListener('did-navigate', onNav);
-        win.webContents.removeListener('did-finish-load', onLoad);
-        win.removeListener('close', onClose);
-        if (!win.isDestroyed()) {
+        registerResume?.(null);
+        if (isViewAlive(win)) {
+          win.webContents.removeListener('did-navigate', onNav);
+          win.webContents.removeListener('did-finish-load', onLoad);
+        }
+        if (!isDocked && !win.isDestroyed?.()) {
+          win.removeListener('close', onClose);
           try { win.setParentWindow?.(null); } catch {}
-          win.hide();
+          win.hide?.();
         }
         resolve({ authenticated, finalUrl: lastUrl, title: lastTitle });
       };
@@ -454,11 +518,12 @@ function createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDes
         if (isAuthRequiredResponse({ url: targetUrl, finalUrl: lastUrl, title: lastTitle })) visitedLogin = true;
       };
       const onLoad = async () => {
+        if (!isViewAlive(win)) return;
         lastUrl = win.webContents.getURL() || lastUrl;
         lastTitle = win.webContents.getTitle() || lastTitle;
         if (visitedLogin && targetOrigin && normalizeOrigin(lastUrl) === targetOrigin) {
           await new Promise((r) => setTimeout(r, 1200));
-          if (settled || win.isDestroyed()) return;
+          if (settled || !isViewAlive(win)) return;
           const nowUrl = win.webContents.getURL() || lastUrl;
           const hasPass = await win.webContents.executeJavaScript(`Boolean(document.querySelector('input[type="password"]'))`).catch(() => false);
           if (!hasPass && !isAuthRequiredResponse({ url: targetUrl, finalUrl: nowUrl, title: win.webContents.getTitle() })) {
@@ -477,14 +542,26 @@ function createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDes
         finish(Boolean(hasCookies || (visitedLogin && !stillLogin)));
       };
 
+      registerResume?.(() => {
+        if (isViewAlive(win)) {
+          lastUrl = win.webContents.getURL() || lastUrl;
+          lastTitle = win.webContents.getTitle() || lastTitle;
+        }
+        finish(true);
+      });
+
       win.webContents.on('did-navigate', onNav);
       win.webContents.on('did-finish-load', onLoad);
-      win.on('close', onClose);
-      win.setTitle('Entrar no portal — Feche esta janela após concluir o login');
-      win.show();
-      win.focus();
+      if (!isDocked) {
+        win.on('close', onClose);
+        win.setTitle('Entrar no portal — Feche esta janela após concluir o login');
+        win.show();
+        win.focus();
+      } else {
+        win.webContents.focus?.();
+      }
       if (lastUrl !== targetUrl && !visitedLogin) {
-        win.loadURL(targetUrl).catch(() => {});
+        win.webContents.loadURL(targetUrl).catch(() => {});
       }
       if (authenticatedOriginCheck(lastUrl, targetOrigin, visitedLogin)) {
         webAuth?.markAuthenticated(lastUrl, lastTitle);
@@ -492,13 +569,24 @@ function createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDes
     }),
 
     destroyWindow: (tab) => {
+      const view = tab?.win;
       try {
-        if (tab.win?.webContents?.debugger?.isAttached?.()) {
-          tab.win.webContents.debugger.detach();
+        if (view?.webContents?.debugger?.isAttached?.()) {
+          view.webContents.debugger.detach();
         }
       } catch {}
       try {
-        if (tab.win && !tab.win.isDestroyed()) tab.win.destroy();
+        if (view?._lumenDocked) {
+          const parent = view._lumenParent;
+          if (parent && !parent.isDestroyed() && parent.contentView) {
+            try { parent.contentView.removeChildView(view); } catch {}
+          }
+          if (view.webContents && !view.webContents.isDestroyed()) {
+            view.webContents.close?.();
+          }
+        } else if (view && !view.isDestroyed?.()) {
+          view.destroy();
+        }
       } catch {}
     },
   };
@@ -509,13 +597,120 @@ function authenticatedOriginCheck(url, targetOrigin, visitedLogin) {
 }
 
 class WebTabManager {
-  constructor({ vault, webAuth = null, driver = null, getMainWindow = null, getSession = null, uniqueDestPath = null, onVaultChanged = null } = {}) {
+  constructor({ vault, webAuth = null, siteHints = null, driver = null, getMainWindow = null, getSession = null, uniqueDestPath = null, onVaultChanged = null, onDockState = null } = {}) {
     this.vault = vault;
     this.webAuth = webAuth;
+    this.siteHints = siteHints;
     this.onVaultChanged = onVaultChanged || (() => {});
-    this.driver = driver || createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDestPath });
+    this.onDockState = onDockState || (() => {});
     this.tabs = new Map();
     this.seq = 0;
+    this._resumeTakeoverFn = null;
+    this._dock = {
+      visible: false,
+      mode: 'agent',
+      tabId: null,
+      url: '',
+      title: '',
+      action: '',
+      canGoBack: false,
+      bounds: { x: 0, y: 0, width: 0, height: 0 },
+    };
+    this.driver = driver || createElectronTabDriver({
+      webAuth,
+      getMainWindow,
+      getSession,
+      uniqueDestPath,
+      onNavChange: ({ url, title, canGoBack }) => {
+        if (!this._dock.tabId) return;
+        this.#updateDock({ url: url || this._dock.url, title: title || this._dock.title, canGoBack: Boolean(canGoBack) });
+      },
+    });
+  }
+
+  getDockState() {
+    const { bounds, ...pub } = this._dock;
+    return { ...pub, hasTab: Boolean(this._dock.tabId && this.tabs.has(this._dock.tabId)) };
+  }
+
+  #syncDriverBounds() {
+    for (const [id, tab] of this.tabs.entries()) {
+      const showThis = this._dock.visible && id === this._dock.tabId;
+      this.driver.setDockBounds?.(tab, this._dock.bounds, showThis);
+    }
+  }
+
+  #updateDock(patch = {}) {
+    Object.assign(this._dock, patch);
+    if (this._dock.tabId && this.tabs.has(this._dock.tabId) && patch.canGoBack === undefined && this.driver.canGoBack) {
+      this._dock.canGoBack = Boolean(this.driver.canGoBack(this.tabs.get(this._dock.tabId)));
+    }
+    this.#syncDriverBounds();
+    this.onDockState(this.getDockState());
+  }
+
+  setDockBounds(bounds = {}) {
+    this._dock.bounds = {
+      x: Math.max(0, Math.round(Number(bounds?.x) || 0)),
+      y: Math.max(0, Math.round(Number(bounds?.y) || 0)),
+      width: Math.max(0, Math.round(Number(bounds?.width) || 0)),
+      height: Math.max(0, Math.round(Number(bounds?.height) || 0)),
+    };
+    this.#syncDriverBounds();
+    return this.getDockState();
+  }
+
+  setDockVisible(visible, { mode = null } = {}) {
+    const next = { visible: Boolean(visible) };
+    if (mode) next.mode = mode;
+    this.#updateDock(next);
+    return this.getDockState();
+  }
+
+  async dockGoBack() {
+    const tab = this._dock.tabId ? this.tabs.get(this._dock.tabId) : null;
+    if (!tab) return { ok: false };
+    await this.driver.goBack?.(tab);
+    this.#updateDock({});
+    return { ok: true };
+  }
+
+  dockReload() {
+    const tab = this._dock.tabId ? this.tabs.get(this._dock.tabId) : null;
+    if (!tab) return { ok: false };
+    this.driver.reload?.(tab);
+    return { ok: true };
+  }
+
+  resumeTakeover() {
+    const fn = this._resumeTakeoverFn;
+    this._resumeTakeoverFn = null;
+    if (fn) {
+      this.#updateDock({ mode: 'agent', action: 'Retomando navegação…' });
+      fn();
+      return { ok: true, resumed: true };
+    }
+    this.#updateDock({ mode: 'agent' });
+    return { ok: true, resumed: false };
+  }
+
+  async #runTakeoverLogin(tab, targetUrl) {
+    this.#updateDock({
+      visible: true,
+      mode: 'takeover',
+      tabId: tab.id,
+      url: tab.lastUrl || targetUrl,
+      title: tab.title || '',
+      action: 'Login necessário',
+    });
+    try {
+      return await this.driver.showForLogin(tab, targetUrl, {
+        registerResume: (fn) => { this._resumeTakeoverFn = fn; },
+      });
+    } finally {
+      this._resumeTakeoverFn = null;
+      this.#updateDock({ mode: 'agent', action: 'Continuando navegação…' });
+    }
   }
 
   #getTab(tabId) {
@@ -601,6 +796,7 @@ class WebTabManager {
       refs: new Map(),
     };
     this.tabs.set(id, tab);
+    this.#updateDock({ tabId: id, url: targetUrl, mode: 'agent', action: 'Abrindo página…' });
 
     try {
       const nav = await this.driver.navigate(tab, targetUrl);
@@ -613,7 +809,7 @@ class WebTabManager {
         bodyText: raw.text,
         hasPasswordInput: raw.hasPasswordInput,
       })) {
-        const auth = await this.driver.showForLogin(tab, targetUrl);
+        const auth = await this.#runTakeoverLogin(tab, targetUrl);
         if (!auth?.authenticated) {
           throw new Error('Autenticação necessária no portal, mas o login não foi concluído pelo usuário.');
         }
@@ -621,7 +817,10 @@ class WebTabManager {
         await this.driver.waitStable?.(tab);
         raw = await this.driver.snapshot(tab);
       }
-      return this.#buildSnapshot(tab, raw);
+      const snap = this.#buildSnapshot(tab, raw);
+      this.#updateDock({ tabId: id, url: snap.url || targetUrl, title: snap.title, action: snap.title ? `Lendo ${snap.title.slice(0, 48)}` : 'Página carregada' });
+      const hintRec = this.siteHints?.get(snap.url || targetUrl);
+      return hintRec ? { ...snap, siteHint: hintRec.hint } : snap;
     } catch (err) {
       this.close(id);
       throw err;
@@ -646,7 +845,7 @@ class WebTabManager {
       this.tabs.set(id, tab);
       await this.driver.navigate(tab, targetUrl).catch(() => {});
     }
-    const auth = await this.driver.showForLogin(tab, targetUrl);
+    const auth = await this.#runTakeoverLogin(tab, targetUrl);
     if (!auth?.authenticated) {
       return { ok: false, authenticated: false, tabId: tab.id, message: 'Login cancelado ou não concluído pelo usuário.' };
     }
@@ -684,15 +883,18 @@ class WebTabManager {
 
     if (actName === 'navigate') {
       const targetUrl = validateHttpUrl(url);
+      this.#updateDock({ tabId: tab.id, url: targetUrl, action: 'Navegando…' });
       const nav = await this.driver.navigate(tab, targetUrl);
       let raw = await this.driver.snapshot(tab);
       if (isAuthRequiredResponse({ status: nav.status, url: targetUrl, finalUrl: raw.url, title: raw.title, bodyText: raw.text, hasPasswordInput: raw.hasPasswordInput })) {
-        const auth = await this.driver.showForLogin(tab, targetUrl);
+        const auth = await this.#runTakeoverLogin(tab, targetUrl);
         if (!auth?.authenticated) throw new Error('Autenticação necessária no portal.');
         this.webAuth?.markAuthenticated(auth.finalUrl || targetUrl, auth.title || '');
         raw = await this.driver.snapshot(tab);
       }
-      return { ok: true, action: 'navigate', snapshot: this.#buildSnapshot(tab, raw) };
+      const snap = this.#buildSnapshot(tab, raw);
+      this.#updateDock({ tabId: tab.id, url: snap.url || targetUrl, title: snap.title, action: snap.title ? `Em ${snap.title.slice(0, 48)}` : 'Página carregada' });
+      return { ok: true, action: 'navigate', snapshot: snap };
     }
 
     if (actName === 'back') {
@@ -744,6 +946,7 @@ class WebTabManager {
 
     if (actName === 'click') {
       const target = this.#resolveTarget(tab, { ref, text, selector });
+      this.#updateDock({ tabId: tab.id, url: tab.lastUrl, action: target.name ? `Acessando ${String(target.name).slice(0, 40)}` : 'Clicando…' });
       const destDirAbs = this.vault?.root ? this.#resolveDestDir(targetDir) : null;
       let downloaded = null;
       if (destDirAbs && this.driver.captureDownloadDuring) {
@@ -877,6 +1080,17 @@ class WebTabManager {
     if (!tab) return { ok: false };
     this.tabs.delete(tab.id);
     this.driver.destroyWindow(tab);
+    if (this._dock.tabId === tab.id) {
+      const fallback = [...this.tabs.values()].pop() || null;
+      this.#updateDock({
+        tabId: fallback?.id || null,
+        url: fallback?.lastUrl || '',
+        title: fallback?.title || '',
+        visible: fallback ? this._dock.visible : false,
+        mode: 'agent',
+        action: '',
+      });
+    }
     return { ok: true, tabId: tab.id };
   }
 

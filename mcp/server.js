@@ -312,6 +312,80 @@ tool('lumen_list_study_sets',
     };
   }, { readOnlyHint: true });
 
+function assertSafeRelInput(raw) {
+  const s = String(raw || '').replace(/\\/g, '/').trim();
+  if (path.isAbsolute(s) || /^[a-zA-Z]:/.test(s)) throw new Error('Path must be relative to the active space.');
+  const parts = s.split('/').filter(Boolean);
+  if (parts.some((p) => p === '..' || p === '.')) throw new Error('Path traversal is not allowed.');
+  return parts.join('/');
+}
+
+tool('lumen_list_dir',
+  'List files and subdirectories directly inside a folder of the active space (defaults to the space root).',
+  { dir: { type: 'string', description: 'Optional relative directory path inside the active space.' } }, [],
+  ({ dir = '' } = {}) => {
+    const ctx = context();
+    const clean = dir ? assertSafeRelInput(dir) : '';
+    const target = resolveRel(ctx, clean);
+    if (!fs.existsSync(target.abs) || !fs.statSync(target.abs).isDirectory()) {
+      throw new Error(`Directory not found: ${target.rel || '/'}`);
+    }
+    const entries = fs.readdirSync(target.abs, { withFileTypes: true })
+      .map((e) => {
+        const rel = target.rel ? `${target.rel}/${e.name}` : e.name;
+        if (isIgnored(ctx, rel)) return null;
+        if (e.isDirectory()) return { name: e.name, path: rel, type: 'dir' };
+        if (e.isFile()) {
+          let size = 0;
+          try { size = fs.statSync(path.join(target.abs, e.name)).size; } catch {}
+          return { name: e.name, path: rel, type: 'file', size };
+        }
+        return null;
+      })
+      .filter(Boolean)
+      .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
+    return { dir: target.rel || '', count: entries.length, entries };
+  }, { readOnlyHint: true });
+
+tool('lumen_mkdir',
+  'Create a subdirectory inside the active space.',
+  { path: { type: 'string', description: 'Relative path of the folder to create inside the active space.' } }, ['path'],
+  ({ path: dirPath }) => {
+    const ctx = context();
+    const clean = assertSafeRelInput(dirPath);
+    if (!clean) throw new Error('Folder path is required.');
+    const target = resolveRel(ctx, clean);
+    if (fs.existsSync(target.abs) && !fs.statSync(target.abs).isDirectory()) {
+      throw new Error(`A file already exists at "${target.rel}".`);
+    }
+    fs.mkdirSync(target.abs, { recursive: true });
+    return { ok: true, path: target.rel };
+  }, { readOnlyHint: false, destructiveHint: false });
+
+tool('lumen_move_file',
+  'Move or rename a file inside the active space. Refuses to overwrite an existing destination.',
+  {
+    from: { type: 'string', description: 'Current relative path of the file inside the active space.' },
+    to: { type: 'string', description: 'New relative path of the file inside the active space.' },
+  }, ['from', 'to'],
+  ({ from, to }) => {
+    const ctx = context();
+    const cleanFrom = assertSafeRelInput(from);
+    const cleanTo = assertSafeRelInput(to);
+    if (!cleanFrom || !cleanTo) throw new Error('Both "from" and "to" paths are required.');
+    const src = resolveRel(ctx, cleanFrom);
+    const dst = resolveRel(ctx, cleanTo);
+    if (!fs.existsSync(src.abs) || !fs.statSync(src.abs).isFile()) {
+      throw new Error(`Source file not found: ${src.rel}`);
+    }
+    if (fs.existsSync(dst.abs)) {
+      throw new Error(`Destination already exists: ${dst.rel}`);
+    }
+    fs.mkdirSync(path.dirname(dst.abs), { recursive: true });
+    fs.renameSync(src.abs, dst.abs);
+    return { ok: true, from: src.rel, to: dst.rel };
+  }, { readOnlyHint: false, destructiveHint: false });
+
 function saveSet(kind, { course, title, source, mode = 'append', ...rest }) {
   const ctx = context();
   const subject = requireSubject(ctx, course);

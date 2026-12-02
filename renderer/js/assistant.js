@@ -158,7 +158,8 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
   let running = false;
   let current = null; // mensagem do assistente sendo escrita
   let configOptions = knownModels() || [];
-  const tools = new Map(); // toolCallId → elemento
+  const tools = new Map(); // toolCallId → { item, group }
+  let activeToolGroup = null;
   let stick = true; // acompanha o fim da lista enquanto o usuário não rolar para cima
   let quotes = []; // citações anexadas à próxima mensagem
   let area = null; // área selecionada com o cursor sobre a vista
@@ -426,11 +427,72 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     sendBtn.classList.toggle('stop', on);
   }
 
+  function createToolGroup() {
+    const items = [];
+    let expanded = false;
+    const icoEl = h('span', { class: 'tool-ico' });
+    const summaryEl = h('span', { class: 'tool-group-summary' });
+    const chevEl = h('span', { class: 'tool-group-chev' }, ico('chevron-right', 12));
+    const toggle = h('button', {
+      type: 'button',
+      class: 'tool-group-toggle',
+      'aria-expanded': 'false',
+    }, icoEl, summaryEl, chevEl);
+    const body = h('div', { class: 'tool-group-list', hidden: true });
+    const el = h('div', { class: 'msg tool-group' }, toggle, body);
+    toggle.addEventListener('click', () => {
+      expanded = !expanded;
+      toggle.setAttribute('aria-expanded', String(expanded));
+      el.classList.toggle('expanded', expanded);
+      body.hidden = !expanded;
+    });
+    return { el, body, icoEl, summaryEl, items };
+  }
+
+  function updateToolGroup(group) {
+    const total = group.items.length;
+    const active = group.items.filter((i) => i.status !== 'completed' && i.status !== 'failed');
+    const failed = group.items.filter((i) => i.status === 'failed').length;
+    let stateName = 'completed';
+    let iconName = 'check';
+    let summary = '';
+    if (active.length) {
+      stateName = 'in_progress';
+      iconName = 'refresh';
+      const cur = active[active.length - 1];
+      summary = total > 1 ? `${cur.label}… (${total} etapas)` : `${cur.label}…`;
+    } else if (failed > 0) {
+      stateName = 'failed';
+      iconName = 'alert';
+      summary = total === 1
+        ? `${group.items[0].label} (falhou)`
+        : `${total} etapas (${failed} ${failed === 1 ? 'erro' : 'erros'})`;
+    } else {
+      summary = total === 1 ? group.items[0].label : `${total} etapas concluídas`;
+    }
+    group.el.dataset.status = stateName;
+    clear(group.icoEl).append(ico(iconName, 12));
+    group.summaryEl.textContent = summary;
+  }
+
+  function toolDetail(u, label) {
+    const raw = u?.rawInput || u?.args || {};
+    const arg = raw.path || raw.url || raw.query || raw.title || '';
+    if (arg && typeof arg === 'string' && arg !== label) {
+      return arg.length > 60 ? `${arg.slice(0, 60)}…` : arg;
+    }
+    if (u?.title && u.title !== label && u.title !== u.name) {
+      return u.title.length > 60 ? `${u.title.slice(0, 60)}…` : u.title;
+    }
+    return '';
+  }
+
   // ----- Eventos do agente -----
   const instance = {
     onUpdate(u) {
       switch (u.sessionUpdate) {
         case 'agent_message_chunk':
+          activeToolGroup = null;
           if (u.content?.type === 'text') { assistantMsg().text += u.content.text; paintCurrent(); }
           thinking.hidden = true;
           break;
@@ -439,19 +501,37 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
           break;
         case 'tool_call':
         case 'tool_call_update': {
-          let t = tools.get(u.toolCallId);
-          if (!t) {
+          let entry = tools.get(u.toolCallId);
+          if (!entry) {
             current = null;
-            t = h('div', { class: 'msg tool' }, h('span', { class: 'tool-ico' }), h('span', { class: 'tool-label' }));
-            tools.set(u.toolCallId, t);
-            list.append(t);
+            if (!activeToolGroup) {
+              activeToolGroup = createToolGroup();
+              list.append(activeToolGroup.el);
+            }
+            const itemEl = h('div', { class: 'msg tool' },
+              h('span', { class: 'tool-ico' }),
+              h('span', { class: 'tool-label' }),
+              h('span', { class: 'tool-detail' }));
+            const item = { el: itemEl, label: '', status: 'in_progress' };
+            activeToolGroup.items.push(item);
+            activeToolGroup.body.append(itemEl);
+            entry = { item, group: activeToolGroup };
+            tools.set(u.toolCallId, entry);
           }
           const status = u.status || 'in_progress';
-          t.dataset.status = status;
           const label = toolLabel(u);
-          t.querySelector('.tool-label').textContent = label.length > 90 ? `${label.slice(0, 90)}…` : label;
-          t.title = label;
-          clear(t.querySelector('.tool-ico')).append(ico(status === 'completed' ? 'check' : status === 'failed' ? 'alert' : 'refresh', 12));
+          const shortLabel = label.length > 90 ? `${label.slice(0, 90)}…` : label;
+          entry.item.status = status;
+          entry.item.label = shortLabel;
+          entry.item.el.dataset.status = status;
+          entry.item.el.querySelector('.tool-label').textContent = shortLabel;
+          const detail = toolDetail(u, label);
+          const detailEl = entry.item.el.querySelector('.tool-detail');
+          detailEl.textContent = detail;
+          detailEl.hidden = !detail;
+          entry.item.el.title = detail ? `${label} — ${detail}` : label;
+          clear(entry.item.el.querySelector('.tool-ico')).append(ico(status === 'completed' ? 'check' : status === 'failed' ? 'alert' : 'refresh', 12));
+          updateToolGroup(entry.group);
           thinking.hidden = status === 'completed' ? !running : true;
           scrollDown();
           break;
@@ -797,6 +877,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
   async function send(text, { retry = null } = {}) {
     const msg = String(text ?? input.value).trim();
     if (!msg || running) return;
+    activeToolGroup = null;
     if (!retry && !(await consent())) return;
     if (list.querySelector('.chat-empty')) clear(list);
     let usedQuotes;
@@ -873,6 +954,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     chatId = null;
     started = null;
     tools.clear();
+    activeToolGroup = null;
     current = null;
     announced = new Set(); // a próxima sessão recebe as pastas de novo
     setRunning(false);

@@ -113,11 +113,16 @@ export function renderSpacesHub(container, { onEnterSpace }) {
 
   const paint = () => {
     clear(page);
+    const studyMode = MODE_LIST[0];
+    const studyList = spaces(studyMode.id).slice().sort((a, b) => (b.lastOpenedAt || 0) - (a.lastOpenedAt || 0) || a.name.localeCompare(b.name));
+
     page.append(
       h('header', { class: 'hub-header' },
         h('div', { class: 'hub-brand' },
           h('h1', null, 'Lumen'),
-          h('p', { class: 'muted' }, 'Escolha um espaço para abrir ou adicione uma nova pasta em cada modo.')),
+          h('p', { class: 'muted' }, studyList.length
+            ? 'Escolha um ambiente de estudo para abrir ou adicione uma nova pasta.'
+            : 'Nenhum ambiente de estudo configurado. Escolha a pasta do seu ambiente para começar.')),
         h('button', {
           type: 'button',
           class: 'btn',
@@ -125,6 +130,26 @@ export function renderSpacesHub(container, { onEnterSpace }) {
           onClick: () => openSettings(),
         }, ico('settings', 15), 'Configurações')),
     );
+
+    if (!studyList.length) {
+      page.append(h('div', { class: 'empty' },
+        ico('folder-open', 28),
+        h('h3', null, 'Escolha a pasta do ambiente de estudo'),
+        h('p', { class: 'muted' }, 'Selecione a pasta onde ficam suas cadeiras, PDFs e notas.'),
+        h('button', {
+          type: 'button',
+          class: 'btn primary',
+          onClick: async () => {
+            try {
+              const space = await pickNewSpace(studyMode);
+              if (space) onEnterSpace(space.id);
+            } catch (err) {
+              toast(err.message, { kind: 'error' });
+            }
+          },
+        }, ico('folder-open', 15), 'Escolher pasta do ambiente…')));
+      return;
+    }
 
     const rows = h('div', { class: 'hub-rows' });
     for (const mode of MODE_LIST) {

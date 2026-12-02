@@ -93,9 +93,11 @@ function renderSpaceStep({ selectedMode, createdSpace, onSelectMode, onPickFolde
 
   return h('div', { class: 'onb-step' },
     h('div', { class: 'onb-step-head' },
-      h('h1', { id: 'onb-title' }, 'Escolha seu primeiro espaço'),
-      h('p', { class: 'onb-lead' }, 'Cada pasta adicionada funciona como um espaço separado por modo.')),
-    h('div', { class: 'onb-modes' }, modeCards),
+      h('h1', { id: 'onb-title' }, MODE_LIST.length > 1 ? 'Escolha seu primeiro espaço' : 'Escolha a pasta do seu ambiente de estudo'),
+      h('p', { class: 'onb-lead' }, MODE_LIST.length > 1
+        ? 'Cada pasta adicionada funciona como um espaço separado por modo.'
+        : 'Selecione a pasta onde ficam suas cadeiras, PDFs e notas.')),
+    MODE_LIST.length > 1 ? h('div', { class: 'onb-modes' }, modeCards) : '',
     folderBox);
 }
 

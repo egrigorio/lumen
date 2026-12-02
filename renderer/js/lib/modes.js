@@ -5,6 +5,7 @@
 export const MODES = {
   study: {
     id: 'study',
+    enabled: true,
     label: 'Estudo',
     singular: 'estudo',
     icon: 'graduation',
@@ -29,6 +30,7 @@ export const MODES = {
   },
   work: {
     id: 'work',
+    enabled: false,
     label: 'Trabalho',
     singular: 'trabalho',
     icon: 'briefcase',
@@ -53,7 +55,7 @@ export const MODES = {
   },
 };
 
-export const MODE_LIST = Object.values(MODES);
+export const MODE_LIST = Object.values(MODES).filter((m) => m.enabled !== false);
 
 export function getMode(id) {
   return (id && Object.prototype.hasOwnProperty.call(MODES, id)) ? MODES[id] : MODES.study;

@@ -16,14 +16,11 @@ test('seedExampleSpaces cria pastas de exemplo na primeira vez e não recria dep
     const seeded = seedExampleSpaces({ userDataDir: dir, data });
     assert.equal(seeded, true);
     assert.equal(data.settings.examplesSeeded, true);
-    assert.equal(data.spaces.length, 2);
+    assert.equal(data.spaces.length, 1);
     assert.equal(data.spaces[0].mode, 'study');
     assert.equal(data.spaces[0].isExample, true);
-    assert.equal(data.spaces[1].mode, 'work');
-    assert.equal(data.spaces[1].isExample, true);
     assert.equal(fs.existsSync(path.join(data.spaces[0].path, 'Algoritmos', 'Guia de Complexidade.md')), true);
     assert.equal(fs.existsSync(path.join(data.spaces[0].path, 'Algoritmos', 'lumen', 'revisao-algoritmos.flashcards.json')), true);
-    assert.equal(fs.existsSync(path.join(data.spaces[1].path, 'Produto', 'Roadmap Q4.md')), true);
 
     // Usuário apaga as pastas de exemplo: não devem ser recriadas.
     data.spaces = [];

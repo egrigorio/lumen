@@ -583,9 +583,9 @@ export function getSubjectIndexCache(subjectId) {
   return map[key] || { files: {}, fileTopics: {}, topics: [], hasExams: false, examFiles: [], updatedAt: 0 };
 }
 
-export async function refreshSubjectIndex(subjectId) {
+export async function refreshSubjectIndex(subjectId, opts = {}) {
   if (!subjectId || !api.vault?.indexSubject) return getSubjectIndexCache(subjectId);
-  const res = await api.vault.indexSubject(subjectId);
+  const res = await api.vault.indexSubject(subjectId, opts);
   if (!state.data.subjectIndex || typeof state.data.subjectIndex !== 'object') state.data.subjectIndex = {};
   state.data.subjectIndex[`${currentSpaceId()}::${subjectId}`] = {
     files: res.files || {},
@@ -593,6 +593,7 @@ export async function refreshSubjectIndex(subjectId) {
     topics: Array.isArray(res.topics) ? res.topics : [],
     hasExams: Boolean(res.hasExams),
     examFiles: Array.isArray(res.examFiles) ? res.examFiles : [],
+    aiSynthesized: Boolean(res.aiSynthesized),
     updatedAt: res.updatedAt || Date.now(),
   };
   return state.data.subjectIndex[`${currentSpaceId()}::${subjectId}`];

@@ -11,7 +11,25 @@ const EXAM_NAME_RE = /(?:^|[\s._/-])(exame|exames|exam|exams|prova|provas|midter
 const TEXT_TOPIC_EXT = new Set(['md', 'markdown', 'txt']);
 const SUPPORTED_EXT = new Set(['md', 'markdown', 'txt', 'pdf', 'pptx', 'ppt', 'docx', 'doc', 'ipynb', 'typ']);
 const MAX_READ_BYTES = 128 * 1024;
-const MAX_TOPICS = 40;
+const MAX_TOPICS = 24;
+
+const META_HEADING_RE = /^(?:tópicos|topicos|exames anteriores|índice|indice|sumário|sumario|referências|referencias|introdução|introducao|conclusão|conclusao|pontos de atenção|pontos de atencao|resumo|visão geral|visao geral|objetivos(?: do m[oó]dulo)?|revisão|revisao|glossário|glossario|termos-chave|introduction|why should i take this module\??|what will i learn(?: in this module)?\??|module objectives|learning objectives|objectives|overview|summary|conclusion|quiz|module quiz|practice and quiz|module practice(?: and quiz)?|check your understanding|references|table of contents|contents|glossary|key terms|review|packet tracer(?: overview| activity)?|lab overview|syntax checker|video|activity)$/i;
+
+const MICRO_SUBSECTION_RE = /^\d+\.\d+\.\d+(?:[\s.:_-]|$)/;
+const ZERO_SECTION_RE = /^\d+\.0(?:[\s.:_-]|$)/;
+const META_PHRASE_RE = /\b(why should i take|module objectives|what will i learn|check your understanding|packet tracer overview|table of contents|module practice and quiz)\b/i;
+
+function isMetaHeading(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s.length < 2) return true;
+  if (MICRO_SUBSECTION_RE.test(s)) return true;
+  if (ZERO_SECTION_RE.test(s)) return true;
+  if (META_PHRASE_RE.test(s)) return true;
+  const stripped = s.replace(/^\d+(?:\.\d+)*[\s.:_-]+/, '').replace(/[?:!]+$/, '').trim();
+  if (!stripped || stripped.length < 2) return true;
+  if (META_HEADING_RE.test(stripped)) return true;
+  return false;
+}
 
 function cleanTopicLabel(raw) {
   const s = String(raw || '')
@@ -32,16 +50,18 @@ function extractTopicsFromMarkdown(text) {
   const out = [];
   const seen = new Set();
   for (const line of String(text || '').split(/\r?\n/)) {
-    const m = line.match(/^#{1,3}\s+(.+?)\s*#*$/);
+    // Prefere nível de módulo/área (# e ##), evitando despejar sub-headings minúsculos (###).
+    const m = line.match(/^#{1,2}\s+(.+?)\s*#*$/);
     if (!m) continue;
-    const label = m[1].replace(/[*_`[\]()]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
-    if (!label || label.length < 2) continue;
+    const rawLabel = m[1].replace(/[*_`[\]()]/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (isMetaHeading(rawLabel)) continue;
+    const label = rawLabel.replace(/^\d+\.\d+[\s.:_-]+/, '').trim().slice(0, 80);
+    if (!label || isMetaHeading(label)) continue;
     const key = label.toLowerCase();
-    if (/^(tópicos|topicos|exames anteriores|índice|indice|sumário|sumario|referências|referencias|introdução|introducao|conclusão|conclusao|pontos de atenção)$/i.test(key)) continue;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push(label);
-    if (out.length >= 12) break;
+    if (out.length >= 6) break;
   }
   return out;
 }
@@ -137,9 +157,9 @@ async function walkSubjectFiles(vault, subjectId) {
   return results;
 }
 
-async function indexSubjectIncremental({ vault, subjectId, subjectName = subjectId, cacheEntry = null, writeAgents = true }) {
+async function indexSubjectIncremental({ vault, subjectId, subjectName = subjectId, cacheEntry = null, writeAgents = true, synthesizeTopics = null, forceSynthesize = false }) {
   if (!vault?.root || !subjectId) {
-    return { files: {}, fileTopics: {}, topics: [], hasExams: false, examFiles: [], reindexedCount: 0, updatedAt: Date.now() };
+    return { files: {}, fileTopics: {}, topics: [], hasExams: false, examFiles: [], reindexedCount: 0, aiSynthesized: false, updatedAt: Date.now() };
   }
 
   const prevFiles = (cacheEntry && typeof cacheEntry.files === 'object' && cacheEntry.files) ? cacheEntry.files : {};
@@ -149,16 +169,19 @@ async function indexSubjectIncremental({ vault, subjectId, subjectName = subject
   const nextFiles = {};
   const nextFileTopics = {};
   const examFiles = [];
+  const nonExamRels = [];
   let reindexedCount = 0;
 
   for (const item of currentList) {
     nextFiles[item.rel] = item.mtimeMs;
     const relInside = item.rel.startsWith(`${subjectId}/`) ? item.rel.slice(subjectId.length + 1) : item.rel;
-    if (isExamPath(relInside)) examFiles.push(item.rel);
+    const isExam = isExamPath(relInside);
+    if (isExam) examFiles.push(item.rel);
+    else nonExamRels.push(relInside);
 
-    const unchanged = prevFiles[item.rel] === item.mtimeMs && Array.isArray(prevFileTopics[item.rel]);
+    const unchanged = !forceSynthesize && prevFiles[item.rel] === item.mtimeMs && Array.isArray(prevFileTopics[item.rel]);
     if (unchanged) {
-      nextFileTopics[item.rel] = prevFileTopics[item.rel];
+      nextFileTopics[item.rel] = prevFileTopics[item.rel].filter((t) => !isMetaHeading(t));
       continue;
     }
 
@@ -176,9 +199,9 @@ async function indexSubjectIncremental({ vault, subjectId, subjectName = subject
         }
       } catch {}
     }
-    if (!extracted.length && !isExamPath(relInside)) {
+    if (!extracted.length && !isExam) {
       const stem = cleanTopicLabel(path.basename(item.rel));
-      if (stem) extracted = [stem];
+      if (stem && !isMetaHeading(stem)) extracted = [stem];
     }
     nextFileTopics[item.rel] = extracted;
   }
@@ -194,20 +217,51 @@ async function indexSubjectIncremental({ vault, subjectId, subjectName = subject
     } catch {}
   }
 
-  const seenTopics = new Set();
-  const topics = [];
-  const pushTopic = (t) => {
-    const clean = String(t || '').trim();
-    if (!clean) return;
-    const key = clean.toLowerCase();
-    if (seenTopics.has(key) || topics.length >= MAX_TOPICS) return;
-    seenTopics.add(key);
-    topics.push(clean);
+  const dedupeTopics = (list) => {
+    const seen = new Set();
+    const out = [];
+    for (const raw of list) {
+      const clean = String(raw || '').trim();
+      if (!clean || isMetaHeading(clean)) continue;
+      const key = clean.toLowerCase();
+      if (seen.has(key) || out.length >= MAX_TOPICS) continue;
+      seen.add(key);
+      out.push(clean);
+    }
+    return out;
   };
 
-  for (const t of manual.topics) pushTopic(t);
+  const heuristicCandidates = [];
+  if (!forceSynthesize) heuristicCandidates.push(...manual.topics);
   for (const item of currentList) {
-    for (const t of nextFileTopics[item.rel] || []) pushTopic(t);
+    heuristicCandidates.push(...(nextFileTopics[item.rel] || []));
+  }
+  const heuristicTopics = dedupeTopics(heuristicCandidates);
+
+  const prevCount = Object.keys(prevFiles).length;
+  const filesChanged = reindexedCount > 0 || prevCount !== currentList.length;
+
+  let topics = heuristicTopics;
+  let aiSynthesized = Boolean(cacheEntry?.aiSynthesized && !filesChanged && !forceSynthesize);
+
+  if (aiSynthesized && Array.isArray(cacheEntry?.topics) && cacheEntry.topics.length) {
+    topics = dedupeTopics(cacheEntry.topics);
+  } else if (typeof synthesizeTopics === 'function' && currentList.length > 0 && (forceSynthesize || filesChanged || !cacheEntry?.aiSynthesized)) {
+    try {
+      const aiList = await synthesizeTopics({
+        subjectName: subjectName || subjectId,
+        files: nonExamRels,
+        headings: heuristicTopics,
+      });
+      const cleanedAi = dedupeTopics(Array.isArray(aiList) ? aiList : []);
+      if (cleanedAi.length) {
+        topics = cleanedAi;
+        aiSynthesized = true;
+      }
+    } catch {
+      // Fallback suave para o baseline heurístico limpo se a IA falhar ou estiver indisponível.
+      aiSynthesized = false;
+    }
   }
 
   const examSet = new Set(examFiles);
@@ -217,8 +271,7 @@ async function indexSubjectIncremental({ vault, subjectId, subjectName = subject
   const allExamFiles = [...examSet].sort((a, b) => a.localeCompare(b));
   const hasExams = allExamFiles.length > 0;
 
-  const prevCount = Object.keys(prevFiles).length;
-  const changed = reindexedCount > 0 || prevCount !== currentList.length || !fs.existsSync(agentsAbs);
+  const changed = filesChanged || forceSynthesize || aiSynthesized !== Boolean(cacheEntry?.aiSynthesized) || !fs.existsSync(agentsAbs);
   if (writeAgents && changed && (topics.length > 0 || hasExams)) {
     try {
       const nextMd = formatAgentsMd({
@@ -242,6 +295,7 @@ async function indexSubjectIncremental({ vault, subjectId, subjectName = subject
     hasExams,
     examFiles: allExamFiles,
     reindexedCount,
+    aiSynthesized,
     updatedAt: Date.now(),
   };
 }
@@ -249,6 +303,7 @@ async function indexSubjectIncremental({ vault, subjectId, subjectName = subject
 module.exports = {
   indexSubjectIncremental,
   extractTopicsFromMarkdown,
+  isMetaHeading,
   isExamPath,
   parseAgentsMd,
   formatAgentsMd,

@@ -15,7 +15,7 @@ import {
 
 const require = createRequire(import.meta.url);
 const { Vault } = require('../main/vault.js');
-const { indexSubjectIncremental, isExamPath, formatAgentsMd } = require('../main/subject-index.js');
+const { indexSubjectIncremental, extractTopicsFromMarkdown, isMetaHeading, isExamPath, formatAgentsMd } = require('../main/subject-index.js');
 const { AI } = require('../main/ai.js');
 
 test('subject-index: extrai tópicos, detecta exames, grava AGENTS.md limpo e usa cache incremental por mtimeMs', async () => {
@@ -225,6 +225,139 @@ console.log(JSON.stringify({ type: 'text', part: { type: 'text', text: JSON.stri
     assert.match(logged, /Tópicos prioritários escolhidos pelo estudante: TCP, Handshake/);
     assert.match(logged, /Modo de exames anteriores: priorize e inclua questões exatamente como escritas/);
     assert.match(logged, /Handshake de 3 vias/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('subject-index: filtro heurístico descarta sub-headings meta (NetAcad) e usa módulo como baseline', async () => {
+  assert.strictEqual(isMetaHeading('1.0 Introduction'), true);
+  assert.strictEqual(isMetaHeading('1.0.1 Why should I take this module?'), true);
+  assert.strictEqual(isMetaHeading('1.0.2 Module Objectives'), true);
+  assert.strictEqual(isMetaHeading('Packet Tracer Overview'), true);
+  assert.strictEqual(isMetaHeading('Module Practice and Quiz'), true);
+  assert.strictEqual(isMetaHeading('1.1.3 End Devices'), true);
+  assert.strictEqual(isMetaHeading('TCP e Controle de Fluxo'), false);
+
+  const md = [
+    '# 1.0 Introduction',
+    '## 1.0.1 Why should I take this module?',
+    '## 1.0.2 Module Objectives',
+    '### 1.1.3 Tiny Subsection',
+    '## 1.2 Network Components',
+    '## Summary',
+    '## Check Your Understanding',
+  ].join('\n');
+  assert.deepStrictEqual(extractTopicsFromMarkdown(md), ['Network Components']);
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-subj-meta-'));
+  const subj = path.join(root, 'Internet Networks');
+  fs.mkdirSync(subj, { recursive: true });
+  fs.writeFileSync(
+    path.join(subj, 'Module 01 - Networking Today.md'),
+    '# 1.0 Introduction\n## 1.0.1 Why should I take this module?\n## 1.0.2 Module Objectives\n',
+  );
+  const vault = new Vault();
+  try {
+    vault.configure({ root });
+    const res = await indexSubjectIncremental({
+      vault,
+      subjectId: 'Internet Networks',
+      subjectName: 'Internet Networks',
+      writeAgents: true,
+    });
+    assert.deepStrictEqual(res.topics, ['Module 01 Networking Today']);
+  } finally {
+    vault.watcher?.close();
+    clearTimeout(vault.debounce);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('subject-index: síntese inteligente via IA é cacheada por mtimeMs, suporta force e cai no baseline se falhar', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-subj-ai-'));
+  const subj = path.join(root, 'Redes');
+  fs.mkdirSync(subj, { recursive: true });
+  fs.writeFileSync(path.join(subj, 'Module 01 - Networking Today.md'), '## 1.0 Introduction\n## 1.2 Network Components\n');
+  fs.writeFileSync(path.join(subj, 'Module 02 - Basic Switch.md'), '## 2.1 IOS Access\n## 2.2 Basic Device Configuration\n');
+
+  const vault = new Vault();
+  try {
+    vault.configure({ root });
+    let calls = 0;
+    const fakeSynth = async () => {
+      calls += 1;
+      return ['Fundamentos de Redes', 'Configuração Básica de Switches', '1.0 Introduction'];
+    };
+
+    const first = await indexSubjectIncremental({
+      vault,
+      subjectId: 'Redes',
+      subjectName: 'Redes',
+      synthesizeTopics: fakeSynth,
+    });
+    assert.strictEqual(calls, 1);
+    assert.strictEqual(first.aiSynthesized, true);
+    // Mesmo que a IA devolva um título meta, o filtro de defesa descarta
+    assert.deepStrictEqual(first.topics, ['Fundamentos de Redes', 'Configuração Básica de Switches']);
+
+    // Segunda execução sem mudança de mtimeMs: zero chamadas de IA
+    const second = await indexSubjectIncremental({
+      vault,
+      subjectId: 'Redes',
+      subjectName: 'Redes',
+      cacheEntry: first,
+      synthesizeTopics: fakeSynth,
+    });
+    assert.strictEqual(calls, 1);
+    assert.deepStrictEqual(second.topics, first.topics);
+
+    // forceSynthesize: re-executa a síntese
+    const forced = await indexSubjectIncremental({
+      vault,
+      subjectId: 'Redes',
+      subjectName: 'Redes',
+      cacheEntry: second,
+      synthesizeTopics: fakeSynth,
+      forceSynthesize: true,
+    });
+    assert.strictEqual(calls, 2);
+    assert.strictEqual(forced.aiSynthesized, true);
+
+    // Se a IA falhar, cai suavemente no baseline heurístico limpo
+    const fallback = await indexSubjectIncremental({
+      vault,
+      subjectId: 'Redes',
+      subjectName: 'Redes',
+      cacheEntry: null,
+      synthesizeTopics: async () => { throw new Error('offline'); },
+    });
+    assert.strictEqual(fallback.aiSynthesized, false);
+    assert.ok(fallback.topics.includes('Network Components'));
+    assert.ok(!fallback.topics.some((t) => /Introduction/i.test(t)));
+  } finally {
+    vault.watcher?.close();
+    clearTimeout(vault.debounce);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('AI.synthesizeTopics: envia estrutura enxuta e devolve lista limpa de tópicos', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-ai-topics-'));
+  const fakeBin = path.join(dir, 'opencode.js');
+  fs.writeFileSync(fakeBin, `#!/usr/bin/env node
+const payload = { topics: ['Fundamentos de Redes', 'Protocolos TCP/IP', 'Sub-redes IPv4'] };
+console.log(JSON.stringify({ type: 'text', part: { type: 'text', text: JSON.stringify(payload) } }));
+`, { mode: 0o755 });
+  try {
+    const ai = new AI({ agyBin: null, claudeBin: null, opencodeBin: fakeBin });
+    const topics = await ai.synthesizeTopics({
+      subjectName: 'Redes',
+      files: ['Module 01 - Networking Today.md'],
+      headings: ['Network Components'],
+      provider: 'opencode',
+    });
+    assert.deepStrictEqual(topics, ['Fundamentos de Redes', 'Protocolos TCP/IP', 'Sub-redes IPv4']);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

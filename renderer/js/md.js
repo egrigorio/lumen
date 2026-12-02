@@ -114,14 +114,17 @@ const marked = new Marked({
   extensions,
   renderer: {
     code({ text, lang }) {
-      const language = (lang || '').trim().split(/\s+/)[0];
-      return `<pre><code class="hljs">${highlight(text, language)}</code></pre>`;
+      const language = (lang || '').trim().split(/\s+/)[0].toLowerCase();
+      const safeLang = language.replace(/[^a-z0-9_+-]/g, '');
+      const langCls = safeLang ? ` language-${safeLang}` : '';
+      const langAttr = safeLang ? ` data-lang="${safeLang}"` : '';
+      return `<pre><code class="hljs${langCls}"${langAttr}>${highlight(text, language)}</code></pre>`;
     },
   },
 });
 
 const PURIFY = {
-  ADD_ATTR: ['target', 'data-wikilink', 'data-src-start', 'data-src-end'],
+  ADD_ATTR: ['target', 'data-wikilink', 'data-src-start', 'data-src-end', 'data-lang'],
   FORBID_TAGS: ['style', 'form', 'input', 'button', 'iframe', 'object', 'embed'],
   FORBID_ATTR: ['style'],
 };

@@ -8,6 +8,18 @@ import { renderMarkdown } from './md.js';
 import { openGenerate } from './generate.js';
 import { openAgyAuthModal, isAuthRequiredError } from './views/agy-auth-modal.js';
 import { isNearBottom, makeQuote, addQuote, buildPrefix, formatReplay, MAX_AREA_TEXT_CHARS } from './lib/chat-context.js';
+import {
+  MAX_CHAT_IMAGES,
+  isAcceptedImageMime,
+  parseDataUrl,
+  toAgentImagePayload,
+  truncateHistoryAt,
+  detectModelBrand,
+  modelBrandSvg,
+  findEffortConfig,
+  classifyVizBlock,
+  buildVizSrcdoc,
+} from './lib/chat-rich.js';
 import { kindOf } from './lib/filetypes.js';
 import { sideBySideDiff } from './lib/diff.js';
 
@@ -149,7 +161,7 @@ async function copyText(text) {
 // scope 'file': painel do inspetor, ao lado de um arquivo (path/kind/ctx).
 // scope 'vault': chat do Início, sem arquivo; o contexto é a pasta de estudo inteira. Aceita `history`
 // (mensagens salvas, mostradas e retomadas com session/load), `sessionId`, `onRecord(msg)` e `onSession(id)`.
-export function createAssistant({ path = null, kind = null, ctx = {}, collapsed = false, onToggle, scope = 'file', history = null, sessionId: savedSession = null, context = null, onRecord, onSession, emptyView = null, onAreaClear = null, onAreaRestrict = null, onAreaClick = null, onBeforeSendArea = null }) {
+export function createAssistant({ path = null, kind = null, ctx = {}, collapsed = false, onToggle, scope = 'file', history = null, sessionId: savedSession = null, context = null, onRecord, onTruncate = null, onSession, emptyView = null, onAreaClear = null, onAreaRestrict = null, onAreaClick = null, onBeforeSendArea = null }) {
   wire();
   wireQuote();
   const vault = scope === 'vault';
@@ -158,10 +170,14 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
   let running = false;
   let current = null; // mensagem do assistente sendo escrita
   let configOptions = knownModels() || [];
+  let savedEffort = (() => { try { return localStorage.getItem('lumen.agentEffort') || ''; } catch { return ''; } })();
   const tools = new Map(); // toolCallId → { item, group }
   let activeToolGroup = null;
   let stick = true; // acompanha o fim da lista enquanto o usuário não rolar para cima
   let quotes = []; // citações anexadas à próxima mensagem
+  let pendingImages = []; // imagens coladas/anexadas à próxima mensagem (até 4)
+  let editing = null; // { wrapEl, msgIndex } quando editando uma mensagem do usuário
+  let localMessages = Array.isArray(history) ? history.slice() : [];
   let area = null; // área selecionada com o cursor sobre a vista
   let folders = []; // pastas do vault anexadas à conversa
   let announced = new Set(); // pastas cuja lista de arquivos o agente já recebeu
@@ -175,18 +191,31 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
   const input = h('textarea', { class: 'chat-input', rows: 1, placeholder: vault ? activeMode().askPlaceholder : 'Pergunte ou peça uma alteração…', 'aria-label': 'Mensagem para o assistente' });
   const sendBtn = h('button', { class: 'chat-send', title: 'Enviar (↩)', 'aria-label': 'Enviar' }, ico('arrow-up', 15));
   const ctxChip = h('span', { class: 'chat-ctx muted' });
+  const modelLogo = h('span', { class: 'chat-model-logo', 'aria-hidden': 'true' });
   const modelSel = h('select', { class: 'chat-model', 'aria-label': 'Modelo', title: 'Modelo' });
+  const modelWrap = h('span', { class: 'chat-model-wrap' }, modelLogo, modelSel);
+  const effortSel = h('select', { class: 'chat-effort', 'aria-label': 'Nível de esforço', title: 'Esforço de raciocínio', hidden: true });
   const thinking = h('div', { class: 'chat-status muted', hidden: true }, h('span', { class: 'chat-dots' }, h('i'), h('i'), h('i')), h('span', null, 'Pensando…'));
   const menuBtn = h('button', { class: 'icon-btn tiny', title: 'Mais ações', 'aria-label': 'Mais ações do assistente' }, ico('more', 15));
   const chevron = h('button', { class: 'icon-btn tiny insp-chevron', title: 'Recolher', 'aria-label': 'Recolher o assistente', 'aria-expanded': String(!collapsed) }, ico('chevron-down', 13));
 
   const jumpBtn = h('button', { class: 'chat-jump', type: 'button', hidden: true, title: 'Ir para o fim', 'aria-label': 'Ir para o fim da conversa' }, ico('chevron-down', 13), h('span', null, 'Novo conteúdo'));
-  const attachBtn = h('button', { class: 'icon-btn tiny', title: vault ? 'Adicionar contexto' : 'Anexar pasta como contexto', 'aria-label': vault ? 'Adicionar contexto' : 'Anexar pasta como contexto' }, ico('plus', 14));
+  const attachBtn = h('button', { class: 'icon-btn tiny', title: vault ? 'Adicionar contexto ou imagem' : 'Anexar pasta ou imagem', 'aria-label': vault ? 'Adicionar contexto ou imagem' : 'Anexar pasta ou imagem' }, ico('plus', 14));
   const chips = h('div', { class: 'chat-chips', hidden: true });
+  const imgStrip = h('div', { class: 'chat-img-strip', hidden: true });
+  const imgFileInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', multiple: true, hidden: true });
+  const cancelEditBtn = h('button', { type: 'button', class: 'link-btn small', onClick: () => cancelEdit() }, 'Cancelar');
+  const editBanner = h('div', { class: 'chat-edit-banner', hidden: true },
+    ico('edit', 12),
+    h('span', null, 'Editando mensagem — enviar substituirá as respostas seguintes'),
+    cancelEditBtn);
   const compose = h('div', { class: 'chat-compose' },
+    editBanner,
     chips,
+    imgStrip,
     input,
-    h('div', { class: 'chat-compose-foot' }, attachBtn, ctxChip, h('span', { class: 'spacer' }), modelSel, sendBtn));
+    imgFileInput,
+    h('div', { class: 'chat-compose-foot' }, attachBtn, ctxChip, h('span', { class: 'spacer' }), modelWrap, effortSel, sendBtn));
   const body = h('div', { class: 'chat-body' },
     h('div', { class: 'chat-list-wrap' }, list, jumpBtn), thinking, compose);
   const el = vault
@@ -204,7 +233,39 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
     onToggle?.(c);
   }
 
-  // ----- Modelo -----
+  // ----- Modelo + Logo + Esforço dinâmico -----
+  function paintModelLogo() {
+    const selectedOpt = modelSel.options[modelSel.selectedIndex];
+    const brand = detectModelBrand(modelSel.value, selectedOpt?.textContent || '', currentProvider());
+    modelLogo.innerHTML = modelBrandSvg(brand);
+  }
+  function activeEffortConfig() {
+    const found = findEffortConfig(configOptions);
+    if (found) return found;
+    if (currentProvider() === 'claude') {
+      return {
+        id: 'effort',
+        currentValue: savedEffort || 'medium',
+        options: [
+          { value: 'low', label: 'Baixo' },
+          { value: 'medium', label: 'Médio' },
+          { value: 'high', label: 'Alto' },
+        ],
+      };
+    }
+    return null;
+  }
+  function paintEffort() {
+    const cfg = activeEffortConfig();
+    if (!cfg) {
+      effortSel.hidden = true;
+      return;
+    }
+    const wanted = cfg.options.some((o) => o.value === savedEffort) ? savedEffort : cfg.currentValue;
+    clear(effortSel).append(...cfg.options.map((o) => h('option', { value: o.value, selected: o.value === wanted }, o.label)));
+    effortSel.dataset.configId = cfg.id;
+    effortSel.hidden = false;
+  }
   function paintModels() {
     const provider = currentProvider();
     const model = configOptions.find((o) => o.id === 'model');
@@ -214,6 +275,8 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
         ? model.options
         : [{ value: wanted, name: wanted || 'Padrão do OpenCode' }];
       clear(modelSel).append(...options.map((o) => h('option', { value: o.value, selected: o.value === wanted }, o.name.replace(/\s*\(.*\)$/, ''))));
+      paintModelLogo();
+      paintEffort();
       return;
     }
     if (provider === 'claude') {
@@ -222,16 +285,34 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
         ? model.options
         : [{ value: 'sonnet', name: 'Claude Sonnet' }, { value: 'haiku', name: 'Claude Haiku' }, { value: 'opus', name: 'Claude Opus' }];
       clear(modelSel).append(...options.map((o) => h('option', { value: o.value, selected: o.value === wanted }, o.name)));
+      paintModelLogo();
+      paintEffort();
       return;
     }
     const wanted = model?.currentValue || DEFAULT_MODEL[state.data.settings.aiModel] || DEFAULT_MODEL.fast;
     const options = model?.options || [{ value: DEFAULT_MODEL.fast, name: 'Gemini 3.8 Flash' }, { value: DEFAULT_MODEL.quality, name: 'Claude Sonnet 4.6' }];
     clear(modelSel).append(...options.map((o) => h('option', { value: o.value, selected: o.value === wanted }, o.name.replace(/\s*\(.*\)$/, ''))));
+    paintModelLogo();
+    paintEffort();
   }
   paintModels();
   modelSel.addEventListener('change', async () => {
+    paintModelLogo();
     if (!chatId || !started) return;
-    try { configOptions = await api.agent.setConfig({ chatId, configId: 'model', value: modelSel.value }); } catch (err) { toast(err.message, { kind: 'error' }); }
+    try {
+      configOptions = await api.agent.setConfig({ chatId, configId: 'model', value: modelSel.value });
+      paintEffort();
+    } catch (err) { toast(err.message, { kind: 'error' }); }
+  });
+  effortSel.addEventListener('change', async () => {
+    savedEffort = effortSel.value;
+    try { localStorage.setItem('lumen.agentEffort', savedEffort); } catch {}
+    const cfgId = effortSel.dataset.configId || 'effort';
+    if (!chatId || !started) return;
+    try {
+      configOptions = await api.agent.setConfig({ chatId, configId: cfgId, value: effortSel.value });
+      paintEffort();
+    } catch (err) { toast(err.message, { kind: 'error' }); }
   });
 
   // ----- Contexto (seleção / área) -----
@@ -271,15 +352,180 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
     if (stick) jumpBtn.hidden = true;
   }, { passive: true });
   jumpBtn.addEventListener('click', toEnd);
-  function addUser(text, usedQuotes = [], usedArea = null) {
-    list.append(h('div', { class: 'msg user' },
+  // ----- Imagens anexadas (colar ⌘V, arrastar ou +) -----
+  function openImageLightbox(src, title = 'Imagem anexada') {
+    const m = modal({
+      title,
+      width: 780,
+      body: [
+        h('div', { class: 'chat-img-lightbox' },
+          h('img', { src, alt: title })),
+      ],
+      footer: [h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Fechar')],
+    });
+  }
+
+  function paintImgStrip() {
+    imgStrip.hidden = pendingImages.length === 0;
+    clear(imgStrip).append(...pendingImages.map((img) => h('div', { class: 'chat-img-thumb-wrap' },
+      h('img', {
+        class: 'chat-img-thumb',
+        src: img.dataUrl,
+        alt: img.name || 'Imagem anexada',
+        title: img.name || 'Clique para ampliar',
+        onClick: () => openImageLightbox(img.dataUrl, img.name || 'Imagem anexada'),
+      }),
+      h('button', {
+        type: 'button',
+        class: 'chat-img-remove',
+        'aria-label': 'Remover imagem',
+        title: 'Remover imagem',
+        onClick: () => { pendingImages = pendingImages.filter((x) => x.id !== img.id); paintImgStrip(); },
+      }, ico('x', 10)))));
+  }
+
+  function readImageFile(file) {
+    return new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const rawUrl = String(reader.result || '');
+        const parsed = parseDataUrl(rawUrl);
+        if (!parsed) { resolve(null); return; }
+        // Redimensiona imagens grandes (exceto GIF) para manter histórico e envio leves.
+        if (parsed.mimeType !== 'image/gif' && typeof Image === 'function') {
+          const im = new Image();
+          im.onload = () => {
+            const maxDim = 1600;
+            if (im.naturalWidth > maxDim || im.naturalHeight > maxDim) {
+              const scale = maxDim / Math.max(im.naturalWidth, im.naturalHeight);
+              const canvas = document.createElement('canvas');
+              canvas.width = Math.round(im.naturalWidth * scale);
+              canvas.height = Math.round(im.naturalHeight * scale);
+              canvas.getContext('2d')?.drawImage(im, 0, 0, canvas.width, canvas.height);
+              const outMime = parsed.mimeType === 'image/png' ? 'image/png' : 'image/jpeg';
+              const outUrl = canvas.toDataURL(outMime, 0.88);
+              const outParsed = parseDataUrl(outUrl) || parsed;
+              resolve({ id: uid(), name: file.name || 'imagem.png', mimeType: outParsed.mimeType, data: outParsed.data, dataUrl: outUrl });
+              return;
+            }
+            resolve({ id: uid(), name: file.name || 'imagem.png', mimeType: parsed.mimeType, data: parsed.data, dataUrl: rawUrl });
+          };
+          im.onerror = () => resolve({ id: uid(), name: file.name || 'imagem.png', mimeType: parsed.mimeType, data: parsed.data, dataUrl: rawUrl });
+          im.src = rawUrl;
+          return;
+        }
+        resolve({ id: uid(), name: file.name || 'imagem.png', mimeType: parsed.mimeType, data: parsed.data, dataUrl: rawUrl });
+      };
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function addImageFiles(fileList) {
+    const imgs = [...(fileList || [])].filter((f) => f && isAcceptedImageMime(f.type));
+    if (!imgs.length) return;
+    const room = MAX_CHAT_IMAGES - pendingImages.length;
+    if (room <= 0) {
+      toast(`Limite de ${MAX_CHAT_IMAGES} imagens por mensagem.`, { kind: 'info' });
+      return;
+    }
+    if (imgs.length > room) {
+      toast(`Limite de ${MAX_CHAT_IMAGES} imagens por mensagem.`, { kind: 'info' });
+    }
+    const chosen = imgs.slice(0, room);
+    for (const file of chosen) {
+      const item = await readImageFile(file);
+      if (item) pendingImages.push(item);
+    }
+    paintImgStrip();
+  }
+
+  imgFileInput.addEventListener('change', () => {
+    if (imgFileInput.files?.length) addImageFiles(imgFileInput.files);
+    imgFileInput.value = '';
+  });
+
+  // ----- Edição de mensagem do usuário -----
+  function cancelEdit({ clearInput = true } = {}) {
+    if (!editing) return;
+    editing.wrapEl?.classList.remove('editing');
+    editing = null;
+    editBanner.hidden = true;
+    if (clearInput) {
+      input.value = '';
+      autosize();
+      pendingImages = [];
+      paintImgStrip();
+    }
+  }
+
+  function startEdit({ wrapEl, msgIndex, text, usedQuotes = [], usedImages = [] }) {
+    if (running) {
+      toast('Pare a resposta atual antes de editar.', { kind: 'info' });
+      return;
+    }
+    cancelEdit({ clearInput: false });
+    editing = { wrapEl, msgIndex };
+    wrapEl.classList.add('editing');
+    editBanner.hidden = false;
+    quotes = usedQuotes.slice();
+    pendingImages = usedImages
+      .map((im) => {
+        const parsed = toAgentImagePayload(im);
+        if (!parsed) return null;
+        return { id: uid(), name: im.name || 'imagem.png', mimeType: parsed.mimeType, data: parsed.data, dataUrl: im.dataUrl || `data:${parsed.mimeType};base64,${parsed.data}` };
+      })
+      .filter(Boolean)
+      .slice(0, MAX_CHAT_IMAGES);
+    paintChips();
+    paintImgStrip();
+    setDraft(text);
+  }
+
+  function addUser(text, usedQuotes = [], usedArea = null, usedImages = [], msgIndex = null) {
+    const idx = msgIndex ?? localMessages.length;
+    const copyBtn = h('button', {
+      type: 'button',
+      class: 'icon-btn tiny',
+      title: 'Copiar',
+      'aria-label': 'Copiar mensagem',
+      onClick: async () => {
+        if (await copyText(text)) toast('Mensagem copiada');
+        else toast('Não foi possível copiar.', { kind: 'error' });
+      },
+    }, ico('copy', 12));
+    const editBtn = h('button', {
+      type: 'button',
+      class: 'icon-btn tiny',
+      title: 'Editar e reenviar',
+      'aria-label': 'Editar e reenviar mensagem',
+      onClick: () => startEdit({ wrapEl: wrap, msgIndex: idx, text, usedQuotes, usedImages }),
+    }, ico('edit', 12));
+    const imgsEl = usedImages?.length
+      ? h('div', { class: 'msg-images' }, usedImages.map((im) => {
+        const src = im.dataUrl || (im.data ? `data:${im.mimeType || 'image/png'};base64,${im.data}` : '');
+        return src ? h('img', {
+          class: 'msg-image',
+          src,
+          alt: im.name || 'Imagem anexada',
+          onClick: () => openImageLightbox(src, im.name || 'Imagem anexada'),
+        }) : null;
+      }))
+      : null;
+    const bubble = h('div', { class: 'msg user' },
       usedArea && h('div', { class: `msg-area ${usedArea.restricted ? 'restricted' : ''}`, title: usedArea.scopeDetail || usedArea.label },
         usedArea.image?.dataUrl && h('img', { class: 'msg-area-thumb', src: usedArea.image.dataUrl, alt: '' }),
         ico(usedArea.restricted ? 'lock' : 'area-select', 11),
         h('span', null, usedArea.label)),
+      imgsEl,
       usedQuotes.map((q) => h('blockquote', { class: 'msg-quote', title: q.source }, q.text.length > 160 ? `${q.text.slice(0, 160)}…` : q.text)),
-      text));
+      text);
+    const wrap = h('div', { class: 'msg-user-wrap', dataset: { msgIndex: String(idx) } },
+      bubble,
+      h('div', { class: 'msg-actions' }, copyBtn, editBtn));
+    list.append(wrap);
     toEnd();
+    return wrap;
   }
 
   // ----- Chips de contexto: área, pastas e citações -----
@@ -345,18 +591,19 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     try { top = (await api.vault.list('')).filter((x) => x.dir); } catch {}
     const recent = vault ? recentFiles(6).filter((f) => !files.includes(f)) : [];
     contextMenu({ preventDefault() {}, clientX: r.left, clientY: r.top - 4 }, [
+      { label: 'Anexar imagem…', icon: 'file-image', run: () => imgFileInput.click() },
+      (here || recent.length || top.length) && '-',
       here && { label: `Pasta deste arquivo (${baseName(here)})`, icon: 'folder', run: () => attachFolder(here) },
       ...recent.map((f) => ({ label: baseName(f), icon: kindOf(f).icon, run: () => attachFile(f) })),
       recent.length && top.length && '-',
       ...top.map((d) => ({ label: `${activeMode().itemLabel}: ${subject(d.path).name || baseName(d.path)}`, icon: 'folder', run: () => attachFolder(d.path) })),
-      !here && !top.length && !recent.length && { label: 'Nenhuma pasta disponível', icon: 'folder', run: () => {} },
     ]);
     e.stopPropagation();
   });
-  // Arrastar uma pasta da árvore para o chat.
+  // Arrastar pasta/arquivo da árvore ou imagens para o chat.
   compose.addEventListener('dragover', (e) => {
     const t = e.dataTransfer.types;
-    if (t.includes('text/lumen-folder') || (vault && t.includes('text/lumen-path'))) { e.preventDefault(); e.stopPropagation(); compose.classList.add('drop'); }
+    if (t.includes('text/lumen-folder') || (vault && t.includes('text/lumen-path')) || t.includes('Files')) { e.preventDefault(); e.stopPropagation(); compose.classList.add('drop'); }
   });
   compose.addEventListener('dragleave', () => compose.classList.remove('drop'));
   compose.addEventListener('drop', (e) => {
@@ -364,7 +611,11 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     const f = e.dataTransfer.getData('text/lumen-folder');
     if (f) { e.preventDefault(); attachFolder(f); return; }
     const p = vault && e.dataTransfer.getData('text/lumen-path');
-    if (p) { e.preventDefault(); attachFile(p); }
+    if (p) { e.preventDefault(); attachFile(p); return; }
+    if (e.dataTransfer.files?.length) {
+      const imgFiles = [...e.dataTransfer.files].filter((file) => isAcceptedImageMime(file.type));
+      if (imgFiles.length) { e.preventDefault(); addImageFiles(imgFiles); }
+    }
   });
   function assistantMsg() {
     if (!current) {
@@ -404,18 +655,96 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
   }
   function setDraft(text) { input.value = text; autosize(); input.focus(); input.setSelectionRange(text.length, text.length); }
 
+  // ----- Renderização rica em sandbox (SVG e HTML+JS) -----
+  function openVizModal(label, vizKind, rawCode) {
+    const dlg = h('dialog', { class: 'viz-modal', 'aria-label': label });
+    const close = () => { try { dlg.close(); } catch {} dlg.remove(); };
+    const frame = h('iframe', {
+      class: 'chat-viz-frame viz-modal-frame',
+      sandbox: 'allow-scripts',
+      referrerpolicy: 'no-referrer',
+      title: label,
+    });
+    frame.srcdoc = buildVizSrcdoc(vizKind, rawCode);
+    dlg.append(
+      h('div', { class: 'viz-modal-head' },
+        h('span', { class: 'viz-modal-title' }, label),
+        h('button', { type: 'button', class: 'icon-btn tiny', 'aria-label': 'Fechar', title: 'Fechar', onClick: close }, ico('x', 14))),
+      h('div', { class: 'viz-modal-body' }, frame));
+    dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+    dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
+    document.body.append(dlg);
+    dlg.showModal();
+  }
+
+  function enhanceRichBlocks(botEl) {
+    if (!botEl) return;
+    for (const pre of [...botEl.querySelectorAll('pre')]) {
+      if (pre.closest('.chat-viz')) continue;
+      const codeEl = pre.querySelector('code');
+      if (!codeEl) continue;
+      const langFromAttr = codeEl.getAttribute('data-lang') || '';
+      const langFromCls = (codeEl.className.match(/\blanguage-([a-z0-9_+-]+)/i) || [])[1] || '';
+      const lang = langFromAttr || langFromCls;
+      const rawCode = codeEl.textContent || '';
+      const vizKind = classifyVizBlock(lang, rawCode);
+      if (!vizKind) continue;
+
+      const label = vizKind === 'svg' ? 'Diagrama SVG' : 'Visualização interativa';
+      const frame = h('iframe', {
+        class: 'chat-viz-frame',
+        sandbox: 'allow-scripts',
+        referrerpolicy: 'no-referrer',
+        title: label,
+      });
+      frame.srcdoc = buildVizSrcdoc(vizKind, rawCode);
+
+      let mode = 'preview';
+      const btnPreview = h('button', { type: 'button', class: 'active', onClick: () => setMode('preview') }, 'Visualizar');
+      const btnCode = h('button', { type: 'button', onClick: () => setMode('code') }, 'Código');
+      const expandBtn = h('button', {
+        type: 'button',
+        class: 'icon-btn tiny',
+        title: 'Expandir',
+        'aria-label': 'Expandir visualização',
+        onClick: () => openVizModal(label, vizKind, rawCode),
+      }, ico('external', 12));
+
+      const body = h('div', { class: 'chat-viz-body' }, frame);
+      const wrap = h('div', { class: 'chat-viz' },
+        h('div', { class: 'chat-viz-head' },
+          h('span', { class: 'chat-viz-label' }, label),
+          h('span', { class: 'spacer' }),
+          h('div', { class: 'segmented small' }, btnPreview, btnCode),
+          expandBtn),
+        body);
+
+      function setMode(next) {
+        mode = next;
+        btnPreview.classList.toggle('active', mode === 'preview');
+        btnCode.classList.toggle('active', mode === 'code');
+        frame.hidden = mode !== 'preview';
+        pre.hidden = mode !== 'code';
+      }
+
+      pre.replaceWith(wrap);
+      pre.hidden = true;
+      body.append(pre);
+    }
+  }
+
   // Histórico salvo (conversa anterior do Início).
   function addBot(text) {
     const m = h('div', { class: 'msg bot md' });
     m.innerHTML = renderMarkdown(text, { path });
+    enhanceRichBlocks(m);
     list.append(m);
   }
   if (history?.length) {
-    for (const m of history) {
-      if (m.role === 'user') list.append(h('div', { class: 'msg user' },
-        (m.quotes || []).map((q) => h('blockquote', { class: 'msg-quote', title: q.source }, q.text.length > 160 ? `${q.text.slice(0, 160)}…` : q.text)), m.text));
+    history.forEach((m, i) => {
+      if (m.role === 'user') addUser(m.text || '', m.quotes || [], null, m.images || [], i);
       else if (m.role === 'bot') addBot(m.text);
-    }
+    });
     requestAnimationFrame(toEnd);
   } else emptyState();
 
@@ -423,7 +752,8 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     running = on;
     thinking.hidden = !on;
     clear(sendBtn).append(ico(on ? 'stop' : 'arrow-up', 15));
-    sendBtn.title = on ? 'Parar' : 'Enviar (↩)';
+    sendBtn.title = on ? 'Parar resposta' : 'Enviar (↩)';
+    sendBtn.setAttribute('aria-label', on ? 'Parar resposta' : 'Enviar');
     sendBtn.classList.toggle('stop', on);
   }
 
@@ -825,11 +1155,12 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     chats.set(chatId, instance);
     const initial = folders.slice();
     const modeId = activeMode().id;
-    const fresh = () => api.agent.newChat({ chatId, path, model: modelSel.value, folders: initial, scope, mode: modeId });
+    const effortVal = !effortSel.hidden ? effortSel.value : (savedEffort || null);
+    const fresh = () => api.agent.newChat({ chatId, path, model: modelSel.value, effort: effortVal, folders: initial, scope, mode: modeId });
     // Conversa antiga: tenta retomar a sessão do agy; se não der, começa outra e manda o histórico uma vez.
     const resume = savedSession
-      ? api.agent.resume({ chatId, sessionId: savedSession, model: modelSel.value, scope, mode: modeId }).catch(() => {
-        replay = formatReplay(history);
+      ? api.agent.resume({ chatId, sessionId: savedSession, model: modelSel.value, effort: effortVal, scope, mode: modeId }).catch(() => {
+        replay = formatReplay(localMessages);
         return fresh();
       })
       : null;
@@ -838,7 +1169,10 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       if (r.sessionId && r.sessionId !== savedSession) onSession?.(r.sessionId);
       savedSession = null;
       configOptions = r.configOptions?.length ? r.configOptions : configOptions;
-      try { localStorage.setItem(modelsStorageKey(r.provider || currentProvider()), JSON.stringify(configOptions.filter((o) => o.id === 'model'))); } catch {}
+      try {
+        const cached = configOptions.filter((o) => o.id === 'model' || /(^|[_-])(effort|reasoning|thinking)/i.test(o.id || ''));
+        localStorage.setItem(modelsStorageKey(r.provider || currentProvider()), JSON.stringify(cached));
+      } catch {}
       for (const f of initial) announced.add(f); // já foram no prompt de sistema
       paintModels();
     });
@@ -875,26 +1209,67 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
   }
 
   async function send(text, { retry = null } = {}) {
-    const msg = String(text ?? input.value).trim();
-    if (!msg || running) return;
+    const rawMsg = String(text ?? input.value).trim();
+    const hasImages = retry ? Boolean(retry.usedImages?.length) : pendingImages.length > 0;
+    if ((!rawMsg && !hasImages) || running) return;
+    const msg = rawMsg || 'Analise a imagem anexada.';
     activeToolGroup = null;
     if (!retry && !(await consent())) return;
     if (list.querySelector('.chat-empty')) clear(list);
     let usedQuotes;
     let usedArea;
+    let usedImages;
     if (retry) {
       usedQuotes = retry.usedQuotes || [];
       usedArea = retry.usedArea || null;
+      usedImages = retry.usedImages || [];
     } else {
+      // Se estamos editando uma mensagem anterior, remove do DOM e do histórico ela e todas as posteriores.
+      if (editing) {
+        const { wrapEl, msgIndex } = editing;
+        if (wrapEl && wrapEl.parentNode === list) {
+          let node = wrapEl;
+          while (node) {
+            const next = node.nextSibling;
+            node.remove();
+            node = next;
+          }
+        }
+        localMessages = truncateHistoryAt(localMessages, msgIndex);
+        onTruncate?.(msgIndex);
+        if (chatId) {
+          api.agent.close(chatId);
+          chats.delete(chatId);
+          chatId = null;
+          started = null;
+          announced = new Set();
+        }
+        savedSession = null;
+        replay = formatReplay(localMessages);
+        editing = null;
+        editBanner.hidden = true;
+      }
       input.value = '';
       autosize();
       onBeforeSendArea?.();
       usedQuotes = quotes;
       usedArea = area ? { ...area } : null;
+      usedImages = pendingImages.slice();
       quotes = [];
+      pendingImages = [];
       paintChips();
-      addUser(msg, usedQuotes, usedArea);
-      onRecord?.({ role: 'user', text: msg, quotes: usedQuotes, t: Date.now() });
+      paintImgStrip();
+      const userRecord = {
+        role: 'user',
+        text: rawMsg,
+        quotes: usedQuotes,
+        images: usedImages.map((im) => ({ name: im.name, mimeType: im.mimeType, dataUrl: im.dataUrl })),
+        t: Date.now(),
+      };
+      const nextIdx = localMessages.length;
+      addUser(rawMsg, usedQuotes, usedArea, usedImages, nextIdx);
+      localMessages.push(userRecord);
+      onRecord?.(userRecord);
     }
     current = null;
     turnBots.length = 0;
@@ -908,6 +1283,14 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
         if (announced.has(f)) continue;
         try { folderTexts.push(await api.agent.folder(f)); announced.add(f); } catch (err) { note(`Pasta "${f}": ${err.message}`, 'warn'); }
       }
+      const images = [];
+      if (usedArea?.image?.data) {
+        images.push({ data: usedArea.image.data, mimeType: usedArea.image.mimeType || 'image/png' });
+      }
+      for (const im of usedImages) {
+        const payload = toAgentImagePayload(im);
+        if (payload) images.push(payload);
+      }
       const prefix = buildPrefix({
         info,
         hasDocTools: Boolean(ctx.docApi),
@@ -918,7 +1301,6 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
         area: usedArea ? { ...usedArea, hasImage: Boolean(usedArea.image?.data) } : null,
       });
       replay = '';
-      const images = usedArea?.image?.data ? [{ data: usedArea.image.data, mimeType: usedArea.image.mimeType || 'image/png' }] : [];
       const res = await api.agent.prompt({
         chatId,
         text: `${prefix}\n\n${msg}`,
@@ -929,22 +1311,41 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       else if (res?.stopReason === 'max_tokens') note('A resposta foi cortada (limite do modelo).', 'warn');
     } catch (err) {
       if (isAuthRequiredError(err) && currentProvider() === 'agy') {
-        renderAuthCard({ msg, usedQuotes, usedArea });
+        renderAuthCard({ msg, usedQuotes, usedArea, usedImages });
       } else {
         note(err.message, 'error');
       }
     } finally {
       paintCurrent.flush?.();
+      for (const b of turnBots) {
+        enhanceRichBlocks(b.el);
+        if (b.text.trim()) {
+          const botRec = { role: 'bot', text: b.text, t: Date.now() };
+          localMessages.push(botRec);
+          onRecord?.(botRec);
+        }
+      }
       current = null;
       setRunning(false);
-      for (const b of turnBots) if (b.text.trim()) onRecord?.({ role: 'bot', text: b.text, t: Date.now() });
       turnBots.length = 0;
     }
   }
 
   const autosize = () => { input.style.height = 'auto'; input.style.height = `${Math.min(160, input.scrollHeight)}px`; };
   input.addEventListener('input', autosize);
+  input.addEventListener('paste', (e) => {
+    const items = [...(e.clipboardData?.items || [])];
+    const imageFiles = items
+      .filter((it) => it.kind === 'file' && isAcceptedImageMime(it.type))
+      .map((it) => it.getAsFile())
+      .filter(Boolean);
+    if (!imageFiles.length) return;
+    const plain = e.clipboardData?.getData('text/plain') || '';
+    if (!plain) e.preventDefault();
+    addImageFiles(imageFiles);
+  });
   input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && editing) { e.preventDefault(); cancelEdit(); return; }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   });
   sendBtn.addEventListener('click', () => { if (running) { if (chatId) api.agent.cancel(chatId); } else send(); });
@@ -956,6 +1357,10 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     tools.clear();
     activeToolGroup = null;
     current = null;
+    cancelEdit({ clearInput: true });
+    pendingImages = [];
+    paintImgStrip();
+    localMessages = [];
     announced = new Set(); // a próxima sessão recebe as pastas de novo
     setRunning(false);
     emptyState();

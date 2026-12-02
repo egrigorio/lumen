@@ -4,6 +4,7 @@
 import { uid, debounce, toast } from './dom.js';
 import { createAssistant } from './assistant.js';
 import { chatTitle } from './lib/chat-context.js';
+import { truncateHistoryAt } from './lib/chat-rich.js';
 import { openView } from './router.js';
 import { activeSpace } from './state.js';
 
@@ -68,7 +69,13 @@ function mount(data) {
     emptyView: (args) => emptyView?.(args),
     onRecord: (msg) => {
       data.messages.push(msg);
-      if (msg.role === 'user' && (!data.title || data.title === 'Nova conversa')) data.title = chatTitle(msg.text);
+      if (msg.role === 'user' && (!data.title || data.title === 'Nova conversa')) data.title = chatTitle(msg.text || 'Imagem anexada');
+      data.updatedAt = Date.now();
+      save(entry);
+    },
+    onTruncate: (index) => {
+      data.messages = truncateHistoryAt(data.messages, index);
+      data.sessionId = null;
       data.updatedAt = Date.now();
       save(entry);
     },

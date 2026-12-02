@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const { SiteHintsStore, normalizeDomain, containsSecret, MAX_HINT_CHARS } = require('../main/site-hints.js');
@@ -12,7 +13,7 @@ const { WebTabManager } = require('../main/web-tabs.js');
 const { WebScraper } = require('../main/web-scraper.js');
 const { Vault } = require('../main/vault.js');
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 test('SiteHintsStore: persiste por domínio normalizado, limita a 800 chars, bloqueia segredos e limpa', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lumen-site-hints-'));

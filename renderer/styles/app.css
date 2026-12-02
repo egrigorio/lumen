@@ -1978,6 +1978,245 @@ dialog.agy-auth-dialog::backdrop {
   margin-top: 10px;
 }
 
+/* ---------- Fase 2: Chat rico (imagens, ações do usuário, logo/esforço e sandbox) ---------- */
+.chat-compose-foot { flex-wrap: wrap; row-gap: 4px; }
+.chat-send.stop { background: var(--bad); color: #fff; }
+.chat-send.stop:hover { filter: brightness(0.95); }
+
+.chat-model-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.chat-model-logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--text-2);
+}
+.chat-effort {
+  border: 0.5px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 11px;
+  border-radius: 6px;
+  padding: 2px 6px;
+  max-width: 78px;
+}
+.chat-effort:hover { background: var(--hover); color: var(--text); }
+.chat-effort[hidden] { display: none; }
+
+/* Strip de imagens anexadas no composer */
+.chat-img-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.chat-img-strip[hidden] { display: none; }
+.chat-img-thumb-wrap {
+  position: relative;
+  width: 48px;
+  height: 48px;
+  flex: none;
+}
+.chat-img-thumb {
+  width: 48px;
+  height: 48px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 0.5px solid var(--border-strong);
+  cursor: zoom-in;
+  display: block;
+}
+.chat-img-remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 0.5px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-2);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+}
+.chat-img-remove:hover { color: var(--bad); border-color: var(--bad); }
+
+.msg-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.msg-image {
+  max-width: 220px;
+  max-height: 180px;
+  border-radius: 8px;
+  object-fit: cover;
+  border: 0.5px solid var(--border-strong);
+  cursor: zoom-in;
+  display: block;
+}
+.chat-img-lightbox {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+}
+.chat-img-lightbox img {
+  max-width: 100%;
+  max-height: 70vh;
+  border-radius: 8px;
+  object-fit: contain;
+}
+
+/* Ações discretas na mensagem do usuário (Copiar / Editar) */
+.msg-user-wrap {
+  align-self: flex-end;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: 92%;
+}
+.msg-user-wrap > .msg.user {
+  align-self: flex-end;
+  max-width: 100%;
+}
+.msg-user-wrap.editing > .msg.user {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 2px;
+}
+.msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+.msg-user-wrap:hover .msg-actions,
+.msg-user-wrap:focus-within .msg-actions {
+  opacity: 1;
+}
+
+.chat-edit-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  margin-bottom: 6px;
+  border-radius: 7px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11.5px;
+}
+.chat-edit-banner[hidden] { display: none; }
+.chat-edit-banner > span:nth-child(2) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Renderização rica em sandbox (SVG e HTML+JS) */
+.chat-viz {
+  border: 0.5px solid var(--border-strong);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+  margin: 8px 0;
+}
+.chat-viz-head {
+  height: 30px;
+  padding: 0 8px 0 10px;
+  background: var(--surface-2);
+  border-bottom: 0.5px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.chat-viz-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.chat-viz-head .segmented.small {
+  padding: 1px;
+}
+.chat-viz-head .segmented.small button {
+  padding: 2px 7px;
+  font-size: 11px;
+}
+.chat-viz-body {
+  position: relative;
+  background: var(--surface);
+}
+.chat-viz-body > pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  max-height: 300px;
+  overflow: auto;
+}
+.chat-viz-body > pre[hidden],
+.chat-viz-frame[hidden] { display: none; }
+.chat-viz-frame {
+  display: block;
+  width: 100%;
+  height: 260px;
+  max-height: 360px;
+  border: 0;
+  background: transparent;
+}
+
+dialog.viz-modal {
+  width: min(860px, 92vw);
+  max-width: 92vw;
+  padding: 0;
+  border: 0.5px solid var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
+}
+dialog.viz-modal::backdrop {
+  background: rgba(0, 0, 0, 0.45);
+}
+.viz-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 10px 14px;
+  background: var(--surface-2);
+  border-bottom: 0.5px solid var(--border);
+}
+.viz-modal-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.viz-modal-body {
+  padding: 0;
+  background: var(--surface);
+}
+.viz-modal-frame {
+  height: min(68vh, 640px);
+  max-height: 75vh;
+}
+
 @media (prefers-reduced-motion: reduce) {
   dialog.agy-auth-dialog { animation: none; }
+  .msg-actions { transition: none; }
 }

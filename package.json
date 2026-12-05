@@ -1,7 +1,7 @@
 {
   "name": "lumen",
   "productName": "Lumen",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "All-in-one study desktop app for macOS and Windows: files, notes, flashcards, quizzes, and progress tracking",
   "author": "Enzo Grigorio",
   "license": "MIT",
@@ -35,7 +35,8 @@
     "test": "node --test test/*.test.mjs",
     "dist": "node scripts/build-info.js && electron-builder --mac dir",
     "dist:win": "node scripts/build-info.js && electron-builder --win",
-    "mcp": "node mcp/server.js"
+    "mcp": "node mcp/server.js",
+    "dist:dmg": "node scripts/build-info.js && electron-builder --mac dmg"
   },
   "build": {
     "appId": "local.lumen.study",
@@ -228,7 +229,12 @@
         "from": "mcp",
         "to": "mcp"
       }
-    ]
+    ],
+    "afterPack": "scripts/after-pack.js",
+    "dmg": {
+      "artifactName": "Lumen-macOS.dmg",
+      "title": "Lumen ${version}"
+    }
   },
   "lumenUpdater": {
     "repo": "https://github.com/egrigorio/lumen.git",

@@ -29,19 +29,21 @@ jobs:
       - name: Run unit tests
         run: npm test
 
-      - name: Build macOS app
-        run: npm run dist -- --publish never
+      - name: Build macOS DMG
+        run: npm run dist:dmg -- --publish never
 
-      - name: Package macOS zip
+      - name: Verify macOS DMG and signature
         run: |
-          APP_PATH=$(find dist -maxdepth 2 -name "Lumen.app" | head -n 1)
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" dist/Lumen-macOS.zip
+          MOUNT_DIR=$(mktemp -d)
+          hdiutil attach dist/Lumen-macOS.dmg -nobrowse -readonly -mountpoint "$MOUNT_DIR"
+          codesign --verify --deep --strict --verbose=2 "$MOUNT_DIR/Lumen.app"
+          hdiutil detach "$MOUNT_DIR"
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
           name: lumen-macos
-          path: dist/Lumen-macOS.zip
+          path: dist/Lumen-macOS.dmg
 
   build-windows:
     name: Build Windows
@@ -94,8 +96,8 @@ jobs:
           body: |
             ## Downloads
 
-            - **macOS (Apple Silicon):** download `Lumen-macOS.zip`, unzip it, and drag `Lumen.app` to `/Applications`.
+            - **macOS (Apple Silicon):** download `Lumen-macOS.dmg`, open it, and drag `Lumen.app` to `Applications`.
             - **Windows:** download `Lumen.Setup.*.exe` and run the installer.
 
-            > **Note:** Binaries are unsigned open-source builds. On first run, macOS Gatekeeper (right-click → Open) or Windows SmartScreen (More info → Run anyway) may ask for confirmation.
+            > **Note:** Binaries are unsigned open-source builds (macOS builds are ad-hoc signed, not notarized by Apple). On first run on macOS, if Gatekeeper blocks the app, open **System Settings → Privacy & Security → Open Anyway** or run `xattr -cr /Applications/Lumen.app` in Terminal. On Windows, click **More info → Run anyway** in SmartScreen.
           files: release-assets/*

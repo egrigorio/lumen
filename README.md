@@ -12,10 +12,10 @@ Grab the latest pre-built installer from **[GitHub Releases](https://github.com/
 
 | Platform | File | How to install |
 | --- | --- | --- |
-| **macOS** (Apple Silicon) | `Lumen-macOS.zip` | Unzip and drag `Lumen.app` into `/Applications` |
+| **macOS** (Apple Silicon) | `Lumen-macOS.dmg` | Open the disk image and drag `Lumen.app` into `Applications` |
 | **Windows** | `Lumen.Setup.*.exe` | Run the installer and follow the wizard |
 
-> **Unsigned open-source builds:** On first launch, macOS Gatekeeper or Windows SmartScreen may show a warning because the binaries are not code-signed yet. On macOS, right-click `Lumen.app` → **Open**; on Windows, click **More info → Run anyway**.
+> **Unsigned open-source builds:** On first launch, macOS Gatekeeper or Windows SmartScreen may show a warning because the binaries are not notarized/code-signed with a paid certificate yet. On macOS, allow it in **System Settings → Privacy & Security → Open Anyway** (or run `xattr -cr /Applications/Lumen.app`); on Windows, click **More info → Run anyway**.
 
 ## Features
 

@@ -1,7 +1,7 @@
 // Inicialização do renderer: shell (barra lateral, barra de ferramentas, abas), rotas, atalhos e contador de estudo.
 import { h, clear, ico, toast, baseName, stripExt, contextMenu, PLATFORM, isModKey, fmtShortcut } from './dom.js';
 import * as store from './state.js';
-import { ui, openView, openFile, openSide, closeTab, closeSplit, toggleSplit, setFocus, focusedPath, goBack, goForward, toggleSidebar, toggleInspector, navigate, renamePath, moveTab, loadSpaceUi, pinTab } from './router.js';
+import { ui, openView, openFile, openSide, closeTab, closeSplit, toggleSplit, setFocus, focusedPath, goBack, goForward, toggleSidebar, toggleInspector, navigate, renamePath, moveTab, loadSpaceUi, pinTab, consumePendingFind } from './router.js';
 import { startRename } from './rename.js';
 import { movePosition } from './positions.js';
 import { initSidebar, switchSidebarSpace, createNoteIn, importInto, currentDir, reloadTree } from './sidebar.js';
@@ -91,6 +91,8 @@ function showFileIn(pane, path) {
     });
   }
   showEntry(pane, entry);
+  const hit = consumePendingFind(path);
+  if (hit) entry.handle.findQuery?.(hit.query, { line: hit.line });
 }
 
 function showViewIn(pane, route) {
@@ -480,6 +482,15 @@ function celebrate(event) {
   else if (event.kind === 'achievement') toast(`Conquista desbloqueada: ${event.achievement.name}`, { kind: 'celebrate', timeout: 5000 });
 }
 
+let lastZoomAt = 0;
+function runZoom(dir) {
+  const now = Date.now();
+  if (now - lastZoomAt < 60) return null;
+  lastZoomAt = now;
+  if (!inHub && focusedEntry()?.handle.zoom?.(dir)) return null;
+  return api.zoomUI(dir);
+}
+
 function handleCommand(id) {
   if (id === 'settings') return openSettings();
   if (id === 'go-spaces') return enterHub();
@@ -493,7 +504,7 @@ function handleCommand(id) {
       });
     }
     if (['zoom-in', 'zoom-out', 'zoom-reset'].includes(id)) {
-      return api.zoomUI(id === 'zoom-in' ? 'in' : id === 'zoom-out' ? 'out' : 'reset');
+      return runZoom(id === 'zoom-in' ? 'in' : id === 'zoom-out' ? 'out' : 'reset');
     }
     return null;
   }
@@ -515,6 +526,17 @@ function handleCommand(id) {
     case 'go-quiz': return store.hasFeature('review') ? openView('quiz') : null;
     case 'go-stats': return store.hasFeature('gamification') ? openView('stats') : null;
     case 'go-agent': return openView('agent');
+    case 'open-assistant': {
+      const entry = focusedEntry();
+      if (entry) {
+        if (ui.inspectorHidden) toggleInspector();
+        requestAnimationFrame(() => entry.handle.focusAssistant?.());
+      } else {
+        openView('home');
+        requestAnimationFrame(() => document.querySelector('.home-chat .chat-input')?.focus());
+      }
+      return null;
+    }
     case 'toggle-sidebar': return toggleSidebar();
     case 'toggle-inspector': return toggleInspector();
     case 'toggle-edit': return focusedEntry()?.handle.toggleEdit?.();
@@ -522,9 +544,7 @@ function handleCommand(id) {
     case 'find': return focusedEntry()?.handle.find?.('open');
     case 'zoom-in': case 'zoom-out': case 'zoom-reset': {
       // Com um PDF em foco, o zoom é do PDF; senão, da interface.
-      const dir = id === 'zoom-in' ? 'in' : id === 'zoom-out' ? 'out' : 'reset';
-      if (focusedEntry()?.handle.zoom?.(dir)) return;
-      return api.zoomUI(dir);
+      return runZoom(id === 'zoom-in' ? 'in' : id === 'zoom-out' ? 'out' : 'reset');
     }
     case 'find-next': return focusedEntry()?.handle.find?.('next');
     case 'find-prev': return focusedEntry()?.handle.find?.('prev');
@@ -639,10 +659,36 @@ async function main() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if (inHub) return;
     const mod = isModKey(e);
-    if (mod && e.key === 'k') { e.preventDefault(); openPalette('files', { onSpaces: enterHub }); }
-    else if (mod && e.key === '[') { e.preventDefault(); goBack(); }
+    if (mod && !e.altKey) {
+      if (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd') {
+        e.preventDefault();
+        handleCommand('zoom-in');
+        return;
+      }
+      if (e.key === '-' || e.key === '_' || e.code === 'Minus' || e.code === 'NumpadSubtract') {
+        e.preventDefault();
+        handleCommand('zoom-out');
+        return;
+      }
+      if (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0') {
+        e.preventDefault();
+        handleCommand('zoom-reset');
+        return;
+      }
+    }
+    if (inHub) return;
+    const keyLower = String(e.key || '').toLowerCase();
+    if (mod && e.shiftKey && !e.altKey && (keyLower === 'p' || keyLower === 'f')) {
+      e.preventDefault();
+      openPalette('search', { onSpaces: enterHub });
+    } else if (mod && !e.shiftKey && !e.altKey && keyLower === 'l') {
+      e.preventDefault();
+      handleCommand('open-assistant');
+    } else if (mod && !e.shiftKey && keyLower === 'k') {
+      e.preventDefault();
+      openPalette('files', { onSpaces: enterHub });
+    } else if (mod && e.key === '[') { e.preventDefault(); goBack(); }
     else if (mod && e.key === ']') { e.preventDefault(); goForward(); }
     else if (mod && e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') && ui.tabs.length) {
       e.preventDefault();

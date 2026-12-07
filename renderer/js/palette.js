@@ -104,7 +104,7 @@ export function openPalette(mode = 'files', { onSpaces = null } = {}) {
       title: h('span', null, m.before, h('mark', null, m.match), m.after),
       sub: `${r.path} · linha ${m.line}`,
       icon: 'file-text',
-      run: () => openFile(r.path),
+      run: () => openFile(r.path, { find: { query: m.match || q, line: m.line } }),
     })));
     selected = 0;
     paint();

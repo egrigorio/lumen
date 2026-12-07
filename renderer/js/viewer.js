@@ -880,6 +880,9 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
   const position = positionKeeper(body, path, ctx);
   ctx.cleanup.push(() => position.save());
 
+  let loaded = false;
+  let pendingFind = null;
+
   (async () => {
     try {
       info = await api.vault.stat(path);
@@ -897,8 +900,15 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
       else if (kind === 'notebook') await notebookView(body, path, ctx);
       else if (kind === 'code' || kind === 'text') await textView(body, path, kind);
       else externalView(body, path, kind);
+      loaded = true;
       assistant?.ready();
-      position.restore();
+      if (pendingFind) {
+        const hit = pendingFind;
+        pendingFind = null;
+        requestAnimationFrame(() => ctx.findBar.openQuery(hit.q, hit.opts));
+      } else {
+        position.restore();
+      }
     } catch (err) {
       body.classList.remove('flush');
       clear(body).append(emptyState('alert', 'Não foi possível abrir', err.message,
@@ -915,6 +925,11 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
     toggleThumbs: () => (ctx.pdf?.toggleThumbs?.() ?? ctx.toggleThumbs?.()),
     zoom: (dir) => ctx.pdf?.zoom?.(dir),
     find: (kind) => ctx.findBar.command(kind),
+    findQuery: (q, opts = {}) => {
+      if (loaded) requestAnimationFrame(() => ctx.findBar.openQuery(q, opts));
+      else pendingFind = { q, opts };
+    },
+    focusAssistant: () => assistant?.focus?.(),
     onHide: () => { areaSelect.onHide(); position.save(); position.pauseMedia(); ctx.findBar.suspend(); },
     onShow: () => { areaSelect.onShow(); ctx.findBar.resume(); },
   };

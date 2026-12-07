@@ -24,13 +24,44 @@ function scrollableParent(el) {
   return null;
 }
 
+export function pickMatchIndexForLine(text, matches, line) {
+  if (!matches?.length || !Number.isInteger(line) || line <= 1) return 0;
+  let offset = 0;
+  let curLine = 1;
+  while (curLine < line && offset < text.length) {
+    const nl = text.indexOf('\n', offset);
+    if (nl === -1) break;
+    offset = nl + 1;
+    curLine += 1;
+  }
+  const idx = matches.findIndex(([start]) => start >= offset);
+  return idx >= 0 ? idx : 0;
+}
+
+export function pickRangeIndexForLine(ranges, line) {
+  if (!ranges?.length || !Number.isInteger(line) || line < 1) return 0;
+  let nearestIdx = -1;
+  let nearestDiff = Infinity;
+  for (let i = 0; i < ranges.length; i += 1) {
+    const host = ranges[i].startContainer?.parentElement?.closest?.('[data-src-start]');
+    if (!host) continue;
+    const start = Number(host.getAttribute('data-src-start'));
+    const end = Number(host.getAttribute('data-src-end') || start);
+    if (!Number.isFinite(start)) continue;
+    if (line >= start && line <= end) return i;
+    const diff = Math.abs(start - line);
+    if (diff < nearestDiff) { nearestDiff = diff; nearestIdx = i; }
+  }
+  return nearestIdx >= 0 ? nearestIdx : 0;
+}
+
 // Texto já renderizado (notas no modo leitura, código, notebooks, listas).
 export function domProvider(getRoot, report) {
   let ranges = [];
   let index = -1;
   let query = '';
   const self = {
-    setQuery(q) {
+    setQuery(q, { line = null } = {}) {
       query = q;
       ranges = [];
       index = -1;
@@ -55,7 +86,7 @@ export function domProvider(getRoot, report) {
           }
         }
       }
-      if (ranges.length) self.go(0, true);
+      if (ranges.length) self.go(pickRangeIndexForLine(ranges, line), true);
       else { live.set(self, { all: [], current: null }); paintHighlights(); report({ current: 0, total: 0 }); }
     },
     go(i, fromQuery = false) {
@@ -102,7 +133,7 @@ export function textareaProvider(textarea, report) {
     return top;
   };
   const self = {
-    setQuery(q) {
+    setQuery(q, { line = null } = {}) {
       matches = [];
       index = -1;
       if (q) {
@@ -110,7 +141,7 @@ export function textareaProvider(textarea, report) {
         const needle = q.toLocaleLowerCase();
         for (let i = hay.indexOf(needle); i !== -1; i = hay.indexOf(needle, i + needle.length)) matches.push([i, i + needle.length]);
       }
-      if (matches.length) self.go(0); else report({ current: 0, total: 0 });
+      if (matches.length) self.go(pickMatchIndexForLine(textarea.value, matches, line)); else report({ current: 0, total: 0 });
     },
     go(i) {
       index = (i + matches.length) % matches.length;
@@ -174,6 +205,17 @@ export function createFindBar({ getProvider, host }) {
     ensureProvider();
     if (input.value) provider?.setQuery(input.value);
   }
+  function openQuery(q, { line = null } = {}) {
+    const clean = String(q || '').trim();
+    if (!clean) return;
+    run.cancel();
+    pending = false;
+    input.value = clean;
+    bar.hidden = false;
+    open = true;
+    ensureProvider();
+    provider?.setQuery(clean, { line });
+  }
   function close() {
     if (!open) return;
     open = false;
@@ -187,6 +229,7 @@ export function createFindBar({ getProvider, host }) {
       if (kind === 'open') show();
       else step(kind === 'prev' ? -1 : 1);
     },
+    openQuery,
     close,
     // Ao esconder a vista, os realces saem; ao voltar, são refeitos.
     suspend() { provider?.clear(); },

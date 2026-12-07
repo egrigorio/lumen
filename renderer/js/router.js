@@ -122,10 +122,28 @@ export function navigate(route, { record = true, preview = false } = {}) {
 
 export const openView = (name, params = {}) => navigate({ type: 'view', name, params });
 
+let pendingFind = null;
+export function consumePendingFind(path) {
+  if (!pendingFind || pendingFind.path !== path) return null;
+  const hit = pendingFind;
+  pendingFind = null;
+  return hit;
+}
+
 // Abre no painel ativo. `side: true` força o painel da direita (cria a divisão se preciso).
-export function openFile(path, { side = false, preview = false } = {}) {
-  if (side || (ui.split && ui.focus === 'side')) return openSide(path, { preview });
-  return navigate({ type: 'file', path }, { preview });
+export function openFile(path, { side = false, preview = false, find = null } = {}) {
+  if (find && find.query) {
+    pendingFind = { path, query: String(find.query), line: Number.isInteger(find.line) ? find.line : null };
+  }
+  if (side || (ui.split && ui.focus === 'side')) {
+    const res = openSide(path, { preview });
+    if (find && ui.split === path) emit('split');
+    return res;
+  }
+  const same = ui.route.type === 'file' && ui.route.path === path;
+  const res = navigate({ type: 'file', path }, { preview });
+  if (find && same) emit('route', ui.route);
+  return res;
 }
 
 export function openSide(path, { preview = false } = {}) {

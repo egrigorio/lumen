@@ -109,9 +109,9 @@ export function pdfView(body, path, ctx, opts = {}) {
   // ⌘+ / ⌘− / ⌘0 e pinça no trackpad (chega como ctrl+roda).
   layout.addEventListener('keydown', (e) => {
     if (!isModKey(e) || e.target === pageInput) return;
-    if (e.key === '=' || e.key === '+') { e.preventDefault(); zoom(1); }
-    else if (e.key === '-') { e.preventDefault(); zoom(-1); }
-    else if (e.key === '0') { e.preventDefault(); setScale('page-width'); }
+    if (e.key === '=' || e.key === '+') { e.preventDefault(); e.stopPropagation(); zoom(1); }
+    else if (e.key === '-') { e.preventDefault(); e.stopPropagation(); zoom(-1); }
+    else if (e.key === '0') { e.preventDefault(); e.stopPropagation(); setScale('page-width'); }
   });
   container.addEventListener('wheel', (e) => {
     if (!e.ctrlKey || !viewer) return;

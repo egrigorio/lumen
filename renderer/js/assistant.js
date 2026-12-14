@@ -105,7 +105,7 @@ const TOOL_LABEL = {
   lumen_overview: 'Checking study folder', lumen_list_files: 'Listing files', lumen_list_dir: 'Listing folder',
   lumen_mkdir: 'Creating folder', lumen_move_file: 'Organizing file', lumen_read_file: 'Reading material',
   lumen_search: 'Searching notes', lumen_list_study_sets: 'Checking study sets',
-  lumen_create_flashcards: 'Creating flashcards', lumen_create_quiz: 'Creating quiz', lumen_write_note: 'Saving Markdown note',
+  lumen_create_flashcards: 'Creating flashcards', lumen_create_quiz: 'Creating quiz', lumen_write_note: 'Saving Markdown note', lumen_create_pdf: 'Generating PDF',
   web_open: 'Opening page in portal tab', web_snapshot: 'Reading page content', web_act: 'Interacting with page',
   web_run_script: 'Extracting module content', web_close: 'Closing portal tab', web_save_site_hint: 'Saving navigation hint',
   web_browse: 'Browsing web portal', web_download: 'Downloading material to folder', web_login: 'Opening portal login window',

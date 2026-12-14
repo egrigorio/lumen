@@ -814,6 +814,9 @@ button.zip-row:hover { background: var(--hover); }
 .pdf-stage { flex: 1; min-width: 0; position: relative; background: var(--bg-2); }
 .pdf-container { position: absolute; inset: 0; overflow: auto; outline: none; }
 .pdf-container .pdfViewer { padding: 8px 0 24px; }
+/* Isola as páginas do pdf.js da regra global `.page` (max-width/padding) e de `box-sizing: border-box`,
+   que esmagam o canvas e esticam o PDF verticalmente ao dar zoom. */
+.pdfViewer .page { box-sizing: content-box; max-width: none; padding: 0; }
 .pdf-container .textLayer, .pdf-container .textLayer * { user-select: text; }
 .link-row.current { color: var(--text); background: var(--hover); }
 .link-row-x { margin-left: auto; display: inline-flex; padding: 2px; border-radius: 4px; color: var(--text-3); opacity: 0; }

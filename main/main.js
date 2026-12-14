@@ -1189,6 +1189,8 @@ if (!gotLock) {
       vault,
       agyAuth,
       webScraper,
+      htmlToPdf,
+      onVaultChanged: (paths) => send('vault:changed', paths),
       getProvider: () => store.data.settings.aiProvider || 'auto',
     });
     registerIpc();

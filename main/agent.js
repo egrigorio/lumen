@@ -17,6 +17,7 @@ const { findAgy, findClaude, findOpenCode, resolveProvider, resolveModel, buildC
 const { authRequiredError, isAuthRequiredRpcError } = require('./agy-auth');
 const { listFolderFiles, formatFolderContext } = require('./folder-context');
 const { WEB_TOOLS } = require('./web-scraper');
+const { PDF_TOOLS, createPdf } = require('./pdf-gen');
 
 const VALID_EFFORTS = new Set(['low', 'medium', 'high']);
 
@@ -99,7 +100,7 @@ Operations for presentations (.pptx):
 
 const SYSTEM_PROMPT = `You are the built-in assistant in Lumen, the user's study app (university student). This conversation takes place in a panel alongside an open file in Lumen.
 - To inspect the file, use the "lumen_doc" server tools: doc_info (includes selected text), doc_read, and doc_edit for changes. Read before editing and re-read after editing to verify.
-- Word documents (.docx), presentations (.pptx), and notes are edited ONLY via doc_edit, which updates Lumen's editor live (the user can undo). Never create, convert, or write .docx/.pptx/.pdf files yourself, even with scripts. To generate PDF use doc_export_pdf.
+- Word documents (.docx), presentations (.pptx), and notes are edited ONLY via doc_edit, which updates Lumen's editor live (the user can undo). Never create, convert, or write .docx/.pptx/.pdf files yourself, even with scripts. To export the open document to PDF use doc_export_pdf; to generate a new custom PDF from Markdown or HTML (e.g., summaries, study sheets, reports) use lumen_create_pdf.
 - When the user attaches a folder, its file list is included in the conversation: read only what is needed with lumen_read_file/lumen_search and never alter the materials.
 - When the user sends a selected zone (<selected_zone> or <zona_selecionada>), it is the primary focus; if zone restriction is active, answer and/or edit exclusively that zone — do not read or modify other parts of the document or other files.
 - For study folder materials, flashcards, and quizzes, use the "lumen" server (lumen_overview, lumen_read_file, lumen_search, lumen_create_flashcards, lumen_create_quiz).
@@ -118,7 +119,7 @@ const SYSTEM_PROMPT = `You are the built-in assistant in Lumen, the user's study
 const VAULT_PROMPT = `You are the built-in assistant in Lumen, the user's study app (university student). This conversation is on the app's Home screen: there is no open file, and the context is the entire study folder with all courses (each top-level folder is a course).
 - Use the "lumen" server: start with lumen_overview (courses, weak spots) and find materials with lumen_list_files and lumen_search; read with lumen_read_file. For PDFs and slides, lumen_read_file returns the path: read it with your file-reading tool (read-only).
 - Read only what is needed to answer and cite the files used by path (e.g., \`Course/lecture 3.pdf\`).
-- To create study material, use lumen_create_flashcards and lumen_create_quiz (they save sets that Lumen imports automatically). Do not modify or create other files.
+- To create study material, use lumen_create_flashcards, lumen_create_quiz (they save sets that Lumen imports automatically), lumen_write_note (for .md notes), and lumen_create_pdf (to generate .pdf documents from Markdown or HTML saved inside the study folder whenever the user asks for a PDF). Do not modify or create other files.
 - When the user asks to browse or download materials from a website/portal (e.g., NetAcad, university portal), use the live CDP tab tools (web_open, web_snapshot, web_act, web_run_script, web_close), plus web_download, web_login, and lumen_write_note (from "lumen_doc"), autonomously:
   1. Never ask for a password in chat or ask the user to download manually before trying. web_open already opens the secure login window in the same tab when the portal requires authentication/SSO.
   2. Prefer web_open followed by web_act (click, type, scroll) or web_run_script to traverse dynamic module subsections (SPAs, iframes, and Shadow DOM) and collect all content.
@@ -131,7 +132,7 @@ const VAULT_PROMPT = `You are the built-in assistant in Lumen, the user's study 
 
 const WORK_SYSTEM_PROMPT = `You are the built-in assistant in Lumen, in Work mode (organizing projects, documents, and notes). This conversation takes place in a panel alongside an open file in Lumen.
 - To inspect the file, use the "lumen_doc" server tools: doc_info (includes selected text), doc_read, and doc_edit for changes. Read before editing and re-read after editing to verify.
-- Word documents (.docx), presentations (.pptx), and notes are edited ONLY via doc_edit, which updates Lumen's editor live (the user can undo). Never create, convert, or write .docx/.pptx/.pdf files yourself, even with scripts. To generate PDF use doc_export_pdf.
+- Word documents (.docx), presentations (.pptx), and notes are edited ONLY via doc_edit, which updates Lumen's editor live (the user can undo). Never create, convert, or write .docx/.pptx/.pdf files yourself, even with scripts. To export the open document to PDF use doc_export_pdf; to generate a new custom PDF from Markdown or HTML (e.g., summaries, study sheets, reports) use lumen_create_pdf.
 - When the user attaches a folder, its file list is included in the conversation: read only what is needed with lumen_read_file/lumen_search and never alter original files.
 - When the user sends a selected zone (<selected_zone> or <zona_selecionada>), it is the primary focus; if zone restriction is active, answer and/or edit exclusively that zone — do not read or modify other parts of the document or other files.
 - To consult other files in the workspace, use the "lumen" server (lumen_list_files, lumen_read_file, lumen_search).
@@ -145,6 +146,7 @@ const WORK_SYSTEM_PROMPT = `You are the built-in assistant in Lumen, in Work mod
 const WORK_VAULT_PROMPT = `You are the built-in assistant in Lumen, in Work mode. This conversation is on the workspace Home screen: there is no open file, and the context is the entire work folder (each top-level folder is a project).
 - Use the "lumen" server: find documents and files with lumen_list_files and lumen_search; read with lumen_read_file. For PDFs, slides, and images, lumen_read_file returns the path: read it with your file-reading tool (read-only).
 - Read only what is needed to answer and cite the files used by path (e.g., \`Project/spec.md\`).
+- To generate a new PDF document requested by the user (reports, summaries, briefs, tables), use lumen_create_pdf with Markdown or HTML saved inside the work folder.
 - Do not modify or create files outside the user's explicit instructions.
 - When the user attaches files or folders, they are indicated in the message: prioritize them.
 - Do not use the terminal, do not run commands or scripts, and never attempt to inspect Lumen's code or installation. If a tool fails, explain to the user what could not be done.
@@ -153,9 +155,11 @@ const WORK_VAULT_PROMPT = `You are the built-in assistant in Lumen, in Work mode
 - You may include an \`\`\`svg or \`\`\`html block (with self-contained inline CSS/JS, no external dependencies) when a diagram or interactive simulation clearly helps explain a concept (e.g., flows, subnets, headers, charts). Use sparingly: prefer text and Markdown when sufficient.`;
 
 class AgentHost {
-  constructor({ appRoot, isPackaged, resourcesPath, dataFile, send, askRenderer, vault, bin, provider, getProvider, agyAuth, webScraper }) {
+  constructor({ appRoot, isPackaged, resourcesPath, dataFile, send, askRenderer, vault, bin, provider, getProvider, agyAuth, webScraper, htmlToPdf, onVaultChanged }) {
     this.vault = vault || null;
     this.webScraper = webScraper || null;
+    this.htmlToPdf = typeof htmlToPdf === 'function' ? htmlToPdf : null;
+    this.onVaultChanged = typeof onVaultChanged === 'function' ? onVaultChanged : () => {};
     this.bin = bin || null;
     this.provider = provider || null;
     this.getProvider = getProvider || (() => this.provider || 'auto');
@@ -277,10 +281,26 @@ class AgentHost {
           if (msg.type === 'list') {
             const tools = [];
             if (chat?.scope !== 'vault') tools.push(...DOC_TOOLS);
+            if (this.htmlToPdf) tools.push(...PDF_TOOLS);
             if (this.webScraper) tools.push(...WEB_TOOLS);
             reply({ result: { tools } });
           } else if (msg.type === 'call') {
             if (!chat) { reply({ error: 'This conversation has ended.' }); continue; }
+            if (msg.name === 'lumen_create_pdf' && this.htmlToPdf) {
+              if (chat.restricted) {
+                reply({ error: 'PDF generation is blocked while zone restriction is active.' });
+                continue;
+              }
+              createPdf({
+                vault: this.vault,
+                htmlToPdf: this.htmlToPdf,
+                onVaultChanged: this.onVaultChanged,
+                args: msg.args || {},
+              })
+                .then((result) => reply({ result }))
+                .catch((err) => reply({ error: err.message || String(err) }));
+              continue;
+            }
             const webToolNames = ['web_open', 'web_snapshot', 'web_act', 'web_run_script', 'web_close', 'web_browse', 'web_download', 'web_login', 'lumen_write_note', 'web_save_site_hint'];
             if (this.webScraper && webToolNames.includes(msg.name)) {
               if (chat.restricted) {
@@ -763,13 +783,16 @@ class AgentHost {
       'mcp__lumen_doc__web_save_site_hint',
     ];
     if (chat.restricted) {
-      disallowed.push('Read', 'Grep', 'Glob', 'mcp__lumen__lumen_read_file', 'mcp__lumen__lumen_search', 'mcp__lumen__lumen_list_files', 'mcp__lumen__lumen_overview', 'mcp__lumen__lumen_list_dir', 'mcp__lumen__lumen_mkdir', 'mcp__lumen__lumen_move_file', ...webMcpTools);
+      disallowed.push('Read', 'Grep', 'Glob', 'mcp__lumen__lumen_read_file', 'mcp__lumen__lumen_search', 'mcp__lumen__lumen_list_files', 'mcp__lumen__lumen_overview', 'mcp__lumen__lumen_list_dir', 'mcp__lumen__lumen_mkdir', 'mcp__lumen__lumen_move_file', 'mcp__lumen_doc__lumen_create_pdf', ...webMcpTools);
     }
     args.push('--disallowedTools', disallowed.join(','));
 
     const allowed = ['mcp__lumen_doc__doc_info', 'mcp__lumen_doc__doc_read', 'mcp__lumen_doc__doc_edit', 'mcp__lumen_doc__doc_export_pdf'];
     if (!chat.restricted) {
       allowed.push('mcp__lumen__lumen_overview', 'mcp__lumen__lumen_list_files', 'mcp__lumen__lumen_list_dir', 'mcp__lumen__lumen_mkdir', 'mcp__lumen__lumen_move_file', 'mcp__lumen__lumen_read_file', 'mcp__lumen__lumen_search', 'mcp__lumen__lumen_create_flashcards', 'mcp__lumen__lumen_create_quiz', 'Read');
+      if (this.htmlToPdf) {
+        allowed.push('mcp__lumen_doc__lumen_create_pdf');
+      }
       if (this.webScraper) {
         allowed.push(...webMcpTools);
       }
@@ -957,4 +980,4 @@ function authMessage(msg, provider = 'agy') {
   return 'Antigravity CLI is not authenticated. Open Terminal, run "agy", sign in, and try again.';
 }
 
-module.exports = { AgentHost, DOC_TOOLS };
+module.exports = { AgentHost, DOC_TOOLS, PDF_TOOLS };

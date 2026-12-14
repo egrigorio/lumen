@@ -57,7 +57,7 @@ function migrateSpaces(data, raw) {
     data.spaces = [{
       id: 'study-default',
       mode: 'study',
-      name: path.basename(data.settings.vaultPath) || 'Estudos',
+      name: path.basename(data.settings.vaultPath) || 'Studies',
       path: data.settings.vaultPath,
       createdAt: now,
       lastOpenedAt: now,
@@ -119,7 +119,7 @@ class Store {
     this.writing = this.writing
       .then(() => fsp.writeFile(tmp, json))
       .then(() => fsp.rename(tmp, this.file))
-      .catch((err) => console.error('[store] falha ao salvar', err));
+      .catch((err) => console.error('[store] failed to save', err));
     return this.writing;
   }
 
@@ -132,7 +132,7 @@ class Store {
       fs.writeFileSync(tmp, JSON.stringify(this.data));
       fs.renameSync(tmp, this.file);
     } catch (err) {
-      console.error('[store] falha ao salvar', err);
+      console.error('[store] failed to save', err);
     }
   }
 }

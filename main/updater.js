@@ -35,15 +35,15 @@ function readBuildInfo() {
 
 function formatUpdaterError(err) {
   const code = err?.code || '';
-  const raw = String(err?.message || err || 'Erro desconhecido ao verificar atualizações.');
+  const raw = String(err?.message || err || 'Unknown error while checking for updates.');
   if (code === 'ENOENT' && /\b(git|npm)\b/i.test(raw)) {
-    return `git ou npm não encontrado neste Mac. Baixe a nova versão em ${RELEASES_URL}.`;
+    return `git or npm not found on this Mac. Download the latest version at ${RELEASES_URL}.`;
   }
   if (/ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ERR_INTERNET_DISCONNECTED|ERR_NETWORK|net::/i.test(`${code} ${raw}`)) {
-    return 'Sem conexão para verificar atualizações no momento.';
+    return 'No internet connection to check for updates right now.';
   }
   if (/\b(401|403|404)\b|Cannot find latest\.yml|Unable to find latest version|HttpError/i.test(raw)) {
-    return `Não foi possível obter a atualização no GitHub Releases. Verifique em ${RELEASES_URL}.`;
+    return `Could not fetch the update from GitHub Releases. Check ${RELEASES_URL}.`;
   }
   return raw;
 }
@@ -77,7 +77,7 @@ class Updater {
 
     if (platform === 'win32') {
       if (!isPackaged) {
-        this.status = { state: 'disabled', reason: 'atualização automática disponível apenas no Lumen instalado (modo de desenvolvimento)' };
+        this.status = { state: 'disabled', reason: 'auto-update is only available in installed Lumen (development mode)' };
         return;
       }
       try {
@@ -85,7 +85,7 @@ class Updater {
         this.strategy = 'electron-updater';
         this.#setupElectronUpdater();
       } catch (err) {
-        this.status = { state: 'disabled', reason: `electron-updater indisponível: ${err.message}` };
+        this.status = { state: 'disabled', reason: `electron-updater unavailable: ${err.message}` };
       }
       return;
     }
@@ -97,7 +97,7 @@ class Updater {
       } else {
         this.status = {
           state: 'disabled',
-          reason: !this.info ? 'sem build-info (modo de desenvolvimento)' : 'configuração ausente',
+          reason: !this.info ? 'missing build-info (development mode)' : 'missing configuration',
         };
       }
       return;
@@ -105,7 +105,7 @@ class Updater {
 
     this.status = {
       state: 'disabled',
-      reason: `atualização automática indisponível nesta plataforma; baixe novas versões em ${RELEASES_URL}`,
+      reason: `auto-update unavailable on this platform; download new versions at ${RELEASES_URL}`,
     };
   }
 
@@ -150,7 +150,7 @@ class Updater {
     });
     au.on('error', (err) => {
       const friendly = formatUpdaterError(err);
-      this.log(`ERRO (electron-updater): ${err?.stack || err?.message || err}`);
+      this.log(`ERROR (electron-updater): ${err?.stack || err?.message || err}`);
       this.setStatus({ state: 'error', error: friendly, manual: this._manual });
     });
   }
@@ -190,7 +190,7 @@ class Updater {
         clearTimeout(timer);
         this.log(`$ ${cmd} ${args.join(' ')} → ${code}\n${out.trim().split('\n').slice(-30).join('\n')}`);
         if (code === 0) resolve(out.trim());
-        else reject(new Error(`${cmd} ${args[0] || ''} falhou (código ${code}). Detalhes em ${this.logFile}`));
+        else reject(new Error(`${cmd} ${args[0] || ''} failed (code ${code}). Details in ${this.logFile}`));
       });
     });
   }
@@ -207,7 +207,7 @@ class Updater {
           await this.autoUpdater.checkForUpdates();
         } catch (err) {
           const friendly = formatUpdaterError(err);
-          await this.log(`ERRO (electron-updater): ${err?.stack || err?.message || err}`);
+          await this.log(`ERROR (electron-updater): ${err?.stack || err?.message || err}`);
           this.setStatus({ state: 'error', error: friendly, manual });
         } finally {
           this.busy = null;
@@ -225,7 +225,7 @@ class Updater {
         await fsp.writeFile(this.logFile, '');
         if (this.status.state !== 'ready') this.setStatus({ state: 'checking', manual });
         const remote = (await this.run('git', ['ls-remote', repo, `refs/heads/${branch}`], this.dir)).split(/\s+/)[0];
-        if (!remote) throw new Error(`Branch ${branch} não encontrado em ${repo}`);
+        if (!remote) throw new Error(`Branch ${branch} not found in ${repo}`);
         if (remote === this.info.commit) { this.setStatus({ state: 'idle', upToDate: true, manual }); return this.status; }
         if (this.status.state === 'ready' && this.status.commit === remote) return this.status;
         await this.sync(repo, branch);
@@ -234,7 +234,7 @@ class Updater {
         const appPath = await this.prepare(remote);
         this.setStatus({ state: 'ready', commit: remote, appPath, message: await this.commitMessage() });
       } catch (err) {
-        await this.log(`ERRO: ${err.stack || err.message}`);
+        await this.log(`ERROR: ${err.stack || err.message}`);
         this.setStatus({ state: 'error', error: formatUpdaterError(err), manual });
       } finally {
         this.busy = null;
@@ -289,7 +289,7 @@ class Updater {
       const candidate = path.join(dist, sub, 'Lumen.app');
       if (fs.existsSync(path.join(candidate, 'Contents', 'Resources', 'app.asar'))) return candidate;
     }
-    throw new Error('O build terminou, mas Lumen.app não foi encontrado em dist/.');
+    throw new Error('Build completed, but Lumen.app was not found in dist/.');
   }
 
   async commitMessage() {
@@ -298,16 +298,16 @@ class Updater {
 
   // Troca o bundle / instala a atualização depois que este processo sair e reabre o app.
   async apply() {
-    if (this.status.state !== 'ready') throw new Error('Nenhuma atualização pronta.');
+    if (this.status.state !== 'ready') throw new Error('No update ready.');
     if (this.strategy === 'electron-updater') {
-      await this.log(`Aplicando atualização ${this.status.version || ''} via electron-updater`);
+      await this.log(`Applying update ${this.status.version || ''} via electron-updater`);
       this.autoUpdater.quitAndInstall(false, true);
       return;
     }
     const { appPath } = this.status;
-    if (!fs.existsSync(appPath)) throw new Error('A versão preparada não existe mais; procure atualizações de novo.');
+    if (!fs.existsSync(appPath)) throw new Error('The prepared version no longer exists; please check for updates again.');
     const parent = path.dirname(this.bundle);
-    await fsp.access(parent, fs.constants.W_OK).catch(() => { throw new Error(`Sem permissão para escrever em ${parent}.`); });
+    await fsp.access(parent, fs.constants.W_OK).catch(() => { throw new Error(`No write permission for ${parent}.`); });
     const script = path.join(this.dir, 'apply.sh');
     await fsp.writeFile(script, `#!/bin/bash
 # Gerado pelo Lumen: troca o app pela versão nova depois que o processo atual terminar.
@@ -326,7 +326,7 @@ if ditto "$SRC" "$STAGE"; then
 fi
 open "$DEST"
 `, { mode: 0o755 });
-    await this.log(`Aplicando ${this.status.commit} em ${this.bundle}`);
+    await this.log(`Applying ${this.status.commit} to ${this.bundle}`);
     const child = spawn('/bin/bash', [script, String(process.pid), appPath, this.bundle], { detached: true, stdio: 'ignore' });
     child.unref();
     setTimeout(() => this.app?.quit(), 100);

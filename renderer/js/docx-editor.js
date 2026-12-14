@@ -77,13 +77,13 @@ async function registerFonts(path, fonts) {
 
 const FONTS = ['Arial', 'Calibri', 'Cambria', 'Courier New', 'Georgia', 'Helvetica', 'Times New Roman', 'Verdana'];
 const STYLES = [
-  { value: 'p', label: 'Texto normal' },
-  { value: 'title', label: 'Título' },
-  { value: 'subtitle', label: 'Subtítulo' },
-  { value: 'h1', label: 'Título 1' },
-  { value: 'h2', label: 'Título 2' },
-  { value: 'h3', label: 'Título 3' },
-  { value: 'h4', label: 'Título 4' },
+  { value: 'p', label: 'Normal text' },
+  { value: 'title', label: 'Title' },
+  { value: 'subtitle', label: 'Subtitle' },
+  { value: 'h1', label: 'Heading 1' },
+  { value: 'h2', label: 'Heading 2' },
+  { value: 'h3', label: 'Heading 3' },
+  { value: 'h4', label: 'Heading 4' },
 ];
 const TEXT_COLORS = [
   '#000000', '#434343', '#666666', '#999999', '#b7b7b7', '#d9d9d9', '#ffffff',
@@ -367,16 +367,16 @@ export function docxView(body, path, ctx) {
   let approval = null; // promessa do diálogo "editar original/cópia" em andamento
   const status = h('span', { class: 'save-state muted' });
   const readOnly = isExternalPath(path);
-  const headerEl = h('div', { class: 'docx-header', contenteditable: readOnly ? 'false' : 'true', spellcheck: readOnly ? 'false' : 'true', 'data-placeholder': 'Cabeçalho', 'aria-label': 'Cabeçalho do documento' });
-  const page = h('div', { class: 'docx-page', contenteditable: readOnly ? 'false' : 'true', spellcheck: readOnly ? 'false' : 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-label': `Documento ${baseName(path)}` });
-  const footnotesEl = h('section', { class: 'docx-footnotes', hidden: true, 'aria-label': 'Notas de rodapé' });
-  const footerEl = h('div', { class: 'docx-footer', contenteditable: readOnly ? 'false' : 'true', spellcheck: readOnly ? 'false' : 'true', 'data-placeholder': 'Rodapé', 'aria-label': 'Rodapé do documento' });
+  const headerEl = h('div', { class: 'docx-header', contenteditable: readOnly ? 'false' : 'true', spellcheck: readOnly ? 'false' : 'true', 'data-placeholder': 'Header', 'aria-label': 'Document header' });
+  const page = h('div', { class: 'docx-page', contenteditable: readOnly ? 'false' : 'true', spellcheck: readOnly ? 'false' : 'true', role: 'textbox', 'aria-multiline': 'true', 'aria-label': `Document ${baseName(path)}` });
+  const footnotesEl = h('section', { class: 'docx-footnotes', hidden: true, 'aria-label': 'Footnotes' });
+  const footerEl = h('div', { class: 'docx-footer', contenteditable: readOnly ? 'false' : 'true', spellcheck: readOnly ? 'false' : 'true', 'data-placeholder': 'Footer', 'aria-label': 'Document footer' });
   const resizer = h('div', { class: 'docx-img-resizer', hidden: true },
     ...['nw', 'ne', 'sw', 'se'].map((dir) => h('div', { class: `docx-img-handle h-${dir}`, 'data-dir': dir })));
   const sheet = h('div', { class: 'docx-sheet' }, headerEl, page, footnotesEl, footerEl, resizer);
   const canvas = h('div', { class: 'docx-canvas', 'data-scroll': 'docx' }, sheet);
   const words = h('span', { class: 'docx-words muted' });
-  const toolbar = h('div', { class: 'docx-toolbar', role: 'toolbar', 'aria-label': 'Formatação' });
+  const toolbar = h('div', { class: 'docx-toolbar', role: 'toolbar', 'aria-label': 'Formatting' });
   const wrap = h('div', { class: 'docx-wrap' }, toolbar, canvas, h('div', { class: 'docx-foot' }, words));
   body.classList.add('flush');
   body.append(wrap);
@@ -478,7 +478,7 @@ export function docxView(body, path, ctx) {
 
   async function insertLink() {
     const existing = savedRange && (savedRange.startContainer.parentElement?.closest('a'));
-    const url = await promptDialog({ title: 'Inserir link', label: 'Endereço (https://…)', value: existing?.getAttribute('href') || 'https://', confirmLabel: 'Aplicar' });
+    const url = await promptDialog({ title: 'Insert link', label: 'URL (https://…)', value: existing?.getAttribute('href') || 'https://', confirmLabel: 'Apply' });
     if (!url) return;
     const href = /^(https?:|mailto:)/i.test(url) ? url : `https://${url}`;
     edit(() => {
@@ -488,7 +488,7 @@ export function docxView(body, path, ctx) {
   }
 
   function insertImageFile(file) {
-    if (!file || !/^image\/(png|jpe?g|gif|bmp)$/.test(file.type)) { toast('Use uma imagem PNG, JPEG, GIF ou BMP.', { kind: 'error' }); return; }
+    if (!file || !/^image\/(png|jpe?g|gif|bmp)$/.test(file.type)) { toast('Use a PNG, JPEG, GIF, or BMP image.', { kind: 'error' }); return; }
     const reader = new FileReader();
     reader.onload = () => edit(() => document.execCommand('insertImage', false, reader.result));
     reader.readAsDataURL(file);
@@ -509,11 +509,11 @@ export function docxView(body, path, ctx) {
   const sep = () => h('span', { class: 'docx-sep' });
   const stateButtons = [];
 
-  const styleSelect = h('select', { class: 'docx-select style', title: 'Estilo', 'aria-label': 'Estilo do parágrafo', onChange: () => setBlockStyle(styleSelect.value) },
+  const styleSelect = h('select', { class: 'docx-select style', title: 'Style', 'aria-label': 'Paragraph style', onChange: () => setBlockStyle(styleSelect.value) },
     STYLES.map((s) => h('option', { value: s.value }, s.label)));
-  const fontSelect = h('select', { class: 'docx-select font', title: 'Fonte', 'aria-label': 'Fonte', onChange: () => exec('fontName', fontSelect.value) },
+  const fontSelect = h('select', { class: 'docx-select font', title: 'Font', 'aria-label': 'Font', onChange: () => exec('fontName', fontSelect.value) },
     FONTS.map((f) => h('option', { value: f, style: { fontFamily: f } }, f)));
-  const sizeInput = h('input', { class: 'docx-size', type: 'text', inputmode: 'decimal', value: '11', title: 'Tamanho da fonte', 'aria-label': 'Tamanho da fonte' });
+  const sizeInput = h('input', { class: 'docx-size', type: 'text', inputmode: 'decimal', value: '11', title: 'Font size', 'aria-label': 'Font size' });
   sizeInput.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') { e.preventDefault(); const v = parseFloat(sizeInput.value.replace(',', '.')); if (v > 0) setFontSize(v); }
     if (e.key === 'Escape') { e.preventDefault(); restoreSelection(); }
@@ -535,17 +535,17 @@ export function docxView(body, path, ctx) {
       class: 'docx-swatch', type: 'button', title: label || css, 'aria-label': label || css, style: { background: css }, onClick: () => onPick(value, css),
     }))));
   let pop = null;
-  const colorBtn = btn(null, 'Cor do texto', () => {
+  const colorBtn = btn(null, 'Text color', () => {
     pop = popover(colorBtn, swatches(TEXT_COLORS.map((c) => [c, c]), (c) => { pop.close(); colorBar.style.background = c; exec('foreColor', c); },
-      { label: 'Automática', run: () => { pop.close(); colorBar.style.background = '#000000'; exec('foreColor', '#202124'); } }));
+      { label: 'Automatic', run: () => { pop.close(); colorBar.style.background = '#000000'; exec('foreColor', '#202124'); } }));
   }, { content: h('span', { class: 'docx-a' }, h('span', null, 'A'), colorBar) });
-  const markBtn = btn(null, 'Cor de realce', () => {
+  const markBtn = btn(null, 'Highlight color', () => {
     pop = popover(markBtn, swatches(HIGHLIGHTS.map(([n, c]) => [n, c, n]), (_n, c) => { pop.close(); markBar.style.background = c; exec('hiliteColor', c); },
-      { label: 'Nenhuma', run: () => { pop.close(); exec('hiliteColor', 'transparent'); } }));
+      { label: 'None', run: () => { pop.close(); exec('hiliteColor', 'transparent'); } }));
   }, { content: h('span', { class: 'docx-a' }, ico('highlighter', 15), markBar) });
 
-  const tableBtn = btn('table', 'Inserir tabela', () => {
-    const label = h('div', { class: 'docx-grid-label muted' }, 'Tabela');
+  const tableBtn = btn('table', 'Insert table', () => {
+    const label = h('div', { class: 'docx-grid-label muted' }, 'Table');
     const cells = [];
     const grid = h('div', { class: 'docx-table-grid' });
     for (let r = 1; r <= 8; r++) for (let c = 1; c <= 8; c++) {
@@ -561,39 +561,39 @@ export function docxView(body, path, ctx) {
 
   const alignBtn = (a, iconName, title) => btn(iconName, title, () => exec(`justify${a}`), { state: () => currentAlign() === a.toLowerCase() });
   toolbar.append(
-    btn('undo', 'Desfazer (⌘Z)', () => exec('undo')),
-    btn('redo', 'Refazer (⇧⌘Z)', () => exec('redo')),
+    btn('undo', 'Undo (⌘Z)', () => exec('undo')),
+    btn('redo', 'Redo (⇧⌘Z)', () => exec('redo')),
     sep(),
     styleSelect,
     sep(),
     fontSelect,
     sep(),
-    btn('minus', 'Diminuir fonte (⇧⌘,)', () => bump(-1)),
+    btn('minus', 'Decrease font size (⇧⌘,)', () => bump(-1)),
     sizeInput,
-    btn('plus', 'Aumentar fonte (⇧⌘.)', () => bump(1)),
+    btn('plus', 'Increase font size (⇧⌘.)', () => bump(1)),
     sep(),
-    btn('bold', 'Negrito (⌘B)', () => exec('bold'), { state: () => document.queryCommandState('bold') }),
-    btn('italic', 'Itálico (⌘I)', () => exec('italic'), { state: () => document.queryCommandState('italic') }),
-    btn('underline', 'Sublinhado (⌘U)', () => exec('underline'), { state: () => document.queryCommandState('underline') }),
-    btn('strike', 'Tachado (⇧⌘X)', () => exec('strikeThrough'), { state: () => document.queryCommandState('strikeThrough') }),
+    btn('bold', 'Bold (⌘B)', () => exec('bold'), { state: () => document.queryCommandState('bold') }),
+    btn('italic', 'Italic (⌘I)', () => exec('italic'), { state: () => document.queryCommandState('italic') }),
+    btn('underline', 'Underline (⌘U)', () => exec('underline'), { state: () => document.queryCommandState('underline') }),
+    btn('strike', 'Strikethrough (⇧⌘X)', () => exec('strikeThrough'), { state: () => document.queryCommandState('strikeThrough') }),
     colorBtn,
     markBtn,
     sep(),
-    btn('link', 'Inserir link (⌘K)', insertLink),
-    btn('file-image', 'Inserir imagem', () => fileInput.click()),
+    btn('link', 'Insert link (⌘K)', insertLink),
+    btn('file-image', 'Insert image', () => fileInput.click()),
     tableBtn,
     sep(),
-    alignBtn('Left', 'align-left', 'Alinhar à esquerda (⇧⌘L)'),
-    alignBtn('Center', 'align-center', 'Centralizar (⇧⌘E)'),
-    alignBtn('Right', 'align-right', 'Alinhar à direita (⇧⌘R)'),
-    alignBtn('Full', 'align-justify', 'Justificar (⇧⌘J)'),
+    alignBtn('Left', 'align-left', 'Align left (⇧⌘L)'),
+    alignBtn('Center', 'align-center', 'Align center (⇧⌘E)'),
+    alignBtn('Right', 'align-right', 'Align right (⇧⌘R)'),
+    alignBtn('Full', 'align-justify', 'Justify (⇧⌘J)'),
     sep(),
-    btn('list-ordered', 'Lista numerada (⇧⌘7)', () => exec('insertOrderedList'), { state: () => document.queryCommandState('insertOrderedList') }),
-    btn('list', 'Lista com marcadores (⇧⌘8)', () => exec('insertUnorderedList'), { state: () => document.queryCommandState('insertUnorderedList') }),
-    btn('outdent', 'Diminuir recuo (⌘[)', () => shiftIndent(-1)),
-    btn('indent', 'Aumentar recuo (⌘])', () => shiftIndent(1)),
+    btn('list-ordered', 'Numbered list (⇧⌘7)', () => exec('insertOrderedList'), { state: () => document.queryCommandState('insertOrderedList') }),
+    btn('list', 'Bulleted list (⇧⌘8)', () => exec('insertUnorderedList'), { state: () => document.queryCommandState('insertUnorderedList') }),
+    btn('outdent', 'Decrease indent (⌘[)', () => shiftIndent(-1)),
+    btn('indent', 'Increase indent (⌘])', () => shiftIndent(1)),
     sep(),
-    btn('eraser', 'Limpar formatação', () => exec('removeFormat')),
+    btn('eraser', 'Clear formatting', () => exec('removeFormat')),
     fileInput,
   );
 
@@ -623,7 +623,7 @@ export function docxView(body, path, ctx) {
       const fam = firstFamily(cs.fontFamily);
       if (!FONTS.includes(fam) && fam && ![...fontSelect.options].some((o) => o.value === fam)) fontSelect.append(h('option', { value: fam }, fam));
       fontSelect.value = fam;
-      if (document.activeElement !== sizeInput) sizeInput.value = String(toPt(cs.fontSize) || 11).replace('.', ',');
+      if (document.activeElement !== sizeInput) sizeInput.value = String(toPt(cs.fontSize) || 11);
     }
   }
 
@@ -635,16 +635,16 @@ export function docxView(body, path, ctx) {
       let done = false;
       const finish = (v) => { if (!done) { done = true; approval = null; resolve(v); } };
       const m = modal({
-        title: 'Editar este documento?',
+        title: 'Edit this document?',
         width: 460,
         body: [
-          h('p', null, 'O Lumen salva o .docx automaticamente a partir do editor. Texto, títulos, listas, tabelas, imagens, equações, cabeçalho, rodapé, notas de rodapé, comentários e caixas de texto são mantidos.'),
-          h('p', { class: 'muted', style: { marginTop: '10px' } }, 'Antes da primeira gravação, uma cópia do original é guardada nas cópias de segurança do Lumen.'),
+          h('p', null, 'Lumen saves the .docx automatically from the editor. Text, headings, lists, tables, images, equations, header, footer, footnotes, comments, and text boxes are preserved.'),
+          h('p', { class: 'muted', style: { marginTop: '10px' } }, 'Before the first save, a backup of the original is stored in Lumen backups.'),
         ],
         footer: [
-          h('button', { class: 'btn', onClick: () => { finish(false); m.close(); } }, 'Cancelar'),
-          h('button', { class: 'btn', onClick: async () => { m.close(); finish(false); await editCopy(); } }, 'Editar uma cópia'),
-          h('button', { class: 'btn primary', onClick: () => { setFileMeta(path, { docxEdit: true }); finish(true); m.close(); } }, 'Editar o original'),
+          h('button', { class: 'btn', onClick: () => { finish(false); m.close(); } }, 'Cancel'),
+          h('button', { class: 'btn', onClick: async () => { m.close(); finish(false); await editCopy(); } }, 'Edit a copy'),
+          h('button', { class: 'btn primary', onClick: () => { setFileMeta(path, { docxEdit: true }); finish(true); m.close(); } }, 'Edit original'),
         ],
         onClose: () => finish(false),
       });
@@ -657,7 +657,7 @@ export function docxView(body, path, ctx) {
       const rel = await api.docx.copyName(path);
       await api.docx.write(rel, model());
       setFileMeta(rel, { docxEdit: true });
-      toast(`Cópia criada: ${baseName(rel)}`, { kind: 'success' });
+      toast(`Copy created: ${baseName(rel)}`, { kind: 'success' });
       openFile(rel);
     } catch (err) { toast(err.message, { kind: 'error' }); }
   }
@@ -685,20 +685,20 @@ export function docxView(body, path, ctx) {
       lastBlock = b;
     }
     const n = (parts.join('').match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) || []).length;
-    words.textContent = `${n.toLocaleString('pt-BR')} ${n === 1 ? 'palavra' : 'palavras'}`;
+    words.textContent = `${n.toLocaleString('en-US')} ${n === 1 ? 'word' : 'words'}`;
   }, 300);
 
   const save = debounce(async () => {
     if (!dirty || !approved()) return;
     if (saving) { await saving; if (!dirty) return; }
     dirty = false;
-    paintStatus('Salvando…');
+    paintStatus('Saving…');
     saving = api.docx.write(path, model()).then((res) => {
       mtime = res.mtime;
-      if (!dirty) paintStatus('Salvo');
+      if (!dirty) paintStatus('Saved');
     }).catch((err) => {
       dirty = true;
-      paintStatus('Erro ao salvar');
+      paintStatus('Save error');
       toast(err.message, { kind: 'error' });
     }).finally(() => { saving = null; pendingDocxSaves.delete(saving0); });
     const saving0 = saving;
@@ -775,7 +775,7 @@ export function docxView(body, path, ctx) {
     if (!page.firstElementChild) page.innerHTML = '<p><br></p>';
     dirty = true;
     ctx.onDirty?.();
-    paintStatus('Não salvo');
+    paintStatus('Unsaved');
     countWords();
     updateOutline();
     if (selectedImg) positionResizer();
@@ -857,7 +857,7 @@ export function docxView(body, path, ctx) {
     clear(footnotesEl);
     if (!list?.length) { footnotesEl.hidden = true; return; }
     footnotesEl.hidden = false;
-    footnotesEl.append(h('div', { class: 'docx-fn-title' }, 'Notas de rodapé'));
+    footnotesEl.append(h('div', { class: 'docx-fn-title' }, 'Footnotes'));
     for (const fn of list) {
       const fnBody = h('div', { class: 'docx-fn-body', contenteditable: readOnly ? 'false' : 'true', spellcheck: readOnly ? 'false' : 'true' });
       fnBody.innerHTML = sanitizeDocxHtml(fn.html);
@@ -896,8 +896,8 @@ export function docxView(body, path, ctx) {
     }));
     dirty = false;
     paintStatus(approved() ? '' : 'Original');
-    status.title = approved() ? '' : 'Ao começar a editar, o Lumen pergunta se você quer editar o original ou uma cópia.';
-    if (res.warnings?.length) toast(`Este documento tem ${res.warnings.join(', ')}. O editor não mostra esse conteúdo, que se perde ao salvar.`, { timeout: 6000 });
+    status.title = approved() ? '' : 'When you start editing, Lumen asks whether you want to edit the original or a copy.';
+    if (res.warnings?.length) toast(`This document contains ${res.warnings.join(', ')}. The editor does not display this content, and it will be lost upon saving.`, { timeout: 6000 });
     countWords();
     updateOutline();
     ctx.repaintInspector?.();
@@ -924,7 +924,7 @@ export function docxView(body, path, ctx) {
     try {
       const s = await api.vault.stat(path);
       if (s.mtime === mtime || saving) return;
-      if (dirty) { paintStatus('Alterado no disco (mantendo a sua versão)'); return; }
+      if (dirty) { paintStatus('Changed on disk (keeping your version)'); return; }
       await load();
     } catch {}
   };
@@ -940,7 +940,7 @@ export function docxView(body, path, ctx) {
       const t = blockText(el).replace(/\s+/g, ' ').trim();
       if (t) parts.push(`[${idx + 1}] (${describe(el)}) ${t}`);
     });
-    const label = formatRangeLabel(nums, 'Bloco', 'Blocos') || 'Área no documento';
+    const label = formatRangeLabel(nums, 'Block', 'Blocks') || 'Area in document';
     return { label, text: parts.join('\n') };
   };
   ctx.areaAdapter = {
@@ -948,7 +948,7 @@ export function docxView(body, path, ctx) {
       const hit = new Set(leafBlocks(page).filter((el) => rectsIntersect(el.getBoundingClientRect(), rect)));
       if (!hit.size) {
         if (rectsIntersect(page.getBoundingClientRect(), rect)) {
-          return { label: 'Área no documento', scopeDetail: 'Área sem blocos editáveis', text: '', zone: { kind: 'docx', elements: new Set() } };
+          return { label: 'Area in document', scopeDetail: 'Area with no editable blocks', text: '', zone: { kind: 'docx', elements: new Set() } };
         }
         return null;
       }
@@ -968,7 +968,7 @@ export function docxView(body, path, ctx) {
 
 // Cria um documento vazio e o abre.
 export async function createDocxIn(dir) {
-  const name = await promptDialog({ title: 'Novo documento', label: `Em ${dir || 'pasta de estudo'}`, placeholder: 'Documento sem título' });
+  const name = await promptDialog({ title: 'New document', label: `In ${dir || 'study folder'}`, placeholder: 'Untitled document' });
   if (!name) return null;
   try {
     const rel = await api.docx.create(dir, name);
@@ -1004,22 +1004,22 @@ function ownTextNodes(el) {
 const blockText = (el) => ownTextNodes(el).map((n) => n.data).join('');
 
 function describe(el) {
-  if (el.matches('hr')) return 'quebra de página';
+  if (el.matches('hr')) return 'page break';
   const tag = el.tagName;
-  let type = el.classList.contains('doc-title') ? 'título do documento' : el.classList.contains('doc-subtitle') ? 'subtítulo'
-    : /^H[1-6]$/.test(tag) ? `título ${tag[1]}` : tag === 'LI' ? null : 'parágrafo';
+  let type = el.classList.contains('doc-title') ? 'document title' : el.classList.contains('doc-subtitle') ? 'subtitle'
+    : /^H[1-6]$/.test(tag) ? `heading ${tag[1]}` : tag === 'LI' ? null : 'paragraph';
   if (tag === 'LI') {
     let level = 0;
     for (let l = el.parentElement?.parentElement?.closest('ul, ol'); l; l = l.parentElement?.closest('ul, ol')) level++;
-    type = `item de lista ${el.parentElement.tagName === 'OL' ? 'numerada' : 'com marcadores'}${level ? `, nível ${level + 1}` : ''}`;
+    type = `${el.parentElement.tagName === 'OL' ? 'numbered' : 'bulleted'} list item${level ? `, level ${level + 1}` : ''}`;
   }
   const align = el.style.textAlign;
-  if (align && align !== 'left' && align !== 'start') type += `, ${{ center: 'centralizado', right: 'à direita', justify: 'justificado' }[align] || align}`;
+  if (align && align !== 'left' && align !== 'start') type += `, ${{ center: 'centered', right: 'right-aligned', justify: 'justified' }[align] || align}`;
   const td = el.closest('td, th');
   if (td) {
     const table = td.closest('table');
     const tables = [...el.closest('.docx-page').querySelectorAll('table')];
-    type = `tabela ${tables.indexOf(table) + 1}, linha ${td.parentElement.rowIndex + 1}, coluna ${td.cellIndex + 1}: ${type}`;
+    type = `table ${tables.indexOf(table) + 1}, row ${td.parentElement.rowIndex + 1}, column ${td.cellIndex + 1}: ${type}`;
   }
   return type;
 }
@@ -1106,7 +1106,7 @@ function createDocApi({ page, path, ensureApproval, changed, getSelection, getPa
   function applyOp(op, blocks, touched, root = page) {
     const get = (n) => {
       const el = blocks[Number(n) - 1];
-      if (!el || !root.contains(el)) throw new Error(`Bloco ${n} não existe (o documento tem ${blocks.length} blocos; releia com doc_read).`);
+      if (!el || !root.contains(el)) throw new Error(`Block ${n} does not exist (the document has ${blocks.length} blocks; re-read with doc_read).`);
       return el;
     };
     switch (op.op) {
@@ -1123,7 +1123,7 @@ function createDocApi({ page, path, ensureApproval, changed, getSelection, getPa
           count++;
           if (!op.all) break;
         }
-        if (!count) throw new Error(`Trecho não encontrado no bloco ${op.block}: "${String(op.find).slice(0, 80)}"`);
+        if (!count) throw new Error(`Snippet not found in block ${op.block}: "${String(op.find).slice(0, 80)}"`);
         touched.add(el);
         return;
       }
@@ -1141,9 +1141,9 @@ function createDocApi({ page, path, ensureApproval, changed, getSelection, getPa
       }
       case 'insert': {
         const nodes = fromMarkdown(op.markdown);
-        if (!nodes.length) throw new Error('Markdown vazio.');
+        if (!nodes.length) throw new Error('Empty Markdown.');
         const ref = op.after != null ? Number(op.after) : op.before != null ? Number(op.before) : null;
-        if (ref == null) throw new Error('Informe "after" ou "before".');
+        if (ref == null) throw new Error('Specify "after" or "before".');
         if (ref === 0) root.prepend(...nodes);
         else {
           const el = get(ref);
@@ -1176,7 +1176,7 @@ function createDocApi({ page, path, ensureApproval, changed, getSelection, getPa
         const style = String(op.style || 'normal');
         const tag = style === 'title' ? 'h1' : /^h[1-6]$/.test(style) ? style : 'p';
         const cls = style === 'title' ? 'doc-title' : style === 'subtitle' ? 'doc-subtitle' : null;
-        if (el.tagName === 'LI') throw new Error('Itens de lista não têm estilo de parágrafo.');
+        if (el.tagName === 'LI') throw new Error('List items do not have a paragraph style.');
         const next = document.createElement(tag);
         if (cls) next.className = cls;
         const st = exampleStyle(tag, cls);
@@ -1191,7 +1191,7 @@ function createDocApi({ page, path, ensureApproval, changed, getSelection, getPa
       case 'format': {
         const el = get(op.block);
         const hit = op.find ? findRange(el, String(op.find)) : { range: wholeRange(el) };
-        if (!hit?.range) throw new Error(`Trecho não encontrado no bloco ${op.block}: "${String(op.find).slice(0, 80)}"`);
+        if (!hit?.range) throw new Error(`Snippet not found in block ${op.block}: "${String(op.find).slice(0, 80)}"`);
         const span = document.createElement('span');
         if (op.bold != null) span.style.fontWeight = op.bold ? '700' : '400';
         if (op.italic != null) span.style.fontStyle = op.italic ? 'italic' : 'normal';
@@ -1213,7 +1213,7 @@ function createDocApi({ page, path, ensureApproval, changed, getSelection, getPa
         return;
       }
       default:
-        throw new Error(`Operação desconhecida: ${op.op}`);
+        throw new Error(`Unknown operation: ${op.op}`);
     }
   }
 
@@ -1283,8 +1283,8 @@ table, tr, img { break-inside: avoid; }
         applied++;
       } catch (err) {
         for (const [el, html] of saved) if (root.contains(el)) el.innerHTML = html;
-        const internal = err instanceof DOMException || !/bloco|trecho|operação|markdown|informe|lista/i.test(err.message);
-        errors.push(`${op.op || '?'} no bloco ${op.block ?? (op.blocks || []).join(', ')}: ${internal ? 'o Lumen não conseguiu aplicar esta operação (nada foi alterado neste bloco). Tente outra forma: replace_text com um trecho menor, ou insert + delete.' : err.message}`);
+        const internal = err instanceof DOMException || !/block|snippet|operation|markdown|specify|list/i.test(err.message);
+        errors.push(`${op.op || '?'} on block ${op.block ?? (op.blocks || []).join(', ')}: ${internal ? 'Lumen could not apply this operation (nothing was changed in this block). Try another approach: replace_text with a shorter snippet, or insert + delete.' : err.message}`);
         if (internal) console.error('[assistente] doc_edit', op, err);
       }
     }
@@ -1305,7 +1305,7 @@ table, tr, img { break-inside: avoid; }
       const allowed = liveAllowedSet(blocks);
       return {
         arquivo: path,
-        tipo: 'Documento do Word (.docx)',
+        tipo: 'Word Document (.docx)',
         editavel: true,
         selecao: getSelection() || null,
         areaSelecionada: activeArea ? {
@@ -1333,8 +1333,8 @@ table, tr, img { break-inside: avoid; }
             }
           }
         }
-        const scope = formatRangeLabel(allowedNums, 'bloco', 'blocos') || 'nenhum bloco editável';
-        return `[MODO RESTRITO ATIVO — atuação limitada exclusivamente a: ${scope} de ${blocks.length} blocos em ${path}. O restante do documento está oculto e bloqueado para edição.]\n\n${lines.join('\n') || '(Nenhum bloco na área selecionada.)'}`;
+        const scope = formatRangeLabel(allowedNums, 'block', 'blocks') || 'no editable blocks';
+        return `[RESTRICTED MODE ACTIVE — actions limited exclusively to: ${scope} of ${blocks.length} blocks in ${path}. The rest of the document is hidden and locked from editing.]\n\n${lines.join('\n') || '(No blocks in the selected area.)'}`;
       }
       const lines = [];
       for (let i = a; i <= b; i++) {
@@ -1342,10 +1342,10 @@ table, tr, img { break-inside: avoid; }
         lines.push(`[${i}] (${describe(el)}) ${blockText(el).replace(/\s+/g, ' ').trim()}`);
       }
       const sel = getSelection();
-      return `Documento: ${path} — ${blocks.length} blocos${a > 1 || b < blocks.length ? ` (mostrando ${a}–${b})` : ''}.${sel ? `\nSeleção do usuário: "${sel.slice(0, 2000)}"` : ''}\n\n${lines.join('\n')}`;
+      return `Document: ${path} — ${blocks.length} blocks${a > 1 || b < blocks.length ? ` (showing ${a}–${b})` : ''}.${sel ? `\nUser selection: "${sel.slice(0, 2000)}"` : ''}\n\n${lines.join('\n')}`;
     },
     preview({ operations, summary }) {
-      if (!Array.isArray(operations) || !operations.length) throw new Error('Nenhuma operação.');
+      if (!Array.isArray(operations) || !operations.length) throw new Error('No operations.');
       const before = blocksPlainText(page);
       const simPage = page.cloneNode(true);
       // A zona é copiada para os blocos equivalentes da cópia (mesma ordem de leafBlocks).
@@ -1364,12 +1364,12 @@ table, tr, img { break-inside: avoid; }
         applied,
         errors,
         summary: summary || '',
-        result: `${applied} de ${operations.length} operações aplicadas.${errors.length ? `\nErros:\n- ${errors.join('\n- ')}` : ''}\n\nDocumento agora:\n${this.read()}`,
+        result: `${applied} of ${operations.length} operations applied.${errors.length ? `\nErrors:\n- ${errors.join('\n- ')}` : ''}\n\nDocument now:\n${this.read()}`,
       };
     },
     async edit({ operations, summary }) {
-      if (!Array.isArray(operations) || !operations.length) throw new Error('Nenhuma operação.');
-      if (!(await ensureApproval())) throw new Error('O usuário não autorizou editar este documento.');
+      if (!Array.isArray(operations) || !operations.length) throw new Error('No operations.');
+      if (!(await ensureApproval())) throw new Error('The user did not approve editing this document.');
       const before = page.innerHTML;
       const zEls = liveZoneEls();
       const prevZoneIndices = zEls ? leafBlocks(page).map((el, idx) => (zEls.has(el) ? idx : -1)).filter((i) => i >= 0) : null;
@@ -1381,7 +1381,7 @@ table, tr, img { break-inside: avoid; }
       }
       const token = ++seq;
       if (applied) undoStack.set(token, { html: before, zoneIndices: prevZoneIndices });
-      return { applied, errors, token: applied ? token : null, summary: summary || '', result: `${applied} de ${operations.length} operações aplicadas.${errors.length ? `\nErros:\n- ${errors.join('\n- ')}` : ''}\n\nDocumento agora:\n${this.read()}` };
+      return { applied, errors, token: applied ? token : null, summary: summary || '', result: `${applied} of ${operations.length} operations applied.${errors.length ? `\nErrors:\n- ${errors.join('\n- ')}` : ''}\n\nDocument now:\n${this.read()}` };
     },
     undo(token) {
       const entry = undoStack.get(token);

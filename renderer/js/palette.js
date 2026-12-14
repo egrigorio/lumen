@@ -10,13 +10,13 @@ let open = null;
 
 function buildCommands(onSpaces) {
   return [
-    onSpaces && { label: 'Todos os espaços', icon: 'grid', run: onSpaces },
-    { label: 'Início', icon: 'home', run: () => openView('home') },
+    onSpaces && { label: 'All spaces', icon: 'grid', run: onSpaces },
+    { label: 'Home', icon: 'home', run: () => openView('home') },
     hasFeature('review') && { label: 'Flashcards', icon: 'cards', run: () => openView('cards') },
-    hasFeature('review') && { label: 'Revisar cartões de hoje', icon: 'play', run: () => openView('review', {}) },
+    hasFeature('review') && { label: 'Review today\'s cards', icon: 'play', run: () => openView('review', {}) },
     hasFeature('review') && { label: 'Quizzes', icon: 'quiz', run: () => openView('quiz') },
-    hasFeature('gamification') && { label: 'Progresso', icon: 'chart', run: () => openView('stats') },
-    { label: 'Configurações', icon: 'settings', run: () => openSettings() },
+    hasFeature('gamification') && { label: 'Progress', icon: 'chart', run: () => openView('stats') },
+    { label: 'Settings', icon: 'settings', run: () => openSettings() },
   ].filter(Boolean);
 }
 
@@ -40,12 +40,12 @@ export function openPalette(mode = 'files', { onSpaces = null } = {}) {
   let selected = 0;
   let currentMode = mode;
   let searchToken = 0;
-  const input = h('input', { class: 'palette-input', spellcheck: false, autocomplete: 'off', 'aria-label': 'Buscar' });
+  const input = h('input', { class: 'palette-input', spellcheck: false, autocomplete: 'off', 'aria-label': 'Search' });
   const list = h('div', { class: 'palette-list', role: 'listbox' });
   const hint = h('div', { class: 'palette-hint muted small' });
   const modeBtn = (m, label) => h('button', { class: `palette-mode ${currentMode === m ? 'active' : ''}`, onClick: () => setMode(m) }, label);
   const modes = h('div', { class: 'palette-modes' });
-  const box = h('div', { class: 'palette', role: 'dialog', 'aria-label': 'Abrir rapidamente' },
+  const box = h('div', { class: 'palette', role: 'dialog', 'aria-label': 'Quick open' },
     h('div', { class: 'palette-top' }, ico('search', 16), input, modes), list, hint);
   const backdrop = h('div', { class: 'palette-backdrop', onMousedown: (e) => { if (e.target === backdrop) close(); } }, box);
 
@@ -56,8 +56,8 @@ export function openPalette(mode = 'files', { onSpaces = null } = {}) {
     clear(list);
     if (!items.length) {
       list.append(h('div', { class: 'palette-empty muted' }, input.value.trim()
-        ? (currentMode === 'search' ? 'Nada encontrado nas notas.' : 'Nenhum arquivo corresponde.')
-        : (currentMode === 'search' ? 'Digite pelo menos 2 letras para buscar no texto das notas.' : 'Digite para procurar.')));
+        ? (currentMode === 'search' ? 'Nothing found in notes.' : 'No matching files.')
+        : (currentMode === 'search' ? 'Type at least 2 characters to search note text.' : 'Type to search.')));
       return;
     }
     items.forEach((item, i) => {
@@ -78,14 +78,14 @@ export function openPalette(mode = 'files', { onSpaces = null } = {}) {
   const updateFiles = () => {
     const q = input.value.trim().toLowerCase();
     if (!q) {
-      items = [...recentFiles(8).map(fileItem), ...COMMANDS.map((c) => ({ title: c.label, icon: c.icon, tag: 'Ir para', run: c.run }))];
+      items = [...recentFiles(8).map(fileItem), ...COMMANDS.map((c) => ({ title: c.label, icon: c.icon, tag: 'Go to', run: c.run }))];
     } else {
       const tokens = q.split(/\s+/);
       const scored = [];
       for (const p of state.index) { const s = scoreFile(p, tokens); if (s >= 0) scored.push([s, p]); }
       scored.sort((a, b) => b[0] - a[0]);
       items = [
-        ...COMMANDS.filter((c) => c.label.toLowerCase().includes(q)).map((c) => ({ title: c.label, icon: c.icon, tag: 'Ir para', run: c.run })),
+        ...COMMANDS.filter((c) => c.label.toLowerCase().includes(q)).map((c) => ({ title: c.label, icon: c.icon, tag: 'Go to', run: c.run })),
         ...scored.slice(0, 40).map(([, p]) => fileItem(p)),
       ];
     }
@@ -102,7 +102,7 @@ export function openPalette(mode = 'files', { onSpaces = null } = {}) {
     if (token !== searchToken) return;
     items = results.flatMap((r) => r.matches.map((m) => ({
       title: h('span', null, m.before, h('mark', null, m.match), m.after),
-      sub: `${r.path} · linha ${m.line}`,
+      sub: `${r.path} · line ${m.line}`,
       icon: 'file-text',
       run: () => openFile(r.path, { find: { query: m.match || q, line: m.line } }),
     })));
@@ -114,9 +114,9 @@ export function openPalette(mode = 'files', { onSpaces = null } = {}) {
 
   function setMode(m) {
     currentMode = m;
-    clear(modes).append(modeBtn('files', 'Arquivos'), modeBtn('search', 'Texto das notas'));
-    input.placeholder = m === 'search' ? 'Buscar dentro das notas…' : 'Abrir arquivo ou ir para…';
-    hint.textContent = '↑↓ navegar · ↩ abrir · esc fechar';
+    clear(modes).append(modeBtn('files', 'Files'), modeBtn('search', 'Note text'));
+    input.placeholder = m === 'search' ? 'Search inside notes…' : 'Open file or go to…';
+    hint.textContent = '↑↓ navigate · ↩ open · esc close';
     items = [];
     update();
     input.focus();

@@ -105,9 +105,9 @@ test('chat-rich: detectModelBrand, modelBrandSvg e findEffortConfig funcionam di
   ]);
   assert.equal(eff.id, 'reasoning_effort');
   assert.deepEqual(eff.options, [
-    { value: 'low', label: 'Baixo' },
-    { value: 'medium', label: 'Médio' },
-    { value: 'high', label: 'Alto' },
+    { value: 'low', label: 'Low' },
+    { value: 'medium', label: 'Medium' },
+    { value: 'high', label: 'High' },
   ]);
 });
 
@@ -175,8 +175,8 @@ console.log(JSON.stringify({
 
     const sysIdx = calls[0].args.indexOf('--append-system-prompt');
     assert.ok(sysIdx >= 0);
-    assert.match(calls[0].args[sysIdx + 1], /```svg ou ```html/);
-    assert.match(calls[0].args[sysIdx + 1], /parcimônia/);
+    assert.match(calls[0].args[sysIdx + 1], /```svg or ```html/);
+    assert.match(calls[0].args[sysIdx + 1], /sparingly/);
 
     const effIdx1 = calls[1].args.indexOf('--effort');
     assert.ok(effIdx1 >= 0);

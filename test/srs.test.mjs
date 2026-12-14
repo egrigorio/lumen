@@ -143,10 +143,10 @@ test('formatInterval samples', () => {
   assert.equal(formatInterval(3 * 3_600_000), '3 h');
   assert.equal(formatInterval(DAY), '1 d');
   assert.equal(formatInterval(12 * DAY), '12 d');
-  assert.equal(formatInterval(75 * DAY), '2,5 m');
-  assert.equal(formatInterval(30 * DAY), '1 m');
-  assert.equal(formatInterval(1.2 * 365 * DAY), '1,2 a');
-  assert.equal(formatInterval(365 * DAY), '1 a');
+  assert.equal(formatInterval(75 * DAY), '2.5 mo');
+  assert.equal(formatInterval(30 * DAY), '1 mo');
+  assert.equal(formatInterval(1.2 * 365 * DAY), '1.2 y');
+  assert.equal(formatInterval(365 * DAY), '1 y');
 });
 
 test('previewIntervals returns formatted intervals for all four grades', () => {
@@ -154,5 +154,5 @@ test('previewIntervals returns formatted intervals for all four grades', () => {
   assert.deepEqual(p, { 1: '1 min', 2: '6 min', 3: '10 min', 4: '4 d' });
   const review = { state: 'review', due: NOW, interval: 10, ease: 2.5, reps: 0, lapses: 0, step: 0 };
   const r = previewIntervals(review, NOW);
-  assert.deepEqual(r, { 1: '10 min', 2: '12 d', 3: '25 d', 4: '1,1 m' });
+  assert.deepEqual(r, { 1: '10 min', 2: '12 d', 3: '25 d', 4: '1.1 mo' });
 });

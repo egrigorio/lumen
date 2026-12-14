@@ -322,7 +322,7 @@ export async function docxToHtml(io) {
   const pkgRels = await readRels(io, '');
   const mainPart = [...pkgRels.values()].find((r) => /officeDocument$/.test(r.type))?.target || MAIN;
   const docText = await io.readText(mainPart);
-  if (!docText) throw new Error('Este arquivo não parece ser um documento do Word (.docx).');
+  if (!docText) throw new Error('This file does not appear to be a Word document (.docx).');
   const rels = await readRels(io, mainPart);
   const [theme, styles, numbering] = await Promise.all([readTheme(io, rels), readStyles(io, rels), readNumbering(io, rels)]);
   const doc = io.parseXml(docText).documentElement;
@@ -435,7 +435,7 @@ export async function docxToHtml(io) {
     const id = at(blip, 'r:embed') || at(blip, 'r:id') || at(blip, 'r:link');
     const rel = activeRels.get(id);
     if (!rel || rel.external) return '';
-    if (!/\.(png|jpe?g|gif|bmp)$/i.test(rel.target)) { warnings.add('imagens em formato não suportado (EMF/WMF/TIFF)'); return ''; }
+    if (!/\.(png|jpe?g|gif|bmp)$/i.test(rel.target)) { warnings.add('images in unsupported format (EMF/WMF/TIFF)'); return ''; }
     if (!images.has(rel.target)) images.set(rel.target, await io.readDataUrl(rel.target));
     const src = images.get(rel.target);
     if (!src) return '';
@@ -527,7 +527,7 @@ export async function docxToHtml(io) {
                 out.push(`<sup class="docx-fn-ref" data-fn-id="${esc(fnId)}" contenteditable="false">${esc(fnId)}</sup>`);
               }
             } else if (cn === 'endnoteReference') {
-              warnings.add('notas de fim');
+              warnings.add('endnotes');
             } else if (cn === 'commentReference') {
               const cid = at(c, 'w:id');
               if (cid != null) {
@@ -922,7 +922,7 @@ export async function docxToHtml(io) {
     const refs = kids(sect, tag);
     if (!refs.length) return null;
     const def = refs.find((r) => (at(r, 'w:type') || 'default') === 'default') || refs[0];
-    if (refs.some((r) => r !== def)) warnings.add('cabeçalhos ou rodapés adicionais (primeira página ou pares)');
+    if (refs.some((r) => r !== def)) warnings.add('additional headers or footers (first page or even pages)');
     return rels.get(at(def, 'r:id'));
   };
   async function readHeaderFooterPart(rel) {

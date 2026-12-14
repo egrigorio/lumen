@@ -19,9 +19,9 @@ import { readMarkdownLines, applyMarkdownEdit, rectsIntersect } from './lib/area
 
 const api = window.lumen;
 const STATUS = [
-  { value: 'none', label: 'Para estudar' },
-  { value: 'studying', label: 'Estudando' },
-  { value: 'done', label: 'Dominado' },
+  { value: 'none', label: 'To study' },
+  { value: 'studying', label: 'Studying' },
+  { value: 'done', label: 'Mastered' },
 ];
 
 // Resolve um [[wikilink]] pelo nome do arquivo (com ou sem extensão), preferindo a mesma cadeira.
@@ -46,12 +46,12 @@ export function bindContentLinks(el, path) {
       if (found) return openFile(found);
       try {
         const rel = await api.vault.createNote(dirName(path), a.dataset.wikilink);
-        toast(`Nota "${a.dataset.wikilink}" criada`, { kind: 'success' });
+        toast(`Note "${a.dataset.wikilink}" created`, { kind: 'success' });
         openFile(rel);
       } catch (err) { toast(err.message, { kind: 'error' }); }
     } else if (a.dataset.path) {
       e.preventDefault();
-      try { await api.vault.stat(a.dataset.path); openFile(a.dataset.path); } catch { toast('Arquivo não encontrado na pasta de estudo.', { kind: 'error' }); }
+      try { await api.vault.stat(a.dataset.path); openFile(a.dataset.path); } catch { toast('File not found in the study folder.', { kind: 'error' }); }
     } else if (a.getAttribute('href')?.startsWith('#')) {
       e.preventDefault();
       el.querySelector(a.getAttribute('href'))?.scrollIntoView({ behavior: 'smooth' });
@@ -68,8 +68,8 @@ function noteView(body, path, ctx) {
   let mode = readOnly ? 'read' : (localStorage.getItem('lumen.noteMode') || 'read');
   const status = h('span', { class: 'save-state muted' });
   const textarea = h('textarea', { class: 'editor', 'data-scroll': 'editor', spellcheck: true, placeholder: hasFeature('review')
-    ? 'Escreva em Markdown…\n\nFlashcards: "Pergunta :: Resposta", blocos "Q: … / A: …" ou ==destaques== para lacunas.'
-    : 'Escreva em Markdown…' });
+    ? 'Write in Markdown…\n\nFlashcards: "Question :: Answer", "Q: … / A: …" blocks, or ==highlights== for cloze.'
+    : 'Write in Markdown…' });
   const preview = h('article', { class: 'md preview', 'data-scroll': 'preview' });
   const wrap = h('div', { class: 'note-wrap', 'data-scroll': 'wrap' });
   bindContentLinks(preview, path);
@@ -81,16 +81,16 @@ function noteView(body, path, ctx) {
     if (text === savedText) return;
     const snapshot = text;
     try {
-      status.textContent = 'Salvando…';
+      status.textContent = 'Saving…';
       const res = await api.vault.writeNote(path, snapshot);
       mtime = res.mtime;
       savedText = snapshot;
-      status.textContent = 'Salvo';
+      status.textContent = 'Saved';
       if (noteHasSyncedCards(path)) {
         const r = syncNoteCards(path, parseCards(snapshot));
-        if (r.added) toast(`${r.added} ${r.added === 1 ? 'novo flashcard' : 'novos flashcards'} a partir da nota`, { kind: 'success' });
+        if (r.added) toast(`${r.added} ${r.added === 1 ? 'new flashcard' : 'new flashcards'} from note`, { kind: 'success' });
       }
-    } catch (err) { status.textContent = 'Erro ao salvar'; toast(err.message, { kind: 'error' }); }
+    } catch (err) { status.textContent = 'Error saving'; toast(err.message, { kind: 'error' }); }
   }, 700);
 
   const applyMode = () => {
@@ -109,9 +109,9 @@ function noteView(body, path, ctx) {
     ? (areaFind ||= textareaProvider(textarea, report))
     : (domFind ||= domProvider(() => preview, report)));
   const modeControl = readOnly ? null : segmented([
-    { value: 'read', label: 'Ler', icon: 'eye' },
-    { value: 'edit', label: 'Editar', icon: 'edit' },
-    { value: 'split', label: 'Dividido', icon: 'columns' },
+    { value: 'read', label: 'Read', icon: 'eye' },
+    { value: 'edit', label: 'Edit', icon: 'edit' },
+    { value: 'split', label: 'Split', icon: 'columns' },
   ], mode, (v) => { mode = v; localStorage.setItem('lumen.noteMode', v); applyMode(); });
   ctx.actions.prepend(status, modeControl || '');
   if (!readOnly) ctx.toggleEdit = () => { mode = mode === 'read' ? 'edit' : 'read'; modeControl.setValue(mode); localStorage.setItem('lumen.noteMode', mode); applyMode(); };
@@ -127,7 +127,7 @@ function noteView(body, path, ctx) {
     text = textarea.value;
     ctx.onDirty?.();
     ctx.onText(text);
-    status.textContent = 'Não salvo';
+    status.textContent = 'Unsaved';
     save();
     if (mode === 'split') renderPreviewSoon();
   });
@@ -160,7 +160,7 @@ function noteView(body, path, ctx) {
     mtime = res.mtime;
     textarea.value = text;
     textarea.readOnly = readOnly || res.truncated;
-    status.textContent = readOnly ? 'Somente leitura' : res.truncated ? 'Arquivo grande: somente leitura' : '';
+    status.textContent = readOnly ? 'Read-only' : res.truncated ? 'Large file: read-only' : '';
     applyMode();
     ctx.onText(text);
     if (noteHasSyncedCards(path)) syncNoteCards(path, parseCards(text));
@@ -170,7 +170,7 @@ function noteView(body, path, ctx) {
     try {
       const s = await api.vault.stat(path);
       if (s.mtime === mtime) return;
-      if (text !== savedText) { status.textContent = 'Alterado no disco (mantendo a sua versão)'; return; }
+      if (text !== savedText) { status.textContent = 'Changed on disk (keeping your version)'; return; }
       await loadText();
     } catch {}
   };
@@ -203,17 +203,17 @@ function noteView(body, path, ctx) {
           }
           if (to >= from && from < Infinity) {
             const lines = text.replace(/\r\n?/g, '\n').split('\n');
-            const label = from === to ? `Linha ${from}` : `Linhas ${from}–${to}`;
+            const label = from === to ? `Line ${from}` : `Lines ${from}–${to}`;
             return {
               label,
-              scopeDetail: `${label} da nota`,
+              scopeDetail: `${label} of note`,
               text: lines.slice(from - 1, to).join('\n'),
               zone: { kind: 'markdown', from, to, empty: false },
             };
           }
         }
         if (rectsIntersect(preview.getBoundingClientRect(), rect)) {
-          return { label: 'Área selecionada', scopeDetail: 'Área sem linhas mapeadas', text: '', zone: { kind: 'markdown', empty: true } };
+          return { label: 'Selected area', scopeDetail: 'Area with no mapped lines', text: '', zone: { kind: 'markdown', empty: true } };
         }
       }
       return null;
@@ -224,8 +224,8 @@ function noteView(body, path, ctx) {
       const lines = text.replace(/\r\n?/g, '\n').split('\n');
       const from = Math.max(1, Math.min(lines.length, z.from));
       const to = Math.max(from, Math.min(lines.length, z.to));
-      const label = from === to ? `Linha ${from}` : `Linhas ${from}–${to}`;
-      return { label, scopeDetail: `${label} da nota`, text: lines.slice(from - 1, to).join('\n') };
+      const label = from === to ? `Line ${from}` : `Lines ${from}–${to}`;
+      return { label, scopeDetail: `${label} of note`, text: lines.slice(from - 1, to).join('\n') };
     },
   };
   ctx.scrollToHeading = (id) => {
@@ -274,7 +274,7 @@ function noteDocApi({ path, getText, setText, getSelection, getPreview }) {
         applied,
         errors,
         summary: summary || '',
-        result: `${applied} de ${(operations || []).length} operações aplicadas.${errors.length ? `\nErros:\n- ${errors.join('\n- ')}` : ''}`,
+        result: `${applied} of ${(operations || []).length} operations applied.${errors.length ? `\nErrors:\n- ${errors.join('\n- ')}` : ''}`,
       };
     },
     async edit({ operations, summary }) {
@@ -291,7 +291,7 @@ function noteDocApi({ path, getText, setText, getSelection, getPreview }) {
         errors: res.errors,
         token: res.applied ? token : null,
         summary: summary || '',
-        result: `${res.applied} de ${(operations || []).length} operações aplicadas.${res.errors.length ? `\nErros:\n- ${res.errors.join('\n- ')}` : ''}`,
+        result: `${res.applied} of ${(operations || []).length} operations applied.${res.errors.length ? `\nErrors:\n- ${res.errors.join('\n- ')}` : ''}`,
       };
     },
     undo(token) {
@@ -327,7 +327,7 @@ async function textView(body, path, kind) {
   const res = await api.vault.readText(path);
   const lang = kindOf(baseName(path)).lang;
   body.append(codeBlock(res.text, { plain: !(kind === 'code' || lang), lang }),
-    res.truncated && h('p', { class: 'muted center' }, 'Arquivo grande: mostrando apenas o início.'));
+    res.truncated && h('p', { class: 'muted center' }, 'Large file: showing only the beginning.'));
 }
 
 // Bloco de código com gutter de números de linha (os números saem de `data-n` via ::before: não são
@@ -351,7 +351,7 @@ async function notebookView(body, path, ctx) {
   const editable = !res.truncated && !isExternalPath(path);
   const RAW_MAX = 2 * 1024 * 1024; // realçar dezenas de MB travaria a janela
   const host = h('div', { class: 'nb-host' });
-  const textarea = h('textarea', { class: 'editor nb-editor', spellcheck: false, 'aria-label': 'JSON do notebook' });
+  const textarea = h('textarea', { class: 'editor nb-editor', spellcheck: false, 'aria-label': 'Notebook JSON' });
   const status = h('span', { class: 'save-state muted' });
   body.append(host);
 
@@ -373,7 +373,7 @@ async function notebookView(body, path, ctx) {
     const cut = rawText.length > RAW_MAX;
     if (cut) rawText = rawText.slice(0, RAW_MAX);
     raw = h('div', { class: 'nb-raw' }, codeBlock(rawText, { lang: 'json' }),
-      (cut || res.truncated) && h('p', { class: 'muted center' }, 'Arquivo grande: mostrando apenas o início.'));
+      (cut || res.truncated) && h('p', { class: 'muted center' }, 'Large file: showing only the beginning.'));
     stale = false;
   }
 
@@ -390,10 +390,10 @@ async function notebookView(body, path, ctx) {
   }
 
   const options = [
-    { value: 'formatted', label: 'Formatado', icon: 'eye' },
-    { value: 'raw', label: 'Bruto', icon: 'file-code' },
+    { value: 'formatted', label: 'Formatted', icon: 'eye' },
+    { value: 'raw', label: 'Raw', icon: 'file-code' },
   ];
-  if (editable) options.push({ value: 'edit', label: 'Editar', icon: 'edit' });
+  if (editable) options.push({ value: 'edit', label: 'Edit', icon: 'edit' });
   const control = segmented(options, mode, (v) => set(v));
   function set(v) {
     mode = v;
@@ -410,16 +410,16 @@ async function notebookView(body, path, ctx) {
   const save = debounce(async () => {
     if (text === savedText || !approved()) return;
     const err = validate();
-    if (err) { paintStatus('JSON inválido: não salvo', true); status.title = err; return; }
+    if (err) { paintStatus('Invalid JSON: not saved', true); status.title = err; return; }
     if (saving) { await saving; if (text === savedText) return; }
     const sending = text;
-    paintStatus('Salvando…');
+    paintStatus('Saving…');
     saving = api.ipynb.write(path, sending).then(() => {
       savedText = sending;
       stale = true;
-      paintStatus(text === savedText ? 'Salvo' : '');
+      paintStatus(text === savedText ? 'Saved' : '');
       status.title = '';
-    }).catch((e) => { paintStatus('Erro ao salvar', true); toast(e.message, { kind: 'error' }); })
+    }).catch((e) => { paintStatus('Error saving', true); toast(e.message, { kind: 'error' }); })
       .finally(() => { saving = null; });
     await saving;
   }, 800);
@@ -429,7 +429,7 @@ async function notebookView(body, path, ctx) {
       const rel = await api.ipynb.copyName(path);
       await api.ipynb.write(rel, text);
       setFileMeta(rel, { ipynbEdit: true });
-      toast(`Cópia criada: ${baseName(rel)}`, { kind: 'success' });
+      toast(`Copy created: ${baseName(rel)}`, { kind: 'success' });
       openFile(rel);
     } catch (err) { toast(err.message, { kind: 'error' }); }
   }
@@ -441,16 +441,16 @@ async function notebookView(body, path, ctx) {
       let done = false;
       const finish = (v) => { if (!done) { done = true; approval = null; resolve(v); } };
       const m = modal({
-        title: 'Editar este notebook?',
+        title: 'Edit this notebook?',
         width: 460,
         body: [
-          h('p', null, 'O Lumen salva o JSON do .ipynb automaticamente enquanto você edita, e só grava se o JSON for válido.'),
-          h('p', { class: 'muted', style: { marginTop: '10px' } }, 'Antes da primeira gravação, uma cópia do original é guardada nas cópias de segurança do Lumen.'),
+          h('p', null, 'Lumen saves the .ipynb JSON automatically as you edit, and only writes if the JSON is valid.'),
+          h('p', { class: 'muted', style: { marginTop: '10px' } }, 'Before the first save, a backup of the original is saved in Lumen backups.'),
         ],
         footer: [
-          h('button', { class: 'btn', onClick: () => { finish(false); m.close(); } }, 'Cancelar'),
-          h('button', { class: 'btn', onClick: async () => { m.close(); finish(false); await editCopy(); } }, 'Editar uma cópia'),
-          h('button', { class: 'btn primary', onClick: () => { setFileMeta(path, { ipynbEdit: true }); finish(true); m.close(); } }, 'Editar o original'),
+          h('button', { class: 'btn', onClick: () => { finish(false); m.close(); } }, 'Cancel'),
+          h('button', { class: 'btn', onClick: async () => { m.close(); finish(false); await editCopy(); } }, 'Edit a copy'),
+          h('button', { class: 'btn primary', onClick: () => { setFileMeta(path, { ipynbEdit: true }); finish(true); m.close(); } }, 'Edit original'),
         ],
         onClose: () => finish(false),
       });
@@ -469,7 +469,7 @@ async function notebookView(body, path, ctx) {
     stale = true;
     ctx.onDirty?.();
     const err = validate();
-    paintStatus(err ? 'JSON inválido' : 'Editando…', Boolean(err));
+    paintStatus(err ? 'Invalid JSON' : 'Editing…', Boolean(err));
     status.title = err || '';
     save();
   });
@@ -484,7 +484,7 @@ async function notebookView(body, path, ctx) {
   ctx.actions.prepend(status, control);
   if (editable) {
     paintStatus(approved() ? '' : 'Original');
-    status.title = approved() ? '' : 'Ao começar a editar, o Lumen pergunta se você quer editar o original ou uma cópia.';
+    status.title = approved() ? '' : 'When you start editing, Lumen asks whether you want to edit the original or a copy.';
   }
   ctx.toggleEdit = () => { if (editable) set(mode === 'edit' ? 'formatted' : 'edit'); };
   paint();
@@ -510,12 +510,12 @@ async function typstView(body, path, ctx) {
     const res = await api.vault.readText(path);
     if (mode !== 'source') return;
     clear(body).append(codeBlock(res.text, { plain: true }),
-      res.truncated ? h('p', { class: 'muted center' }, 'Arquivo grande: mostrando apenas o início.') : '');
+      res.truncated ? h('p', { class: 'muted center' }, 'Large file: showing only the beginning.') : '');
   }
 
   async function showPreview() {
     const my = ++seq;
-    status.textContent = 'Compilando…';
+    status.textContent = 'Compiling…';
     status.classList.remove('bad');
     let res;
     try { res = await api.typst.compile(path); } catch (err) { res = { ok: false, error: err.message }; }
@@ -523,13 +523,13 @@ async function typstView(body, path, ctx) {
     status.textContent = '';
     if (res.missing) {
       dropPdf();
-      clear(body).append(emptyState('alert', 'Typst não encontrado', 'Para pré-visualizar arquivos .typ, instale o compilador do Typst (por exemplo, "brew install typst" no Terminal) e abra o arquivo de novo.',
-        h('button', { class: 'btn', onClick: () => set('source') }, 'Ver o código-fonte')));
+      clear(body).append(emptyState('alert', 'Typst not found', 'To preview .typ files, install the Typst compiler (e.g., "brew install typst" in Terminal) and reopen the file.',
+        h('button', { class: 'btn', onClick: () => set('source') }, 'View source code')));
       return;
     }
     if (!res.ok) {
       // Com um PDF já aberto, mantém a última versão boa e só avisa na barra.
-      if (ctx.pdf) { status.textContent = 'Erro ao compilar'; status.classList.add('bad'); status.title = res.error; return; }
+      if (ctx.pdf) { status.textContent = 'Compilation error'; status.classList.add('bad'); status.title = res.error; return; }
       await showError(res);
       return;
     }
@@ -547,31 +547,31 @@ async function typstView(body, path, ctx) {
     dropPdf();
     const p = res.problem || {};
     const text = {
-      outdated: [`Este arquivo precisa do Typst ${p.need} ou mais novo`, `Você tem o Typst ${p.current}. Algum pacote importado pelo arquivo exige uma versão mais nova do compilador.`],
-      network: ['Não foi possível baixar um pacote do Typst', 'Os pacotes (#import "@preview/…") são baixados na primeira compilação. Verifique a conexão e tente de novo.'],
-      package: ['Pacote do Typst não encontrado', 'Confira o nome e a versão do pacote no #import.'],
-      file: ['Um arquivo usado pelo documento não foi encontrado', 'Confira os caminhos de #import, #include e imagens. Caminhos que começam com "/" partem da pasta de estudo.'],
-      font: ['Fonte não encontrada', 'Instale a fonte usada no documento ou troque-a no #set text(font: …).'],
-    }[p.kind] || ['O Typst não conseguiu compilar este arquivo', 'Corrija o erro abaixo no seu editor; o Lumen recompila sozinho quando o arquivo é salvo.'];
+      outdated: [`This file requires Typst ${p.need} or newer`, `You have Typst ${p.current}. A package imported by this file requires a newer compiler version.`],
+      network: ['Could not download a Typst package', 'Packages (#import "@preview/…") are downloaded on the first compilation. Check your connection and try again.'],
+      package: ['Typst package not found', 'Check the package name and version in #import.'],
+      file: ['A file used by the document was not found', 'Check the paths in #import, #include, and images. Paths starting with "/" resolve from the study folder.'],
+      font: ['Font not found', 'Install the font used in the document or change it in #set text(font: …).'],
+    }[p.kind] || ['Typst could not compile this file', 'Fix the error below in your editor; Lumen recompiles automatically when the file is saved.'];
     const actions = h('div', { class: 'row' });
-    const retry = h('button', { class: 'btn', onClick: () => set('preview') }, ico('refresh', 14), 'Tentar de novo');
+    const retry = h('button', { class: 'btn', onClick: () => set('preview') }, ico('refresh', 14), 'Try again');
     if (p.kind === 'outdated' && res.canUpgrade) {
-      const up = h('button', { class: 'btn primary' }, 'Atualizar o Typst');
+      const up = h('button', { class: 'btn primary' }, 'Update Typst');
       up.addEventListener('click', async () => {
         up.disabled = true; retry.disabled = true;
-        up.textContent = 'Atualizando… (pode levar alguns minutos)';
+        up.textContent = 'Updating… (may take a few minutes)';
         try {
           const r = await api.typst.upgrade();
-          toast(r.after && r.after !== r.before ? `Typst atualizado para ${r.after}` : 'O Typst já está na versão mais nova disponível', { kind: 'success' });
+          toast(r.after && r.after !== r.before ? `Typst updated to ${r.after}` : 'Typst is already on the latest available version', { kind: 'success' });
           set('preview');
         } catch (err) {
           toast(err.message, { kind: 'error' });
-          up.disabled = false; retry.disabled = false; up.textContent = 'Atualizar o Typst';
+          up.disabled = false; retry.disabled = false; up.textContent = 'Update Typst';
         }
       });
       actions.append(up);
     } else if (p.kind === 'outdated') {
-      actions.append(h('span', { class: 'muted small' }, 'Atualize o Typst pelo mesmo meio em que ele foi instalado.'));
+      actions.append(h('span', { class: 'muted small' }, 'Update Typst using the same method you used to install it.'));
     }
     actions.append(retry);
     let src = null;
@@ -582,13 +582,13 @@ async function typstView(body, path, ctx) {
       h('p', { class: 'muted' }, text[1]),
       actions,
       h('details', { open: p.kind === 'syntax' || p.kind === 'file' || p.kind === 'other' || !p.kind },
-        h('summary', null, 'Mensagem do Typst'), h('pre', null, res.error))),
-      src ? h('div', { class: 'typst-src' }, h('p', { class: 'muted small' }, 'Código-fonte'), codeBlock(src.text, { plain: true })) : '');
+        h('summary', null, 'Typst message'), h('pre', null, res.error))),
+      src ? h('div', { class: 'typst-src' }, h('p', { class: 'muted small' }, 'Source code'), codeBlock(src.text, { plain: true })) : '');
   }
 
   const control = segmented([
-    { value: 'preview', label: 'Pré-visualização', icon: 'eye' },
-    { value: 'source', label: 'Fonte', icon: 'file-code' },
+    { value: 'preview', label: 'Preview', icon: 'eye' },
+    { value: 'source', label: 'Source', icon: 'file-code' },
   ], mode, (v) => set(v));
   function set(v) {
     mode = v;
@@ -607,16 +607,16 @@ async function typstView(body, path, ctx) {
 }
 
 function externalView(body, path, kind) {
-  const label = { office: 'Documento do Office/iWork', archive: 'Arquivo comprimido' }[kind] || 'Este tipo de arquivo';
-  body.append(emptyState(kindOf(baseName(path)).icon, baseName(path), `${label} não tem pré-visualização no Lumen.`,
+  const label = { office: 'Office/iWork document', archive: 'Compressed archive' }[kind] || 'This file type';
+  body.append(emptyState(kindOf(baseName(path)).icon, baseName(path), `${label} cannot be previewed in Lumen.`,
     h('div', { class: 'row center' },
-      h('button', { class: 'btn primary', onClick: () => api.shell.open(path) }, 'Abrir no app padrão'),
-      h('button', { class: 'btn', onClick: () => api.shell.reveal(path) }, 'Mostrar no Finder'))));
+      h('button', { class: 'btn primary', onClick: () => api.shell.open(path) }, 'Open in default app'),
+      h('button', { class: 'btn', onClick: () => api.shell.reveal(path) }, 'Reveal in Finder'))));
 }
 
 // ---------- Inspetor ----------
 function stars(value, onChange) {
-  const el = h('div', { class: 'stars', role: 'radiogroup', 'aria-label': 'Confiança' });
+  const el = h('div', { class: 'stars', role: 'radiogroup', 'aria-label': 'Confidence' });
   const render = (v) => {
     clear(el);
     for (let i = 1; i <= 5; i++) {
@@ -624,7 +624,7 @@ function stars(value, onChange) {
         class: i <= v ? 'on' : '',
         role: 'radio',
         'aria-checked': String(i === v),
-        'aria-label': `${i} de 5`,
+        'aria-label': `${i} of 5`,
         onClick: () => { const next = i === v ? 0 : i; render(next); onChange(next); },
       }, ico(i <= v ? 'star-filled' : 'star', 16)));
     }
@@ -666,40 +666,40 @@ function renderInspector(root, path, kind, info, ctx) {
   const synced = noteHasSyncedCards(path);
 
   if (hasFeature('studyStatus')) {
-    root.append(section('Estudo',
-      h('div', { class: 'insp-field' }, h('span', { class: 'muted' }, 'Estado'),
+    root.append(section('Study',
+      h('div', { class: 'insp-field' }, h('span', { class: 'muted' }, 'Status'),
         segmented(STATUS, meta.status || 'none', (v) => setFileMeta(path, { status: v }))),
-      h('div', { class: 'insp-field' }, h('span', { class: 'muted' }, 'Confiança'),
+      h('div', { class: 'insp-field' }, h('span', { class: 'muted' }, 'Confidence'),
         stars(meta.confidence, (v) => setFileMeta(path, { confidence: v }))),
       h('dl', { class: 'insp-list' },
-        h('dt', null, 'Tempo de estudo'), h('dd', null, meta.seconds ? formatDuration(meta.seconds) : '—'),
+        h('dt', null, 'Study time'), h('dd', null, meta.seconds ? formatDuration(meta.seconds) : '—'),
         sid && h('dt', null, mode.itemLabel), sid && h('dd', null, `${mode.useSubjectEmoji ? `${subject(sid).emoji} ` : ''}${subject(sid).name}`),
-        info && h('dt', null, 'Tamanho'), info && h('dd', null, formatBytes(info.size)),
-        info && h('dt', null, 'Modificado'), info && h('dd', null, relativeTime(info.mtime)))));
+        info && h('dt', null, 'Size'), info && h('dd', null, formatBytes(info.size)),
+        info && h('dt', null, 'Modified'), info && h('dd', null, relativeTime(info.mtime)))));
   } else {
-    root.append(section('Detalhes',
+    root.append(section('Details',
       h('dl', { class: 'insp-list' },
         sid && h('dt', null, mode.itemLabel), sid && h('dd', null, subject(sid).name),
-        info && h('dt', null, 'Tamanho'), info && h('dd', null, formatBytes(info.size)),
-        info && h('dt', null, 'Modificado'), info && h('dd', null, relativeTime(info.mtime)))));
+        info && h('dt', null, 'Size'), info && h('dd', null, formatBytes(info.size)),
+        info && h('dt', null, 'Modified'), info && h('dd', null, relativeTime(info.mtime)))));
   }
 
   const cardBits = [];
   if (hasFeature('review')) {
     if (cards.length) {
-      cardBits.push(h('p', null, h('strong', null, cards.length), ` ${cards.length === 1 ? 'cartão' : 'cartões'}`, due ? ` · ${due} para revisar` : ''));
-      cardBits.push(h('button', { class: 'btn small', onClick: () => openView('review', { source: path, cram: due === 0 }) }, ico('play', 12), due ? 'Revisar agora' : 'Praticar'));
+      cardBits.push(h('p', null, h('strong', null, cards.length), ` ${cards.length === 1 ? 'card' : 'cards'}`, due ? ` · ${due} to review` : ''));
+      cardBits.push(h('button', { class: 'btn small', onClick: () => openView('review', { source: path, cram: due === 0 }) }, ico('play', 12), due ? 'Review now' : 'Practice'));
     }
     if (detected && !synced) {
-      cardBits.push(h('p', { class: 'muted' }, `${detected} ${detected === 1 ? 'cartão detectado' : 'cartões detectados'} nesta nota.`));
+      cardBits.push(h('p', { class: 'muted' }, `${detected} ${detected === 1 ? 'card detected' : 'cards detected'} in this note.`));
       cardBits.push(h('button', { class: 'btn small', onClick: () => {
         const r = syncNoteCards(path, parseCards(ctx.text));
-        toast(`${r.added} flashcards importados e sincronizados com a nota`, { kind: 'success' });
-      } }, ico('refresh', 12), 'Importar e sincronizar'));
+        toast(`${r.added} flashcards imported and synced with the note`, { kind: 'success' });
+      } }, ico('refresh', 12), 'Import and sync'));
     } else if (synced) {
-      cardBits.push(h('p', { class: 'muted small' }, 'Sincronizado com a nota: editar a nota atualiza os cartões.'));
+      cardBits.push(h('p', { class: 'muted small' }, 'Synced with the note: editing the note updates the cards.'));
     }
-    if ((cardBits.length || quizzes.length) && !studyKind(path)) root.append(section('Flashcards e quizzes', h('div', { class: 'insp-actions' }, cardBits),
+    if ((cardBits.length || quizzes.length) && !studyKind(path)) root.append(section('Flashcards and quizzes', h('div', { class: 'insp-actions' }, cardBits),
       quizzes.length > 0 && h('div', { class: 'insp-links' }, quizzes.map((q) =>
         h('button', { class: 'link-row', onClick: () => openView('quiz-run', { id: q.id }) }, ico('quiz', 13), h('span', null, q.title))))));
   }
@@ -707,7 +707,7 @@ function renderInspector(root, path, kind, info, ctx) {
   if (ctx.pdf) root.append(...ctx.pdf.inspectorSections(section));
 
   if (kind === 'docx' && ctx.docOutline?.length) {
-    root.append(section('Índice', h('div', { class: 'outline' }, ctx.docOutline.map((o) =>
+    root.append(section('Outline', h('div', { class: 'outline' }, ctx.docOutline.map((o) =>
       h('button', { class: 'outline-item', style: { paddingLeft: `${(o.level - 1) * 12 + 6}px` }, onClick: () => ctx.scrollToHeading?.(o.el) }, o.text)))));
   }
 
@@ -715,12 +715,12 @@ function renderInspector(root, path, kind, info, ctx) {
     const fmtDate = (d) => {
       if (!d) return '';
       const dt = new Date(d);
-      return Number.isNaN(dt.getTime()) ? '' : dt.toLocaleDateString('pt-BR');
+      return Number.isNaN(dt.getTime()) ? '' : dt.toLocaleDateString('en-US');
     };
-    root.append(section('Comentários', h('div', { class: 'docx-comments' }, ctx.docComments.map((c) =>
+    root.append(section('Comments', h('div', { class: 'docx-comments' }, ctx.docComments.map((c) =>
       h('button', { type: 'button', class: 'docx-comment-item', onClick: () => c.scrollTo?.() },
         h('div', { class: 'docx-comment-meta' },
-          h('strong', null, c.author || 'Comentário'),
+          h('strong', null, c.author || 'Comment'),
           c.date ? h('span', { class: 'muted' }, fmtDate(c.date)) : ''),
         h('div', { class: 'docx-comment-text' }, c.text))))));
   }
@@ -733,15 +733,15 @@ function renderInspector(root, path, kind, info, ctx) {
   if (kind === 'markdown' && ctx.text != null) {
     const outline = outlineOf(ctx.text);
     if (outline.length) {
-      root.append(section('Índice', h('div', { class: 'outline' }, outline.map((o) =>
+      root.append(section('Outline', h('div', { class: 'outline' }, outline.map((o) =>
         h('button', { class: 'outline-item', style: { paddingLeft: `${(o.level - 1) * 12 + 6}px` }, onClick: () => ctx.scrollToHeading?.(o.id) }, o.text)))));
     }
     if (!isExternalPath(path)) {
-      const back = h('div', { class: 'insp-links' }, h('p', { class: 'muted small' }, 'Procurando…'));
-      root.append(section('Referido em', back));
+      const back = h('div', { class: 'insp-links' }, h('p', { class: 'muted small' }, 'Searching…'));
+      root.append(section('Referenced in', back));
       api.vault.backlinks(path).then((links) => {
         clear(back);
-        if (!links.length) back.append(h('p', { class: 'muted small' }, 'Nenhuma nota liga a esta.'));
+        if (!links.length) back.append(h('p', { class: 'muted small' }, 'No notes link to this one.'));
         for (const l of links) back.append(h('button', { class: 'link-row', title: l, onClick: () => openFile(l) }, ico('link', 13), h('span', null, stripExt(baseName(l)))));
       }).catch(() => clear(back));
     }
@@ -800,7 +800,7 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
   const name = baseName(path);
   const { kind } = kindOf(name);
   const ctx = { cleanup: [], text: null, actions: null, onText: () => {}, onDirty: () => pinTab(path), pdf: null, findBar: null, findProvider: null };
-  const parts = isExternalPath(path) ? [baseName(dirName(path)) || 'Arquivo externo', name] : path.split('/');
+  const parts = isExternalPath(path) ? [baseName(dirName(path)) || 'External file', name] : path.split('/');
   const crumbs = h('div', { class: 'crumbs' }, parts.map((p, i) => [
     i > 0 && ico('chevron-right', 11, 'crumb-sep'),
     h('span', { class: i === parts.length - 1 ? 'crumb current' : 'crumb' }, !isExternalPath(path) && i === 0 && parts.length > 1 ? subject(p).name : p),
@@ -809,17 +809,17 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
     type: 'button',
     class: 'icon-btn area-select-btn',
     'aria-pressed': 'false',
-    title: 'Selecionar área com o cursor para a IA (⌥⌘S)',
-    'aria-label': 'Selecionar área para a IA',
+    title: 'Select area with cursor for AI (⌥⌘S)',
+    'aria-label': 'Select area for AI',
   }, ico('area-select', 15));
-  const starBtn = h('button', { class: 'icon-btn', 'aria-label': 'Favorito', title: 'Marcar como favorito' });
+  const starBtn = h('button', { class: 'icon-btn', 'aria-label': 'Favorite', title: 'Mark as favorite' });
   const paintStar = () => { clear(starBtn).append(ico(fileMeta(path).starred ? 'star-filled' : 'star', 15)); starBtn.classList.toggle('on', Boolean(fileMeta(path).starred)); };
   starBtn.addEventListener('click', () => { setFileMeta(path, { starred: !fileMeta(path).starred }); paintStar(); });
   paintStar();
   ctx.actions = h('div', { class: 'file-actions' }, areaBtn, starBtn,
-    h('button', { class: 'icon-btn', title: 'Abrir no app padrão', 'aria-label': 'Abrir no app padrão', onClick: () => api.shell.open(path) }, ico('external', 15)),
-    opts.onSplit && h('button', { class: 'icon-btn split-btn', title: 'Abrir ao lado (⇧⌘\\)', 'aria-label': 'Abrir ao lado', onClick: opts.onSplit }, ico('columns', 15)),
-    opts.onClosePane && h('button', { class: 'icon-btn', title: 'Fechar painel (⇧⌘\\)', 'aria-label': 'Fechar painel ao lado', onClick: opts.onClosePane }, ico('x', 15)));
+    h('button', { class: 'icon-btn', title: 'Open in default app', 'aria-label': 'Open in default app', onClick: () => api.shell.open(path) }, ico('external', 15)),
+    opts.onSplit && h('button', { class: 'icon-btn split-btn', title: 'Open to the side (⇧⌘\\)', 'aria-label': 'Open to the side', onClick: opts.onSplit }, ico('columns', 15)),
+    opts.onClosePane && h('button', { class: 'icon-btn', title: 'Close pane (⇧⌘\\)', 'aria-label': 'Close side pane', onClick: opts.onClosePane }, ico('x', 15)));
   const body = h('div', { class: 'file-body' });
   const stage = h('div', { class: 'file-stage' }, body);
   const view = h('div', { class: 'file-view' }, h('div', { class: 'file-bar' }, crumbs, ctx.actions), stage);
@@ -911,8 +911,8 @@ export function renderFile(container, path, inspectorRoot, opts = {}) {
       }
     } catch (err) {
       body.classList.remove('flush');
-      clear(body).append(emptyState('alert', 'Não foi possível abrir', err.message,
-        h('button', { class: 'btn', onClick: () => api.shell.reveal(path) }, 'Mostrar no Finder')));
+      clear(body).append(emptyState('alert', 'Could not open', err.message,
+        h('button', { class: 'btn', onClick: () => api.shell.reveal(path) }, 'Reveal in Finder')));
     }
     paintInspector();
   })();

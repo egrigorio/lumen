@@ -50,7 +50,7 @@ function save(entry) {
   if (!entry.data.messages.length) return; // conversa vazia não vai para o histórico
   let fn = savers.get(entry.data.id);
   if (!fn) {
-    fn = debounce(() => api.chats.save(entry.data).catch((err) => toast(`Não foi possível salvar a conversa: ${err.message}`, { kind: 'error' })), 400);
+    fn = debounce(() => api.chats.save(entry.data).catch((err) => toast(`Could not save conversation: ${err.message}`, { kind: 'error' })), 400);
     savers.set(entry.data.id, fn);
   }
   fn();
@@ -69,7 +69,7 @@ function mount(data) {
     emptyView: (args) => emptyView?.(args),
     onRecord: (msg) => {
       data.messages.push(msg);
-      if (msg.role === 'user' && (!data.title || data.title === 'Nova conversa')) data.title = chatTitle(msg.text || 'Imagem anexada');
+      if (msg.role === 'user' && (!data.title || data.title === 'New conversation' || data.title === 'Nova conversa')) data.title = chatTitle(msg.text || 'Attached image');
       data.updatedAt = Date.now();
       save(entry);
     },
@@ -101,7 +101,7 @@ export function newConversation() {
   const cur = activeConversation();
   if (cur && !cur.data.messages.length) { emit(); return cur; }
   const now = Date.now();
-  const entry = mount({ id: uid(), spaceId: activeSpace()?.id || null, title: 'Nova conversa', createdAt: now, updatedAt: now, sessionId: null, context: { files: [], folders: [] }, messages: [] });
+  const entry = mount({ id: uid(), spaceId: activeSpace()?.id || null, title: 'New conversation', createdAt: now, updatedAt: now, sessionId: null, context: { files: [], folders: [] }, messages: [] });
   activeId = entry.data.id;
   emit();
   return entry;
@@ -110,7 +110,7 @@ export function newConversation() {
 export async function openConversation(id) {
   if (!live.has(id)) {
     const data = await api.chats.get(id);
-    if (!data) { toast('Esta conversa não existe mais.', { kind: 'error' }); await loadConversations(); return null; }
+    if (!data) { toast('This conversation no longer exists.', { kind: 'error' }); await loadConversations(); return null; }
     data.messages ||= [];
     data.context ||= { files: [], folders: [] };
     mount(data);

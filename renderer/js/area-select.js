@@ -79,10 +79,10 @@ export function extractTextareaLines(textarea, viewportRect) {
     mirror.remove();
   }
   if (!to || from > to) return null;
-  const label = from === to ? `Linha ${from}` : `Linhas ${from}–${to}`;
+  const label = from === to ? `Line ${from}` : `Lines ${from}–${to}`;
   return {
     label,
-    scopeDetail: `${label} do editor`,
+    scopeDetail: `${label} in editor`,
     text: lines.slice(from - 1, to).join('\n'),
     zone: { kind: 'lines', from, to },
   };
@@ -105,7 +105,7 @@ function extractCodeView(codeView, viewportRect) {
   if (!to || from > to) return null;
   const code = codeView.querySelector('.code-text code, .code-text');
   const lines = (code?.textContent || '').replace(/\r\n?/g, '\n').split('\n');
-  const label = from === to ? `Linha ${from}` : `Linhas ${from}–${to}`;
+  const label = from === to ? `Line ${from}` : `Lines ${from}–${to}`;
   return {
     label,
     scopeDetail: label,
@@ -192,15 +192,15 @@ function defaultExtract(body, kind, viewportRect) {
   }
 
   if (kind === 'image') {
-    return { label: 'Recorte da imagem', scopeDetail: 'Recorte visual da imagem', text: '', zone: { kind: 'visual' } };
+    return { label: 'Image crop', scopeDetail: 'Visual crop of the image', text: '', zone: { kind: 'visual' } };
   }
   if (kind === 'video') {
     const v = body.querySelector('video');
     const t = v && Number.isFinite(v.currentTime) && v.currentTime > 0 ? ` (${formatClock(v.currentTime)})` : '';
-    return { label: `Quadro do vídeo${t}`, scopeDetail: `Quadro do vídeo${t}`, text: '', zone: { kind: 'visual', time: v?.currentTime || 0 } };
+    return { label: `Video frame${t}`, scopeDetail: `Video frame${t}`, text: '', zone: { kind: 'visual', time: v?.currentTime || 0 } };
   }
   if (kind === 'audio') {
-    return { label: 'Área selecionada', scopeDetail: 'Área da vista de áudio', text: extractDomTextInRect(body, viewportRect), zone: { kind: 'visual' } };
+    return { label: 'Selected area', scopeDetail: 'Area of audio view', text: extractDomTextInRect(body, viewportRect), zone: { kind: 'visual' } };
   }
 
   const cells = [...body.querySelectorAll('.nb-cell')];
@@ -209,15 +209,15 @@ function defaultExtract(body, kind, viewportRect) {
     cells.forEach((c, idx) => { if (rectsIntersect(c.getBoundingClientRect(), viewportRect)) hitIdx.push(idx + 1); });
     const text = extractDomTextInRect(body, viewportRect);
     if (hitIdx.length) {
-      const label = formatRangeLabel(hitIdx, 'Célula', 'Células');
+      const label = formatRangeLabel(hitIdx, 'Cell', 'Cells');
       return { label, scopeDetail: label, text, zone: { kind: 'cells', cells: hitIdx } };
     }
   }
 
   const text = extractDomTextInRect(body, viewportRect);
   return {
-    label: text ? 'Área selecionada' : 'Recorte visual',
-    scopeDetail: text ? 'Trecho selecionado visualmente no documento' : 'Recorte visual da tela do documento',
+    label: text ? 'Selected area' : 'Visual crop',
+    scopeDetail: text ? 'Visually selected snippet in the document' : 'Visual crop of the document screen',
     text,
     zone: { kind: 'generic' },
   };
@@ -231,20 +231,20 @@ export function createAreaSelector({ stage, body, button, path, kind, ctx, onSel
   let dragSeq = 0;
   let disposed = false;
 
-  const hint = h('div', { class: 'area-hint', hidden: true }, 'Arraste sobre o documento para selecionar uma área · Esc para sair');
+  const hint = h('div', { class: 'area-hint', hidden: true }, 'Drag over the document to select an area · Esc to exit');
   const badgeLabel = h('span', { class: 'area-badge-label' });
   const badgeLock = h('button', {
     type: 'button',
     class: 'area-badge-lock',
     'aria-pressed': 'false',
-    'aria-label': 'Restringir IA a esta zona',
-    title: 'Restringir IA a esta zona',
+    'aria-label': 'Restrict AI to this area',
+    title: 'Restrict AI to this area',
   }, ico('unlock', 11));
   const badgeClose = h('button', {
     type: 'button',
     class: 'area-badge-close',
-    'aria-label': 'Limpar área selecionada',
-    title: 'Limpar seleção',
+    'aria-label': 'Clear selected area',
+    title: 'Clear selection',
   }, ico('x', 11));
   const badge = h('div', { class: 'area-badge', hidden: true }, badgeLabel, badgeLock, badgeClose);
   const box = h('div', { class: 'area-box', hidden: true }, badge);
@@ -253,24 +253,24 @@ export function createAreaSelector({ stage, body, button, path, kind, ctx, onSel
     type: 'button',
     class: 'area-bar-btn area-bar-restrict',
     'aria-pressed': 'false',
-    title: 'Restringir a atuação da IA apenas a esta zona',
-  }, ico('unlock', 13), h('span', null, 'Restringir IA a esta zona'));
+    title: 'Restrict AI actions to this area only',
+  }, ico('unlock', 13), h('span', null, 'Restrict AI to this area'));
   const askBtn = h('button', {
     type: 'button',
     class: 'area-bar-btn area-bar-ask',
-    title: 'Abrir o assistente com esta área selecionada',
-  }, ico('sparkles', 13), h('span', null, 'Perguntar'));
+    title: 'Open Assistant with this selected area',
+  }, ico('sparkles', 13), h('span', null, 'Ask'));
   const clearBtn = h('button', {
     type: 'button',
     class: 'area-bar-btn area-bar-clear',
-    'aria-label': 'Limpar área selecionada',
-    title: 'Limpar área selecionada',
+    'aria-label': 'Clear selected area',
+    title: 'Clear selected area',
   }, ico('x', 13));
   const bar = h('div', {
     class: 'area-bar',
     role: 'toolbar',
     focusgroup: 'toolbar wrap',
-    'aria-label': 'Ações da área selecionada',
+    'aria-label': 'Selected area actions',
     hidden: true,
   }, restrictBtn, h('span', { class: 'area-bar-sep', role: 'separator', 'aria-orientation': 'vertical' }), askBtn, clearBtn);
 
@@ -311,8 +311,8 @@ export function createAreaSelector({ stage, body, button, path, kind, ctx, onSel
     badgeLock.setAttribute('aria-pressed', String(restricted));
     restrictBtn.querySelector('.ico')?.replaceWith(ico(restricted ? 'lock' : 'unlock', 13));
     badgeLock.querySelector('.ico')?.replaceWith(ico(restricted ? 'lock' : 'unlock', 11));
-    badgeLock.title = restricted ? 'Remover restrição da zona' : 'Restringir IA a esta zona';
-    badgeLabel.textContent = current?.label || 'Área selecionada';
+    badgeLock.title = restricted ? 'Remove area restriction' : 'Restrict AI to this area';
+    badgeLabel.textContent = current?.label || 'Selected area';
   }
 
   function placeBar(sLeft, sTop, width, height, st) {
@@ -393,7 +393,7 @@ export function createAreaSelector({ stage, body, button, path, kind, ctx, onSel
     if (!mode && dragging) dragging = null;
     paintControls();
     reposition();
-    announce(mode ? 'Modo de seleção de área ativado. Arraste sobre o documento.' : 'Modo de seleção de área desativado.');
+    announce(mode ? 'Area selection mode enabled. Drag over the document.' : 'Area selection mode disabled.');
   }
 
   function setRestricted(on) {
@@ -405,7 +405,7 @@ export function createAreaSelector({ stage, body, button, path, kind, ctx, onSel
     paintControls();
     reposition();
     onRestrictChange?.(next, current);
-    announce(next ? 'IA restrita à zona selecionada.' : 'Restrição de zona removida.');
+    announce(next ? 'AI restricted to selected area.' : 'Area restriction removed.');
   }
 
   function clearSelection() {
@@ -417,7 +417,7 @@ export function createAreaSelector({ stage, body, button, path, kind, ctx, onSel
     paintControls();
     reposition();
     onSelect?.(null);
-    announce('Seleção de área removida.');
+    announce('Area selection cleared.');
   }
 
   async function captureVisual(viewportRect) {
@@ -486,8 +486,8 @@ export function createAreaSelector({ stage, body, button, path, kind, ctx, onSel
       path,
       kind,
       source: path,
-      label: extracted.label || 'Área selecionada',
-      scopeDetail: extracted.scopeDetail || extracted.label || 'Área selecionada',
+      label: extracted.label || 'Selected area',
+      scopeDetail: extracted.scopeDetail || extracted.label || 'Selected area',
       text: extracted.text || '',
       image,
       hasImage: Boolean(image),
@@ -498,7 +498,7 @@ export function createAreaSelector({ stage, body, button, path, kind, ctx, onSel
     paintControls();
     reposition();
     onSelect?.(current);
-    announce(`Área selecionada: ${current.label}.`);
+    announce(`Selected area: ${current.label}.`);
   }
 
   // ----- Eventos -----

@@ -30,12 +30,12 @@ class ChatStore {
   }
 
   file(id) {
-    if (!validId(id)) throw new Error('Conversa inválida.');
+    if (!validId(id)) throw new Error('Invalid conversation.');
     return path.join(this.dir, `${id}.json`);
   }
 
   assetsDir(id) {
-    if (!validId(id)) throw new Error('Conversa inválida.');
+    if (!validId(id)) throw new Error('Invalid conversation.');
     return path.join(this.dir, `${id}-assets`);
   }
 
@@ -48,7 +48,7 @@ class ChatStore {
       if (!n.endsWith('.json')) continue;
       try {
         const c = JSON.parse(await fsp.readFile(path.join(this.dir, n), 'utf8'));
-        if (validId(c.id)) out.push({ id: c.id, spaceId: c.spaceId || null, title: c.title || 'Conversa', createdAt: c.createdAt || 0, updatedAt: c.updatedAt || 0, count: (c.messages || []).length });
+        if (validId(c.id)) out.push({ id: c.id, spaceId: c.spaceId || null, title: c.title || 'Conversation', createdAt: c.createdAt || 0, updatedAt: c.updatedAt || 0, count: (c.messages || []).length });
       } catch {}
     }
     return out.sort((a, b) => b.updatedAt - a.updatedAt);
@@ -120,7 +120,7 @@ class ChatStore {
     const copy = { ...chat, messages: msgs };
     for (let i = 0; i < msgs.length && Buffer.byteLength(text, 'utf8') > this.maxBytes; i += 1) {
       if (typeof msgs[i].text === 'string' && msgs[i].text.length > 8000) {
-        msgs[i].text = `${msgs[i].text.slice(0, 8000)}\n\n[trecho antigo resumido automaticamente para salvar a conversa]`;
+        msgs[i].text = `${msgs[i].text.slice(0, 8000)}\n\n[older excerpt automatically trimmed to save conversation]`;
         text = JSON.stringify(copy);
       }
     }
@@ -132,7 +132,7 @@ class ChatStore {
   }
 
   async save(chat) {
-    if (!chat || !validId(chat.id)) throw new Error('Conversa inválida.');
+    if (!chat || !validId(chat.id)) throw new Error('Invalid conversation.');
     await fsp.mkdir(this.dir, { recursive: true });
     const prepared = await this.#externalizeImages(chat);
     const text = this.#fitWithinLimit(prepared);

@@ -67,8 +67,8 @@ function settingRow({ title, desc, badge, control, stacked = false }) {
 
 function systemSchemeLabel() {
   try {
-    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'escuro' : 'claro';
-  } catch { return 'sistema'; }
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  } catch { return 'system'; }
 }
 
 // ---------- Definição das seções ----------
@@ -82,33 +82,33 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
     {
       id: 'appearance',
       group: 0,
-      label: 'Aparência',
+      label: 'Appearance',
       icon: 'sun',
       items: [
         {
-          title: 'Tema',
-          desc: `Escolha entre claro, escuro ou acompanhar a aparência do macOS (atualmente ${systemSchemeLabel()}).`,
-          keywords: 'tema claro escuro dark mode light automatico aparencia',
+          title: 'Theme',
+          desc: `Choose light, dark, or match your system appearance (currently ${systemSchemeLabel()}).`,
+          keywords: 'theme light dark mode auto automatic appearance',
           render: () => settingRow({
-            title: 'Tema',
-            desc: `Acompanhar o sistema (atual: ${systemSchemeLabel()}) ou fixar claro/escuro.`,
+            title: 'Theme',
+            desc: `Match system (currently ${systemSchemeLabel()}) or force light/dark.`,
             control: segmented([
-              { value: 'auto', label: 'Automático' },
-              { value: 'light', label: 'Claro', icon: 'sun' },
-              { value: 'dark', label: 'Escuro', icon: 'moon' },
+              { value: 'auto', label: 'Auto' },
+              { value: 'light', label: 'Light', icon: 'sun' },
+              { value: 'dark', label: 'Dark', icon: 'moon' },
             ], s.theme || 'auto', (v) => updateSettings({ theme: v })),
           }),
         },
         {
-          title: 'Cor de destaque',
-          desc: 'Define a cor principal de botões, seleções, marcadores e controles ativos.',
-          keywords: 'cor destaque accent sistema azul roxo rosa vermelho laranja verde grafite',
+          title: 'Accent color',
+          desc: 'Sets the primary color for buttons, selections, highlights, and active controls.',
+          keywords: 'color accent system blue purple pink red orange green graphite',
           render: () => {
             const current = s.accentColor || 'blue';
             return settingRow({
-              title: 'Cor do sistema',
-              desc: 'Cor de destaque usada em botões, seleções e indicadores ativos.',
-              control: h('div', { class: 'accent-swatches', role: 'radiogroup', 'aria-label': 'Cor do sistema' },
+              title: 'Accent color',
+              desc: 'Highlight color used for buttons, selections, and active indicators.',
+              control: h('div', { class: 'accent-swatches', role: 'radiogroup', 'aria-label': 'Accent color' },
                 ACCENT_PRESETS.map((preset) => h('button', {
                   type: 'button',
                   class: `accent-swatch ${current === preset.id ? 'on' : ''}`,
@@ -123,12 +123,12 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
           },
         },
         {
-          title: 'Tamanho da fonte da interface',
-          desc: 'Ajusta o tamanho do texto nos menus, barra lateral e diálogos.',
-          keywords: 'tamanho fonte texto letra interface pequena grande',
+          title: 'Interface font size',
+          desc: 'Adjusts text size in menus, sidebar, and dialogs.',
+          keywords: 'font size text interface ui small large',
           render: () => settingRow({
-            title: 'Tamanho da fonte',
-            desc: 'Ajusta a escala de texto da interface e da barra lateral.',
+            title: 'Font size',
+            desc: 'Adjusts text scale across the interface and sidebar.',
             control: segmented(
               FONT_SIZE_PRESETS.map((f) => ({ value: f.id, label: f.label })),
               s.fontSize || 'default',
@@ -137,12 +137,12 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
           }),
         },
         {
-          title: 'Tamanho da leitura',
-          desc: 'Controla o tamanho do texto em notas Markdown e no editor.',
-          keywords: 'leitura markdown notas editor fonte texto tamanho',
+          title: 'Reading size',
+          desc: 'Controls text size in Markdown notes and the editor.',
+          keywords: 'reading markdown notes editor font text size',
           render: () => settingRow({
-            title: 'Tamanho da leitura',
-            desc: 'Tamanho base do texto nas notas Markdown e no editor.',
+            title: 'Reading size',
+            desc: 'Base text size in Markdown notes and the editor.',
             control: segmented(
               READING_SIZE_PRESETS.map((f) => ({ value: f.id, label: f.label })),
               s.readingFontSize || 'default',
@@ -151,12 +151,12 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
           }),
         },
         {
-          title: 'Zoom da janela',
-          desc: fmtShortcut('Aproxima ou afasta toda a janela (atalhos ⌘+, ⌘− e ⌘0).'),
-          keywords: 'zoom escala janela aumentar diminuir tamanho real',
+          title: 'Window zoom',
+          desc: fmtShortcut('Zoom the entire window in or out (shortcuts ⌘+, ⌘−, and ⌘0).'),
+          keywords: 'zoom scale window enlarge shrink actual size',
           render: () => settingRow({
-            title: 'Zoom da interface',
-            desc: fmtShortcut('Aplica zoom em toda a janela (atalhos ⌘+, ⌘− e ⌘0).'),
+            title: 'Interface zoom',
+            desc: fmtShortcut('Zoom the entire window (shortcuts ⌘+, ⌘−, and ⌘0).'),
             control: h('div', { class: 'row' },
               h('button', { type: 'button', class: 'btn small', onClick: () => api.zoomUI('out') }, ico('minus', 12)),
               h('button', { type: 'button', class: 'btn small', onClick: () => api.zoomUI('reset') }, '100%'),
@@ -168,94 +168,94 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
     {
       id: 'interface',
       group: 0,
-      label: 'Interface e vistas',
+      label: 'Interface & views',
       icon: 'layers',
       items: [
         {
-          title: 'Sequência (streak) e XP no rodapé',
-          desc: 'Mostra a chama de dias seguidos, o nível e a barra de meta diária na barra lateral.',
-          keywords: 'streak sequencia xp nivel progresso rodape barra lateral gamificacao vista',
+          title: 'Streak & XP in footer',
+          desc: 'Shows the streak flame, level, and daily goal bar in the sidebar.',
+          keywords: 'streak xp level progress footer sidebar gamification view',
           render: () => settingRow({
-            title: 'Sequência (streak) e XP',
-            badge: !inStudy ? 'Modo Estudo' : '',
-            desc: 'Mostra os dias seguidos, nível e barra de progresso no rodapé da barra lateral.',
+            title: 'Streak & XP',
+            badge: !inStudy ? 'Study Mode' : '',
+            desc: 'Shows streak days, level, and progress bar in the sidebar footer.',
             control: switchControl({
               checked: isViewEnabled('streak'),
-              label: 'Mostrar sequência e XP no rodapé',
+              label: 'Show streak and XP in footer',
               onChange: (v) => updateViewSetting('streak', v),
             }),
           }),
         },
         {
-          title: 'Seção Revisão na barra lateral',
-          desc: 'Exibe os conjuntos de Flashcards e Quizzes diretamente na barra lateral.',
-          keywords: 'revisao flashcards quizzes barra lateral vista ocultar mostrar',
+          title: 'Review section in sidebar',
+          desc: 'Displays Flashcards and Quizzes directly in the sidebar.',
+          keywords: 'review flashcards quizzes sidebar view hide show',
           render: () => settingRow({
-            title: 'Seção Revisão na barra lateral',
-            badge: !hasFeature('review') ? 'Modo Estudo' : '',
-            desc: 'Mostra os atalhos de Flashcards e Quizzes acima das pastas.',
+            title: 'Review section in sidebar',
+            badge: !hasFeature('review') ? 'Study Mode' : '',
+            desc: 'Shows Flashcards and Quizzes shortcuts above folders.',
             control: switchControl({
               checked: isViewEnabled('review'),
-              label: 'Mostrar seção Revisão na barra lateral',
+              label: 'Show Review section in sidebar',
               onChange: (v) => updateViewSetting('review', v),
             }),
           }),
         },
         {
-          title: 'Temporizador de foco (Pomodoro)',
-          desc: 'Exibe o chip do temporizador de foco na barra de ferramentas superior.',
-          keywords: 'pomodoro foco temporizador timer relogio barra ferramentas vista',
+          title: 'Focus timer (Pomodoro)',
+          desc: 'Shows the focus timer chip in the top toolbar.',
+          keywords: 'pomodoro focus timer clock toolbar view',
           render: () => settingRow({
-            title: 'Temporizador de foco (Pomodoro)',
-            desc: 'Exibe o botão do temporizador na barra superior para sessões cronometradas.',
+            title: 'Focus timer (Pomodoro)',
+            desc: 'Shows the timer button in the top bar for timed study sessions.',
             control: switchControl({
               checked: isViewEnabled('focusTimer'),
-              label: 'Mostrar temporizador de foco',
+              label: 'Show focus timer',
               onChange: (v) => updateViewSetting('focusTimer', v),
             }),
           }),
         },
         {
-          title: 'Status de estudo na árvore',
-          desc: 'Mostra o ícone de concluído ao lado dos materiais finalizados.',
-          keywords: 'status concluido check arvore arquivos estudo vista',
+          title: 'Study status in file tree',
+          desc: 'Shows a completed indicator next to mastered materials.',
+          keywords: 'status completed check tree files study view',
           render: () => settingRow({
-            title: 'Status de estudo na árvore',
-            badge: !hasFeature('studyStatus') ? 'Modo Estudo' : '',
-            desc: 'Mostra o marcador de concluído ao lado dos arquivos na barra lateral.',
+            title: 'Study status in file tree',
+            badge: !hasFeature('studyStatus') ? 'Study Mode' : '',
+            desc: 'Shows the completion badge next to files in the sidebar.',
             control: switchControl({
               checked: isViewEnabled('studyStatus'),
-              label: 'Mostrar status de estudo na árvore',
+              label: 'Show study status in file tree',
               onChange: (v) => updateViewSetting('studyStatus', v),
             }),
           }),
         },
         {
-          title: 'Emojis nas cadeiras',
-          desc: 'Exibe os emojis personalizados das cadeiras na árvore de arquivos.',
-          keywords: 'emoji icone cadeiras pastas barra lateral',
+          title: 'Course emojis',
+          desc: 'Shows custom course emojis in the file tree.',
+          keywords: 'emoji icon courses folders sidebar',
           render: () => settingRow({
-            title: 'Emojis nas cadeiras',
-            badge: !mode.useSubjectEmoji ? 'Modo Estudo' : '',
-            desc: 'Exibe o emoji de cada cadeira na barra lateral em vez do ícone de pasta.',
+            title: 'Course emojis',
+            badge: !mode.useSubjectEmoji ? 'Study Mode' : '',
+            desc: 'Displays each course emoji in the sidebar instead of a folder icon.',
             control: switchControl({
               checked: isViewEnabled('subjectEmojis'),
-              label: 'Mostrar emojis nas cadeiras',
+              label: 'Show course emojis',
               onChange: (v) => updateViewSetting('subjectEmojis', v),
             }),
           }),
         },
         {
-          title: 'Notificações de conquista',
-          desc: 'Mostra avisos ao cumprir a meta diária, subir de nível ou desbloquear conquistas.',
-          keywords: 'notificacoes toast conquista meta diaria nivel celebracao',
+          title: 'Achievement notifications',
+          desc: 'Shows alerts when you reach your daily goal, level up, or unlock achievements.',
+          keywords: 'notifications toast achievement daily goal level celebration',
           render: () => settingRow({
-            title: 'Notificações de conquista',
-            badge: !inStudy ? 'Modo Estudo' : '',
-            desc: 'Exibe avisos ao bater a meta diária, subir de nível ou ganhar conquistas.',
+            title: 'Achievement notifications',
+            badge: !inStudy ? 'Study Mode' : '',
+            desc: 'Shows alerts when hitting your daily goal, leveling up, or unlocking achievements.',
             control: switchControl({
               checked: isViewEnabled('celebrations'),
-              label: 'Mostrar notificações de conquista',
+              label: 'Show achievement notifications',
               onChange: (v) => updateViewSetting('celebrations', v),
             }),
           }),
@@ -265,17 +265,17 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
     {
       id: 'study',
       group: 1,
-      label: 'Estudo e foco',
+      label: 'Study & focus',
       icon: 'target',
       items: [
         {
-          title: 'Meta diária de XP',
-          desc: 'Uma revisão vale até 10 XP, um acerto no quiz 12 XP e cada minuto de estudo 1 XP.',
-          keywords: 'meta diaria xp objetivo pontos estudo',
+          title: 'Daily XP goal',
+          desc: 'A card review earns up to 10 XP, a correct quiz answer 12 XP, and each study minute 1 XP.',
+          keywords: 'daily goal xp target points study',
           render: () => settingRow({
-            title: 'Meta diária',
-            badge: !inStudy ? 'Modo Estudo' : '',
-            desc: 'Revisão vale até 10 XP, acerto no quiz 12 XP e cada minuto de estudo 1 XP.',
+            title: 'Daily goal',
+            badge: !inStudy ? 'Study Mode' : '',
+            desc: 'Review earns up to 10 XP, quiz answer 12 XP, and each study minute 1 XP.',
             control: segmented(
               [30, 60, 100, 150].map((n) => ({ value: n, label: `${n} XP` })),
               s.dailyGoalXp || 60,
@@ -284,12 +284,12 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
           }),
         },
         {
-          title: 'Duração padrão do foco',
-          desc: 'Tempo inicial do temporizador Pomodoro ao abrir o aplicativo.',
-          keywords: 'pomodoro foco duracao minutos tempo 25 50 15',
+          title: 'Default focus duration',
+          desc: 'Initial Pomodoro timer length when opening the app.',
+          keywords: 'pomodoro focus duration minutes time 25 50 15',
           render: () => settingRow({
-            title: 'Duração padrão do foco',
-            desc: 'Tempo padrão das sessões do temporizador na barra superior.',
+            title: 'Default focus duration',
+            desc: 'Default length for focus timer sessions in the top bar.',
             control: segmented(
               [15, 25, 50].map((m) => ({ value: m, label: `${m} min` })),
               s.focusMinutes || 25,
@@ -298,16 +298,16 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
           }),
         },
         {
-          title: 'Contador automático de tempo',
-          desc: 'Registra automaticamente os minutos de estudo enquanto um material está aberto e em foco.',
-          keywords: 'tempo estudo contador automatico minutos estatisticas',
+          title: 'Automatic study time tracker',
+          desc: 'Automatically tracks study minutes while a material is open and focused.',
+          keywords: 'study time tracker automatic minutes stats',
           render: () => settingRow({
-            title: 'Contador automático de tempo',
-            badge: !hasFeature('studyTimer') ? 'Modo Estudo' : '',
-            desc: 'Conta minutos de estudo automaticamente com a janela em foco e atividade recente.',
+            title: 'Automatic study time tracker',
+            badge: !hasFeature('studyTimer') ? 'Study Mode' : '',
+            desc: 'Automatically counts study minutes while the window is focused and active.',
             control: switchControl({
               checked: isViewEnabled('studyTimer'),
-              label: 'Ativar contador automático de tempo de estudo',
+              label: 'Enable automatic study time tracker',
               onChange: (v) => updateViewSetting('studyTimer', v),
             }),
           }),
@@ -321,18 +321,18 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
       icon: 'folder',
       items: [
         {
-          title: `Gerir ${mode.folderLabel.toLowerCase()}`,
-          desc: 'Personalize nome, emoji, cor ou crie uma nova pasta no espaço ativo.',
-          keywords: 'cadeiras projetos materias pastas cores emoji renomear gerir criar',
+          title: `Manage ${mode.folderLabel.toLowerCase()}`,
+          desc: 'Customize name, emoji, color, or create a new folder in the active space.',
+          keywords: 'courses subjects projects folders colors emoji rename manage create',
           render: () => {
             const box = h('div', { class: 'settings-subjects' });
             if (s.vaultPath) {
               const nameInput = h('input', {
                 class: 'input',
-                placeholder: `Nova ${mode.itemLabel.toLowerCase()}…`,
-                'aria-label': `Nome da nova ${mode.itemLabel.toLowerCase()}`,
+                placeholder: `New ${mode.itemLabel.toLowerCase()}…`,
+                'aria-label': `New ${mode.itemLabel.toLowerCase()} name`,
               });
-              const createBtn = h('button', { type: 'button', class: 'btn primary', onClick: () => submitNew() }, ico('plus', 13), 'Criar');
+              const createBtn = h('button', { type: 'button', class: 'btn primary', onClick: () => submitNew() }, ico('plus', 13), 'Create');
               const submitNew = async () => {
                 const name = nameInput.value.trim();
                 if (!name) return;
@@ -341,7 +341,7 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
                   await api.vault.createFolder('', name);
                   nameInput.value = '';
                   await onReloadSubjects();
-                  toast(`${mode.itemLabel} "${name}" criada.`, { kind: 'success' });
+                  toast(`${mode.itemLabel} "${name}" created.`, { kind: 'success' });
                 } catch (err) {
                   toast(err.message, { kind: 'error' });
                 } finally {
@@ -356,8 +356,8 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
             if (!ids.length) {
               box.append(h('p', { class: 'muted small settings-empty-note' },
                 s.vaultPath
-                  ? `As subpastas aparecem aqui quando a ${mode.rootLabel} tiver pastas.`
-                  : 'Abra um espaço para personalizar suas pastas e cores.'));
+                  ? `Subfolders will appear here once your ${mode.rootLabel} contains folders.`
+                  : 'Open a space to customize its folders and colors.'));
               return box;
             }
 
@@ -370,25 +370,25 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
                   class: 'input emoji',
                   value: sub.emoji,
                   maxLength: 4,
-                  'aria-label': `Emoji de ${id}`,
+                  'aria-label': `Emoji for ${id}`,
                   onInput: (e) => save({ emoji: e.target.value.trim() }),
                 }) : '',
                 h('div', { class: 'grow' },
                   h('input', {
                     class: 'input',
                     value: sub.name,
-                    'aria-label': `Nome de ${id}`,
+                    'aria-label': `Name for ${id}`,
                     onInput: (e) => save({ name: e.target.value.trim() }),
                   }),
-                  h('span', { class: 'muted small' }, `Pasta: ${id}`)),
-                h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': `Cor de ${id}` },
+                  h('span', { class: 'muted small' }, `Folder: ${id}`)),
+                h('div', { class: 'swatches', role: 'radiogroup', 'aria-label': `Color for ${id}` },
                   SUBJECT_COLORS.map((c, i) => h('button', {
                     type: 'button',
                     class: `swatch ${sub.color === c ? 'on' : ''}`,
                     style: { background: c },
                     role: 'radio',
                     'aria-checked': String(sub.color === c),
-                    'aria-label': `Cor ${i + 1}`,
+                    'aria-label': `Color ${i + 1}`,
                     onClick: () => updateSubject(id, { color: c }),
                   })))));
             }
@@ -401,34 +401,34 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
     {
       id: 'vault',
       group: 1,
-      label: 'Espaço e arquivos',
+      label: 'Space & files',
       icon: 'grid',
       items: [
         {
-          title: sp ? `Espaço · ${sp.name}` : `Pasta de ${mode.singular}`,
-          desc: s.vaultPath || 'Nenhuma pasta escolhida',
-          keywords: 'espaco pasta vault diretorio trocar alterar arquivos',
+          title: sp ? `Space · ${sp.name}` : `${mode.singular} folder`,
+          desc: s.vaultPath || 'No folder selected',
+          keywords: 'space folder vault directory switch change files',
           render: () => settingRow({
-            title: sp ? `${sp.name} (${mode.label})` : `Pasta de ${mode.singular}`,
+            title: sp ? `${sp.name} (${mode.label})` : `${mode.singular} folder`,
             desc: s.vaultPath
-              ? `${s.vaultPath} — o Lumen nunca altera os seus arquivos originais sem pedir.`
-              : 'Nenhum espaço selecionado no momento.',
+              ? `${s.vaultPath} — Lumen never modifies your original files without asking.`
+              : 'No space selected right now.',
             control: h('div', { class: 'row' },
               h('button', {
                 type: 'button',
                 class: 'btn',
                 onClick: () => { onClose(); window.dispatchEvent(new CustomEvent('lumen:open-hub')); },
-              }, 'Trocar espaço…'),
-              sp ? h('button', { type: 'button', class: 'btn', onClick: chooseVault }, 'Alterar pasta…') : ''),
+              }, 'Switch space…'),
+              sp ? h('button', { type: 'button', class: 'btn', onClick: chooseVault }, 'Change folder…') : ''),
           }),
         },
         {
-          title: 'Pastas e arquivos ocultos',
-          desc: 'Nomes separados por vírgula que não aparecem na árvore nem na busca.',
-          keywords: 'ocultos ignorar ignoreNames pastas arquivos filtro',
+          title: 'Hidden folders & files',
+          desc: 'Comma-separated names excluded from the file tree and search.',
+          keywords: 'hidden ignore ignoreNames folders files filter',
           render: () => settingRow({
-            title: 'Pastas e arquivos ocultos',
-            desc: 'Nomes exatos separados por vírgula ignorados pelo Lumen.',
+            title: 'Hidden folders & files',
+            desc: 'Exact comma-separated names ignored by Lumen.',
             stacked: true,
             control: h('textarea', {
               class: 'textarea',
@@ -436,25 +436,25 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
               value: (s.ignoreNames || []).join(', '),
               onChange: (e) => {
                 updateSettings({ ignoreNames: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) });
-                toast('Lista atualizada. Reabra o app para recarregar a árvore.', { kind: 'success' });
+                toast('List updated. Reopen the app to reload the tree.', { kind: 'success' });
               },
             }),
           }),
         },
         {
-          title: 'Caminhos ocultos',
-          desc: `Caminhos relativos à ${mode.rootLabel}, separados por vírgula.`,
-          keywords: 'caminhos ocultos ignorePaths ignorar relativo',
+          title: 'Hidden paths',
+          desc: `Paths relative to the ${mode.rootLabel}, separated by commas.`,
+          keywords: 'paths hidden ignorePaths ignore relative',
           render: () => settingRow({
-            title: 'Caminhos ocultos',
-            desc: `Relativos à ${mode.rootLabel}, separados por vírgula.`,
+            title: 'Hidden paths',
+            desc: `Relative to the ${mode.rootLabel}, separated by commas.`,
             stacked: true,
             control: h('input', {
               class: 'input',
               value: (s.ignorePaths || []).join(', '),
               onChange: (e) => {
                 updateSettings({ ignorePaths: e.target.value.split(',').map((x) => x.trim()).filter(Boolean) });
-                toast('Lista atualizada. Reabra o app para recarregar a árvore.', { kind: 'success' });
+                toast('List updated. Reopen the app to reload the tree.', { kind: 'success' });
               },
             }),
           }),
@@ -464,19 +464,19 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
     {
       id: 'ai',
       group: 2,
-      label: 'IA e Agente',
+      label: 'AI & Agent',
       icon: 'sparkles',
       items: [
         {
-          title: 'Provedor de IA local',
-          desc: 'Escolha qual agente usar no assistente e na geração de resumos, flashcards e quizzes.',
-          keywords: 'ia agy antigravity claude opencode provedor cli status assistente gratis gratuito',
+          title: 'Local AI provider',
+          desc: 'Choose which agent to use in the assistant and for generating summaries, flashcards, and quizzes.',
+          keywords: 'ai agy antigravity claude opencode provider cli status assistant free',
           render: () => settingRow({
-            title: 'Provedor de IA',
-            desc: 'Automático escolhe o melhor agente disponível (Antigravity, Claude ou OpenCode). Trocar reinicia a sessão do assistente.',
+            title: 'AI provider',
+            desc: 'Auto picks the best available agent (Antigravity, Claude, or OpenCode). Switching restarts the assistant session.',
             control: segmented(
               [
-                { value: 'auto', label: 'Automático' },
+                { value: 'auto', label: 'Auto' },
                 { value: 'claude', label: 'Claude' },
                 { value: 'agy', label: 'Antigravity' },
                 { value: 'opencode', label: 'OpenCode' },
@@ -488,56 +488,56 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
         },
         {
           title: 'Antigravity CLI (agy)',
-          desc: 'Status e autenticação do Antigravity CLI (conta Google ou chave de API).',
-          keywords: 'ia agy antigravity cli status conectar login google api key',
+          desc: 'Status and authentication for the Antigravity CLI (Google account or API key).',
+          keywords: 'ai agy antigravity cli status connect login google api key',
           render: () => {
             const agy = state.ai.agy || {};
             const installed = Boolean(agy.installed ?? state.ai.providers?.agy ?? (state.ai.available && state.ai.provider === 'agy'));
             const authenticated = Boolean(agy.authenticated);
             const methodLabel = agy.authMethod === 'api-key'
-              ? 'Conectado via chave de API'
+              ? 'Connected via API key'
               : agy.authMethod === 'oauth'
-                ? 'Conectado via Google'
+                ? 'Connected via Google'
                 : null;
 
             if (!installed && !authenticated) {
               return settingRow({
-                title: 'Antigravity CLI (agy) não encontrado',
-                desc: 'Instale o CLI ou conecte com sua chave de API do Gemini.',
+                title: 'Antigravity CLI (agy) not found',
+                desc: 'Install the CLI or connect with your Gemini API key.',
                 control: h('div', { class: 'row' },
-                  h('span', { class: 'pill warn' }, 'Indisponível'),
+                  h('span', { class: 'pill warn' }, 'Unavailable'),
                   h('button', {
                     type: 'button',
                     class: 'btn small',
                     onClick: () => openAgyAuthModal({ focusKey: true }),
-                  }, 'Inserir chave API…')),
+                  }, 'Enter API key…')),
               });
             }
 
             if (!authenticated) {
               return settingRow({
-                title: 'Antigravity pronto para conectar',
-                desc: 'Entre com sua conta Google ou insira uma chave de API para ativar o assistente.',
+                title: 'Antigravity ready to connect',
+                desc: 'Sign in with your Google account or enter an API key to enable the assistant.',
                 control: h('div', { class: 'row' },
-                  h('span', { class: 'pill warn' }, 'Não conectado'),
+                  h('span', { class: 'pill warn' }, 'Not connected'),
                   h('button', {
                     type: 'button',
                     class: 'btn primary small',
                     onClick: () => openAgyAuthModal(),
-                  }, 'Conectar…')),
+                  }, 'Connect…')),
               });
             }
 
             return settingRow({
-              title: 'Antigravity conectado',
-              desc: `${methodLabel ? `${methodLabel} · ` : ''}Ativo para o assistente e geração de resumos, flashcards e quizzes.`,
+              title: 'Antigravity connected',
+              desc: `${methodLabel ? `${methodLabel} · ` : ''}Active for the assistant and generating summaries, flashcards, and quizzes.`,
               control: h('div', { class: 'row' },
-                h('span', { class: 'pill ok' }, 'Conectado'),
+                h('span', { class: 'pill ok' }, 'Connected'),
                 h('button', {
                   type: 'button',
                   class: 'btn small',
                   onClick: () => openAgyAuthModal(),
-                }, 'Trocar conta'),
+                }, 'Switch account'),
                 h('button', {
                   type: 'button',
                   class: 'btn ghost small danger-text',
@@ -545,41 +545,41 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
                     try {
                       await api.agent.logout();
                       await refreshAiStatus();
-                      toast('Antigravity desconectado.');
+                      toast('Antigravity disconnected.');
                     } catch (err) {
                       toast(err.message, { kind: 'error' });
                     }
                   },
-                }, 'Desconectar')),
+                }, 'Disconnect')),
             });
           },
         },
         {
           title: 'Claude Code (claude)',
-          desc: 'Status do Claude Code CLI instalado na máquina para usar sua conta Claude direto no Lumen.',
-          keywords: 'ia claude code cli anthropic status conectar login',
+          desc: 'Status of the Claude Code CLI installed on your machine to use your Claude account directly in Lumen.',
+          keywords: 'ai claude code cli anthropic status connect login',
           render: () => {
             const ok = Boolean(state.ai.providers?.claude);
             return settingRow({
-              title: ok ? 'Claude Code (claude) detectado' : 'Claude Code (claude) não encontrado',
+              title: ok ? 'Claude Code (claude) detected' : 'Claude Code (claude) not found',
               desc: ok
-                ? 'Disponível para conversar sobre suas pastas e gerar resumos, flashcards e quizzes com sua conta Claude.'
-                : 'Instale o Claude Code (claude) e faça login no terminal para usar sua conta Claude dentro do Lumen.',
-              control: h('span', { class: `pill ${ok ? 'ok' : 'warn'}` }, ok ? 'Disponível' : 'Indisponível'),
+                ? 'Available to chat about your folders and generate summaries, flashcards, and quizzes with your Claude account.'
+                : 'Install Claude Code (claude) and sign in from your terminal to use your Claude account inside Lumen.',
+              control: h('span', { class: `pill ${ok ? 'ok' : 'warn'}` }, ok ? 'Available' : 'Unavailable'),
             });
           },
         },
         {
           title: 'OpenCode CLI (opencode)',
-          desc: 'Status do agente padrão gratuito (OpenCode) instalado na máquina.',
-          keywords: 'ia opencode cli status gratuito free modelos acp agente padrao instalar',
+          desc: 'Status of the free default agent (OpenCode) installed on your machine.',
+          keywords: 'ai opencode cli status free models acp default agent install',
           render: () => {
             const ok = Boolean(state.ai.providers?.opencode);
             if (ok) {
               return settingRow({
-                title: 'OpenCode CLI (opencode) detectado',
-                desc: 'Disponível via ACP e CLI para rodar os modelos configurados no seu OpenCode.',
-                control: h('span', { class: 'pill ok' }, 'Disponível'),
+                title: 'OpenCode CLI (opencode) detected',
+                desc: 'Available via ACP and CLI to run the models configured in your OpenCode.',
+                control: h('span', { class: 'pill ok' }, 'Available'),
               });
             }
             const installBtn = h('button', {
@@ -587,60 +587,60 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
               class: 'btn primary small',
               onClick: async () => {
                 installBtn.disabled = true;
-                installBtn.textContent = 'Instalando agente padrão…';
+                installBtn.textContent = 'Installing default agent…';
                 try {
                   await api.ai.installOpenCode();
                   await refreshAiStatus();
                   updateSettings({ aiProvider: 'opencode' });
-                  toast('Agente padrão (OpenCode) instalado e pronto!', { kind: 'success' });
+                  toast('Default agent (OpenCode) installed and ready!', { kind: 'success' });
                 } catch (err) {
-                  toast(err.message || 'Não foi possível instalar o OpenCode.', { kind: 'error' });
+                  toast(err.message || 'Could not install OpenCode.', { kind: 'error' });
                   installBtn.disabled = false;
-                  installBtn.textContent = 'Instalar agente padrão';
+                  installBtn.textContent = 'Install default agent';
                 }
               },
-            }, 'Instalar agente padrão');
+            }, 'Install default agent');
             return settingRow({
-              title: 'OpenCode CLI (opencode) não encontrado',
-              desc: 'Instale o agente padrão gratuito automaticamente para usar o assistente no Lumen.',
+              title: 'OpenCode CLI (opencode) not found',
+              desc: 'Install the free default agent automatically to use the assistant in Lumen.',
               control: h('div', { class: 'row' },
-                h('span', { class: 'pill warn' }, 'Indisponível'),
+                h('span', { class: 'pill warn' }, 'Unavailable'),
                 installBtn),
             });
           },
         },
         {
-          title: 'Modelo padrão',
-          desc: 'Modelo usado pelo provedor ativo (Claude, Antigravity ou OpenCode).',
-          keywords: 'modelo gemini flash claude sonnet haiku opencode ia aiModel opencodeModel',
+          title: 'Default model',
+          desc: 'Model used by the active provider (Claude, Antigravity, or OpenCode).',
+          keywords: 'model gemini flash claude sonnet haiku opencode ai aiModel opencodeModel',
           render: () => {
             const usingOpenCode = s.aiProvider === 'opencode' || (s.aiProvider !== 'agy' && s.aiProvider !== 'claude' && state.ai.provider === 'opencode');
             if (usingOpenCode) {
               const sel = h('select', {
                 class: 'select',
-                'aria-label': 'Modelo padrão do OpenCode',
+                'aria-label': 'OpenCode default model',
                 onChange: () => updateSettings({ opencodeModel: sel.value }),
-              }, h('option', { value: '', selected: !s.opencodeModel }, 'Padrão do OpenCode'));
+              }, h('option', { value: '', selected: !s.opencodeModel }, 'OpenCode default'));
               if (s.opencodeModel) sel.append(h('option', { value: s.opencodeModel, selected: true }, s.opencodeModel));
               api.ai.models?.().then((models) => {
                 if (!sel.isConnected || !Array.isArray(models) || !models.length) return;
                 const cur = state.data.settings.opencodeModel || '';
                 clear(sel).append(
-                  h('option', { value: '', selected: !cur }, 'Padrão do OpenCode'),
+                  h('option', { value: '', selected: !cur }, 'OpenCode default'),
                   ...models.map((m) => h('option', { value: m, selected: m === cur }, m)),
                 );
               }).catch(() => {});
               return settingRow({
-                title: 'Modelo padrão (OpenCode)',
-                desc: 'Lista obtida de `opencode models`. Deixe no padrão para usar o modelo configurado no OpenCode.',
+                title: 'Default model (OpenCode)',
+                desc: 'List fetched from `opencode models`. Leave on default to use the model configured in OpenCode.',
                 control: sel,
               });
             }
             const usingClaude = s.aiProvider === 'claude' || (s.aiProvider !== 'agy' && s.aiProvider !== 'opencode' && state.ai.provider === 'claude');
             if (usingClaude) {
               return settingRow({
-                title: 'Modelo padrão (Claude)',
-                desc: 'Claude Haiku é mais rápido; Claude Sonnet escreve respostas e perguntas mais elaboradas.',
+                title: 'Default model (Claude)',
+                desc: 'Claude Haiku is faster; Claude Sonnet writes richer answers and questions.',
                 control: segmented(
                   [{ value: 'fast', label: 'Claude Haiku' }, { value: 'quality', label: 'Claude Sonnet' }],
                   s.aiModel === 'fast' ? 'fast' : 'quality',
@@ -649,8 +649,8 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
               });
             }
             return settingRow({
-              title: 'Modelo padrão (Antigravity)',
-              desc: 'Gemini Flash é mais rápido; Claude Sonnet escreve perguntas mais elaboradas.',
+              title: 'Default model (Antigravity)',
+              desc: 'Gemini Flash is faster; Claude Sonnet writes richer questions.',
               control: segmented(
                 [{ value: 'fast', label: 'Gemini Flash' }, { value: 'quality', label: 'Claude Sonnet' }],
                 s.aiModel === 'sonnet' || s.aiModel === 'quality' ? 'quality' : 'fast',
@@ -660,25 +660,25 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
           },
         },
         {
-          title: 'Aviso antes de enviar conteúdo',
-          desc: 'Pede confirmação antes de enviar um arquivo para o provedor do modelo.',
-          keywords: 'aviso privacidade consentimento enviar conteudo ia',
+          title: 'Confirm before sending content',
+          desc: 'Asks for confirmation before sending a file to the model provider.',
+          keywords: 'warning privacy consent send content ai',
           render: () => settingRow({
-            title: 'Aviso antes de enviar conteúdo',
-            desc: 'Mostra uma confirmação antes de enviar o texto do arquivo ao modelo de IA.',
+            title: 'Confirm before sending content',
+            desc: 'Shows a confirmation prompt before sending file text to the AI model.',
             control: switchControl({
               checked: !s.aiConsent,
-              label: 'Mostrar aviso antes de enviar conteúdo à IA',
+              label: 'Show confirmation before sending content to AI',
               onChange: (showWarning) => updateSettings({ aiConsent: !showWarning }),
             }),
           }),
         },
         {
-          title: 'Portais conectados (Web)',
-          desc: 'Sessões salvas de sites educacionais (como Cisco NetAcad) usadas pelo assistente para baixar materiais.',
-          keywords: 'portal web netacad login sessao cookies baixar materiais scrape',
+          title: 'Connected portals (Web)',
+          desc: 'Saved sessions for educational sites (like Cisco NetAcad) used by the assistant to fetch materials.',
+          keywords: 'portal web netacad login session cookies download materials scrape',
           render: () => {
-            const box = h('div', { class: 'web-portals-box' }, h('span', { class: 'muted small' }, 'Carregando…'));
+            const box = h('div', { class: 'web-portals-box' }, h('span', { class: 'muted small' }, 'Loading…'));
             const domainOf = (origin) => {
               try { return new URL(String(origin || '')).hostname.toLowerCase().replace(/^www\./, ''); } catch { return String(origin || '').toLowerCase().replace(/^www\./, ''); }
             };
@@ -695,7 +695,7 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
                 const renderedHintDomains = new Set();
 
                 if (!portals.length && !hintList.length) {
-                  box.append(h('span', { class: 'muted small' }, 'Nenhum portal conectado'));
+                  box.append(h('span', { class: 'muted small' }, 'No connected portals'));
                   return;
                 }
 
@@ -708,10 +708,10 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
                       h('button', {
                         type: 'button',
                         class: 'btn small',
-                        title: `Desconectar ${item.origin}`,
+                        title: `Disconnect ${item.origin}`,
                         onClick: async () => {
                           await api.web.disconnect(item.origin);
-                          toast(`Sessão de ${item.label} encerrada.`);
+                          toast(`${item.label} session ended.`);
                           load();
                         },
                       }, `${item.label} ×`)),
@@ -722,10 +722,10 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
                         class: 'btn tiny',
                         onClick: async () => {
                           await api.web.clearHint(hintRec.domain);
-                          toast(`Dica de navegação de ${hintRec.domain} removida.`);
+                          toast(`Navigation hint for ${hintRec.domain} removed.`);
                           load();
                         },
-                      }, 'Limpar dica'))));
+                      }, 'Clear hint'))));
                 }
 
                 for (const hintRec of hintList) {
@@ -739,35 +739,35 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
                         class: 'btn tiny',
                         onClick: async () => {
                           await api.web.clearHint(hintRec.domain);
-                          toast(`Dica de navegação de ${hintRec.domain} removida.`);
+                          toast(`Navigation hint for ${hintRec.domain} removed.`);
                           load();
                         },
-                      }, 'Limpar dica'))));
+                      }, 'Clear hint'))));
                 }
               }).catch(() => {
-                if (box.isConnected) clear(box).append(h('span', { class: 'muted small' }, 'Indisponível'));
+                if (box.isConnected) clear(box).append(h('span', { class: 'muted small' }, 'Unavailable'));
               });
             };
             load();
             return settingRow({
-              title: 'Portais web conectados',
-              desc: 'Quando o assistente busca materiais em um site autenticado, a sessão (SSO/2FA) e eventuais dicas de navegação ficam salvas com segurança aqui.',
+              title: 'Connected web portals',
+              desc: 'When the assistant fetches materials from an authenticated site, the session (SSO/2FA) and any navigation hints are stored securely here.',
               control: box,
             });
           },
         },
         {
-          title: 'Outros agentes (MCP)',
-          desc: 'Ligue o Claude Code, o Cursor ou outro agente à sua pasta de estudo.',
-          keywords: 'mcp agente claude code cursor servidor externo',
+          title: 'Other agents (MCP)',
+          desc: 'Connect Claude Code, Cursor, or another agent to your study folder.',
+          keywords: 'mcp agent claude code cursor external server',
           render: () => settingRow({
-            title: 'Outros agentes (MCP)',
-            desc: 'Ligue o Claude Code, o Cursor ou outro agente à sua pasta para criar flashcards e quizzes.',
+            title: 'Other agents (MCP)',
+            desc: 'Connect Claude Code, Cursor, or another agent to your folder to create flashcards and quizzes.',
             control: h('button', {
               type: 'button',
               class: 'btn',
               onClick: () => { onClose(); openView('agent'); },
-            }, 'Configurar'),
+            }, 'Configure'),
           }),
         },
       ],
@@ -775,25 +775,25 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
     {
       id: 'app',
       group: 3,
-      label: 'Aplicativo',
+      label: 'App',
       icon: 'info',
       items: [
         {
-          title: 'Atualizações automáticas',
-          desc: 'Verifica novas versões do Lumen no GitHub.',
-          keywords: 'atualizacao update versao github reiniciar',
+          title: 'Automatic updates',
+          desc: 'Checks GitHub for new Lumen releases.',
+          keywords: 'update version github restart auto',
           render: () => {
             const st = updateState.status?.state || 'idle';
             const info = {
-              disabled: ['Atualização automática desligada', 'Só funciona no Lumen instalado (gerado com npm run dist).'],
-              checking: ['Procurando atualizações…', 'Consultando o GitHub.'],
-              preparing: ['Preparando a versão nova…', 'Roda em segundo plano; você pode continuar usando o app.'],
-              ready: ['Nova versão pronta', updateState.status?.message || 'Reinicie o Lumen para usar a versão nova.'],
-              error: ['Não foi possível atualizar', updateState.status?.error || 'Erro desconhecido.'],
-              idle: [updateState.status?.upToDate ? 'O Lumen está atualizado' : 'Atualização automática ligada', 'O Lumen procura versões novas ao abrir e a cada 30 minutos.'],
+              disabled: ['Automatic updates disabled', 'Only works in installed builds of Lumen (built with npm run dist).'],
+              checking: ['Checking for updates…', 'Querying GitHub.'],
+              preparing: ['Preparing new version…', 'Runs in the background; you can keep using the app.'],
+              ready: ['New version ready', updateState.status?.message || 'Restart Lumen to use the new version.'],
+              error: ['Could not update', updateState.status?.error || 'Unknown error.'],
+              idle: [updateState.status?.upToDate ? 'Lumen is up to date' : 'Automatic updates enabled', 'Lumen checks for new versions on launch and every 30 minutes.'],
             }[st] || ['', ''];
-            const pill = { ready: ['ok', 'Disponível'], error: ['warn', 'Erro'], disabled: ['warn', 'Desligada'], preparing: ['', 'Preparando'], checking: ['', 'Procurando'] }[st]
-              || (updateState.status?.upToDate ? ['ok', 'Atualizado'] : null);
+            const pill = { ready: ['ok', 'Available'], error: ['warn', 'Error'], disabled: ['warn', 'Disabled'], preparing: ['', 'Preparing'], checking: ['', 'Checking'] }[st]
+              || (updateState.status?.upToDate ? ['ok', 'Up to date'] : null);
             return settingRow({
               title: info[0],
               desc: info[1],
@@ -802,42 +802,42 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
           },
         },
         {
-          title: 'Versão instalada',
-          desc: 'Commit atual e ação para procurar ou aplicar atualizações.',
-          keywords: 'versao commit build procurar atualizacoes',
+          title: 'Installed version',
+          desc: 'Current commit and action to check for or apply updates.',
+          keywords: 'version commit build check updates',
           render: () => {
             const st = updateState.status?.state || 'idle';
             const short = updateState.status?.current ? updateState.status.current.slice(0, 7) : null;
-            const built = updateState.status?.builtAt ? new Date(updateState.status.builtAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : null;
+            const built = updateState.status?.builtAt ? new Date(updateState.status.builtAt).toLocaleString('en-US', { dateStyle: 'short', timeStyle: 'short' }) : null;
             const busy = st === 'checking' || st === 'preparing';
             const action = st === 'ready'
               ? h('button', { type: 'button', class: 'btn primary', disabled: updateState.applying, onClick: onApplyUpdate },
-                ico('refresh', 13), updateState.applying ? 'Reiniciando…' : 'Reiniciar e atualizar')
+                ico('refresh', 13), updateState.applying ? 'Restarting…' : 'Restart and update')
               : h('button', { type: 'button', class: 'btn', disabled: busy || st === 'disabled', onClick: onCheckUpdate },
-                busy ? h('span', { class: 'spinner small' }) : ico('refresh', 13), 'Procurar atualizações');
+                busy ? h('span', { class: 'spinner small' }) : ico('refresh', 13), 'Check for updates');
             return settingRow({
-              title: 'Versão instalada',
-              desc: short ? `Commit ${short}${built ? ` · gerada em ${built}` : ''}` : 'Modo de desenvolvimento',
+              title: 'Installed version',
+              desc: short ? `Commit ${short}${built ? ` · built ${built}` : ''}` : 'Development mode',
               control: action,
             });
           },
         },
         {
-          title: 'Local dos dados',
-          desc: 'Os dados de estudo, configurações e histórico ficam salvos localmente no seu Mac.',
-          keywords: 'dados json armazenamento arquivo local backup userData',
+          title: 'Data location',
+          desc: 'Study data, settings, and history are stored locally on your computer.',
+          keywords: 'data json storage local file backup userData',
           render: () => settingRow({
-            title: 'Armazenamento local',
+            title: 'Local storage',
             desc: '~/Library/Application Support/Lumen/lumen-data.json',
           }),
         },
         {
-          title: 'Boas-vindas',
-          desc: 'Rever a introdução inicial do Lumen.',
-          keywords: 'onboarding boas vindas introducao tutorial guia inicial',
+          title: 'Welcome guide',
+          desc: 'Review the initial Lumen introduction.',
+          keywords: 'onboarding welcome introduction tutorial guide',
           render: () => settingRow({
-            title: 'Boas-vindas',
-            desc: 'Rever o guia rápido apresentado no primeiro uso.',
+            title: 'Welcome guide',
+            desc: 'Review the quick tour shown on first launch.',
             control: h('button', {
               type: 'button',
               class: 'btn',
@@ -845,7 +845,7 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
                 onClose();
                 window.dispatchEvent(new CustomEvent('lumen:open-onboarding'));
               },
-            }, ico('sparkles', 13), 'Abrir boas-vindas'),
+            }, ico('sparkles', 13), 'Open welcome guide'),
           }),
         },
       ],
@@ -853,13 +853,13 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
     {
       id: 'help',
       group: 3,
-      label: 'Ajuda',
+      label: 'Help',
       icon: 'quiz',
       items: [
         {
-          title: 'Assistente de dúvidas do Lumen',
-          desc: 'Chat exclusivo para responder dúvidas sobre funcionalidades, atalhos e uso do app.',
-          keywords: 'ajuda help duvidas assistente chat atalhos como usar',
+          title: 'Lumen help assistant',
+          desc: 'Dedicated chat to answer questions about features, shortcuts, and using the app.',
+          keywords: 'help questions assistant chat shortcuts how to use',
           render: () => renderHelpChat(),
         },
       ],
@@ -870,7 +870,7 @@ function buildSections({ onClose, onReloadSubjects, updateState, onCheckUpdate, 
 const helpMessages = [
   {
     role: 'assistant',
-    text: 'Olá! Sou o assistente de ajuda do **Lumen**. Respondo apenas dúvidas sobre funcionalidades, atalhos e uso do aplicativo. Como posso ajudar?',
+    text: 'Hi! I am the **Lumen** help assistant. I only answer questions about features, shortcuts, and using the app. How can I help?',
   },
 ];
 
@@ -880,15 +880,15 @@ function renderHelpChat() {
   const input = h('textarea', {
     class: 'textarea help-chat-input',
     rows: 2,
-    placeholder: 'Pergunte algo sobre o Lumen (ex.: como fixar abas, apagar pastas de exemplo…)',
+    placeholder: 'Ask something about Lumen (e.g. how to pin tabs, delete example folders…)',
   });
-  const sendBtn = h('button', { type: 'button', class: 'btn primary small' }, 'Perguntar');
+  const sendBtn = h('button', { type: 'button', class: 'btn primary small' }, 'Ask');
 
   const suggestions = [
-    'Como fixar uma aba?',
-    'Posso apagar as pastas de exemplo?',
-    'Como funcionam os flashcards?',
-    'Como conectar meu agente?',
+    'How do I pin a tab?',
+    'Can I delete the example folders?',
+    'How do flashcards work?',
+    'How do I connect my agent?',
   ];
 
   const paintMessages = () => {
@@ -903,7 +903,7 @@ function renderHelpChat() {
       list.append(bubble);
     }
     if (busy) {
-      list.append(h('div', { class: 'help-chat-msg assistant' }, h('span', { class: 'muted small' }, 'Pensando…')));
+      list.append(h('div', { class: 'help-chat-msg assistant' }, h('span', { class: 'muted small' }, 'Thinking…')));
     }
     requestAnimationFrame(() => { list.scrollTop = list.scrollHeight; });
   };
@@ -918,9 +918,9 @@ function renderHelpChat() {
     paintMessages();
     try {
       const res = await api.app.helpAsk({ question: q, history: helpMessages.slice(0, -1) });
-      helpMessages.push({ role: 'assistant', text: res?.answer || 'Não consegui responder agora.' });
+      helpMessages.push({ role: 'assistant', text: res?.answer || 'I could not answer right now.' });
     } catch (err) {
-      helpMessages.push({ role: 'assistant', text: `Não foi possível consultar a ajuda: ${err.message}` });
+      helpMessages.push({ role: 'assistant', text: `Could not reach help: ${err.message}` });
     } finally {
       busy = false;
       sendBtn.disabled = false;
@@ -941,7 +941,7 @@ function renderHelpChat() {
   return h('div', { class: 'help-chat' },
     h('div', { class: 'help-chat-notice' },
       ico('info', 14),
-      h('span', null, 'Este chat responde apenas dúvidas sobre o Lumen e não executa outras tarefas.')),
+      h('span', null, 'This chat only answers questions about Lumen and does not perform other tasks.')),
     list,
     h('div', { class: 'help-chat-chips' },
       suggestions.map((s) => h('button', {
@@ -984,20 +984,20 @@ export function openSettings({ section } = {}) {
   const searchInput = h('input', {
     type: 'search',
     class: 'settings-search-input',
-    placeholder: 'Buscar',
-    'aria-label': 'Buscar configurações',
+    placeholder: 'Search',
+    'aria-label': 'Search settings',
     onInput: (e) => { searchQuery = e.target.value; paintContent(); },
   });
-  const navList = h('nav', { class: 'settings-nav', 'aria-label': 'Seções de configurações' });
+  const navList = h('nav', { class: 'settings-nav', 'aria-label': 'Settings sections' });
   const contentArea = h('div', { class: 'settings-content' });
 
   const header = h('header', { class: 'settings-header' },
-    h('h1', { id: 'settings-modal-title' }, 'Configurações'),
+    h('h1', { id: 'settings-modal-title' }, 'Settings'),
     h('button', {
       type: 'button',
       class: 'icon-btn settings-close',
-      title: 'Fechar (Esc)',
-      'aria-label': 'Fechar configurações',
+      title: 'Close (Esc)',
+      'aria-label': 'Close settings',
       onClick: () => dialog.close(),
     }, ico('x', 16)));
 
@@ -1089,7 +1089,7 @@ export function openSettings({ section } = {}) {
       if (!matches) {
         contentArea.append(h('div', { class: 'settings-empty' },
           ico('search', 28),
-          h('p', { class: 'muted' }, `Nenhuma configuração encontrada para "${searchQuery.trim()}".`)));
+          h('p', { class: 'muted' }, `No settings found for "${searchQuery.trim()}".`)));
       }
       paintNav(sections);
       return;

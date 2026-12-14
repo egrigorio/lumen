@@ -12,7 +12,7 @@ function parseHost(rawUrl) {
       secure: u.protocol === 'https:',
     };
   } catch {
-    return { host: String(rawUrl || '').slice(0, 40) || 'Navegador', secure: false };
+    return { host: String(rawUrl || '').slice(0, 40) || 'Browser', secure: false };
   }
 }
 
@@ -31,16 +31,16 @@ export function createWebDock() {
   const backBtn = h('button', {
     type: 'button',
     class: 'icon-btn tiny',
-    title: 'Voltar',
-    'aria-label': 'Voltar página',
+    title: 'Back',
+    'aria-label': 'Go back',
     onClick: () => api.web?.dockBack?.(),
   }, ico('chevron-left', 14));
 
   const reloadBtn = h('button', {
     type: 'button',
     class: 'icon-btn tiny',
-    title: 'Recarregar',
-    'aria-label': 'Recarregar página',
+    title: 'Reload',
+    'aria-label': 'Reload page',
     onClick: () => api.web?.dockReload?.(),
   }, ico('refresh', 14));
 
@@ -50,8 +50,8 @@ export function createWebDock() {
   const hideBtn = h('button', {
     type: 'button',
     class: 'icon-btn tiny',
-    title: 'Ocultar navegador',
-    'aria-label': 'Ocultar navegador',
+    title: 'Hide browser',
+    'aria-label': 'Hide browser',
     onClick: () => api.web?.setDockVisible?.(false),
   }, ico('x', 14));
 
@@ -65,7 +65,7 @@ export function createWebDock() {
     id: 'web-dock',
     class: 'web-dock',
     hidden: true,
-    'aria-label': 'Mini-navegador acoplado',
+    'aria-label': 'Docked mini-browser',
   }, bar, viewport);
 
   let boundsRaf = null;
@@ -104,18 +104,18 @@ export function createWebDock() {
     clear(statusEl);
     if (state.mode === 'takeover') {
       statusEl.append(
-        h('span', { class: 'web-status-pill takeover' }, 'Sua vez — faça o login abaixo'),
+        h('span', { class: 'web-status-pill takeover' }, 'Your turn — sign in below'),
         h('button', {
           type: 'button',
           class: 'btn primary small',
           onClick: () => api.web?.resumeTakeover?.(),
-        }, 'Pronto, pode continuar'),
+        }, 'Done, continue'),
       );
     } else {
       statusEl.append(
         h('span', { class: 'web-status-pill agent' },
           h('span', { class: 'web-spin', 'aria-hidden': 'true' }, ico('refresh', 11)),
-          h('span', null, 'Agente navegando…')),
+          h('span', null, 'Agent browsing…')),
       );
     }
 

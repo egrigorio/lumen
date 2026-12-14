@@ -26,7 +26,7 @@ function findTypst() {
 // `abs`: arquivo .typ; `root`: raiz do projeto Typst (o vault), para `#import` e imagens em pastas vizinhas.
 // Devolve { ok: true, pdf } | { ok: false, missing: true } | { ok: false, error }.
 async function compileTypst(abs, root) {
-  if (!/\.typ$/i.test(abs)) throw new Error('Só é possível compilar arquivos .typ.');
+  if (!/\.typ$/i.test(abs)) throw new Error('Only .typ files can be compiled.');
   const bin = findTypst();
   if (!bin) return { ok: false, missing: true };
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'lumen-typst-'));
@@ -40,7 +40,7 @@ async function compileTypst(abs, root) {
       });
       let err = '';
       child.stderr.on('data', (d) => { if (err.length < MAX_ERROR * 2) err += d; });
-      const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('A compilação do Typst demorou demais (mais de 60 s).')); }, TIMEOUT_MS);
+      const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('Typst compilation took too long (over 60s).')); }, TIMEOUT_MS);
       child.on('error', (e) => { clearTimeout(timer); reject(e); });
       child.on('close', (c) => { clearTimeout(timer); resolve({ code: c, stderr: err }); });
     });
@@ -52,11 +52,11 @@ async function compileTypst(abs, root) {
       for (const r of new Set(roots.filter(Boolean))) {
         msg = msg.split(`${r}${path.sep}`).join('').split(`${r}/`).join('');
       }
-      msg = msg.trim().slice(0, MAX_ERROR) || `typst terminou com código ${code}.`;
+      msg = msg.trim().slice(0, MAX_ERROR) || `typst exited with code ${code}.`;
       return { ok: false, error: msg, problem: classifyError(msg), canUpgrade: Boolean(brewFor(bin)) };
     }
     const pdf = await fsp.readFile(out).catch(() => null);
-    if (!pdf?.length) return { ok: false, error: 'O Typst terminou sem gerar o PDF.', problem: { kind: 'other' } };
+    if (!pdf?.length) return { ok: false, error: 'Typst finished without generating a PDF.', problem: { kind: 'other' } };
     return { ok: true, pdf };
   } finally {
     fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
@@ -101,11 +101,11 @@ async function typstVersion(bin) {
 // Atualiza o Typst com o Homebrew (`brew upgrade typst`). Só roda por clique do usuário.
 async function upgradeTypst() {
   if (process.platform === 'win32') {
-    throw new Error('No Windows, atualize o Typst pelo gerenciador em que ele foi instalado (ex.: winget ou cargo).');
+    throw new Error('On Windows, update Typst using the package manager it was installed with (e.g., winget or cargo).');
   }
   const bin = findTypst();
   const brew = brewFor(bin);
-  if (!brew) throw new Error('Este Typst não foi instalado pelo Homebrew. Atualize-o pelo mesmo meio em que foi instalado.');
+  if (!brew) throw new Error('This Typst installation was not installed via Homebrew. Update it using the same method you used to install it.');
   const before = await typstVersion(bin);
   const { code, output } = await new Promise((resolve, reject) => {
     const child = spawn(brew, ['upgrade', 'typst'], {
@@ -116,12 +116,12 @@ async function upgradeTypst() {
     const keep = (d) => { out = (out + d).slice(-MAX_ERROR); };
     child.stdout.on('data', keep);
     child.stderr.on('data', keep);
-    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('A atualização demorou demais (mais de 10 min).')); }, 10 * 60_000);
+    const timer = setTimeout(() => { child.kill('SIGKILL'); reject(new Error('The update took too long (over 10 min).')); }, 10 * 60_000);
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
     child.on('close', (c) => { clearTimeout(timer); resolve({ code: c, output: out }); });
   });
   const after = await typstVersion(findTypst());
-  if (code !== 0 && after === before) throw new Error(output.trim().split('\n').slice(-4).join('\n') || `brew terminou com código ${code}.`);
+  if (code !== 0 && after === before) throw new Error(output.trim().split('\n').slice(-4).join('\n') || `brew exited with code ${code}.`);
   return { before, after };
 }
 

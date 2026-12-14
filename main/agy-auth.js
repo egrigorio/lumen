@@ -10,7 +10,7 @@ function getSafeStorage() {
   try { return require('electron').safeStorage; } catch { return null; }
 }
 
-function authRequiredError(message = 'Conecte o Antigravity para continuar.') {
+function authRequiredError(message = 'Connect Antigravity to continue.') {
   const err = new Error(message);
   err.code = 'AUTH_REQUIRED';
   return err;
@@ -66,7 +66,7 @@ class AgyAuthStore {
 
   setApiKey(apiKey) {
     const clean = String(apiKey || '').trim();
-    if (!clean) throw new Error('Insira uma chave de API válida.');
+    if (!clean) throw new Error('Please enter a valid API key.');
     this.memoryKey = clean;
     let encrypted = null;
     if (this.#canEncrypt()) {

@@ -162,17 +162,17 @@ export function createFindBar({ getProvider, host }) {
   let provider = null;
   let open = false;
   const count = h('span', { class: 'find-count muted' });
-  const input = h('input', { type: 'search', class: 'find-input', placeholder: 'Buscar no documento', spellcheck: false, 'aria-label': 'Buscar no documento' });
+  const input = h('input', { type: 'search', class: 'find-input', placeholder: 'Find in document', spellcheck: false, 'aria-label': 'Find in document' });
   const report = ({ current, total, pending }) => {
     if (pending) { count.textContent = '…'; return; }
-    count.textContent = input.value ? (total ? `${current}/${total}` : 'Nada encontrado') : '';
+    count.textContent = input.value ? (total ? `${current}/${total}` : 'No matches') : '';
     bar.classList.toggle('none', Boolean(input.value) && !total);
   };
   const bar = h('div', { class: 'find-bar', role: 'search', hidden: true },
     ico('search', 13), input, count,
-    h('button', { class: 'icon-btn small', title: 'Anterior (⇧⌘G)', 'aria-label': 'Ocorrência anterior', onClick: () => step(-1) }, ico('chevron-left', 14, 'rot90')),
-    h('button', { class: 'icon-btn small', title: 'Próxima (⌘G)', 'aria-label': 'Próxima ocorrência', onClick: () => step(1) }, ico('chevron-right', 14, 'rot90')),
-    h('button', { class: 'icon-btn small', title: 'Fechar (Esc)', 'aria-label': 'Fechar busca', onClick: () => close() }, ico('x', 13)));
+    h('button', { class: 'icon-btn small', title: 'Previous (⇧⌘G)', 'aria-label': 'Previous match', onClick: () => step(-1) }, ico('chevron-left', 14, 'rot90')),
+    h('button', { class: 'icon-btn small', title: 'Next (⌘G)', 'aria-label': 'Next match', onClick: () => step(1) }, ico('chevron-right', 14, 'rot90')),
+    h('button', { class: 'icon-btn small', title: 'Close (Esc)', 'aria-label': 'Close search', onClick: () => close() }, ico('x', 13)));
   host.append(bar);
 
   const ensureProvider = () => {

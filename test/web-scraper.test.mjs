@@ -177,7 +177,7 @@ test('WebScraper: browse abre janela de login quando necessário, re-tenta e ext
       },
     });
 
-    await assert.rejects(() => scraper.browse({ url: 'file:///etc/passwd' }), /Protocolo não permitido/);
+    await assert.rejects(() => scraper.browse({ url: 'file:///etc/passwd' }), /Protocol not allowed/);
 
     const page = await scraper.browse({ url: 'https://www.netacad.com/course/ccna1' });
     assert.equal(loginCalls, 1);
@@ -234,7 +234,7 @@ test('WebScraper: download autenticado salva na pasta da cadeira, evita sobrescr
 
     await assert.rejects(
       () => scraper.download({ url: 'https://www.netacad.com/files/aula-01.pdf', targetDir: '../fora' }),
-      /Caminho fora da pasta de estudo/,
+      /Path is outside the study folder/,
     );
 
     const first = await scraper.download({ url: 'https://www.netacad.com/files/aula-01.pdf', targetDir: 'Redes/NetAcad' });
@@ -307,11 +307,11 @@ test('AgentHost expõe WEB_TOOLS na Home (scope vault), roteia chamadas via MCP 
 
     const blocked = await callDoc('tools/call', { name: 'web_browse', arguments: { url: 'https://portal.edu' } });
     assert.equal(blocked.result.isError, true);
-    assert.match(blocked.result.content[0].text, /restrição de zona/);
+    assert.match(blocked.result.content[0].text, /zone restriction/);
 
     const blockedNote = await callDoc('tools/call', { name: 'lumen_write_note', arguments: { path: 'Redes/Resumo.md', content: '# Teste' } });
     assert.equal(blockedNote.result.isError, true);
-    assert.match(blockedNote.result.content[0].text, /restrição de zona/);
+    assert.match(blockedNote.result.content[0].text, /zone restriction/);
 
     const writeRes = await callVault('tools/call', { name: 'lumen_write_note', arguments: { path: 'Internet Networks/Modulo-1.md', content: '# Módulo 1\nConteúdo' } });
     assert.equal(writeRes.result.isError, undefined);
@@ -334,8 +334,8 @@ test('WebScraper: lumen_write_note valida extensão .md, suporta append e bloque
     vault.configure({ root: dir });
     const scraper = new WebScraper({ vault, onVaultChanged: (p) => changed.push(...p) });
 
-    await assert.rejects(() => scraper.writeNote({ path: 'Internet Networks/script.js', content: 'alert(1)' }), /Apenas arquivos Markdown/);
-    await assert.rejects(() => scraper.writeNote({ path: '../fora.md', content: 'x' }), /Caminho fora da pasta de estudo/);
+    await assert.rejects(() => scraper.writeNote({ path: 'Internet Networks/script.js', content: 'alert(1)' }), /Only Markdown files/);
+    await assert.rejects(() => scraper.writeNote({ path: '../fora.md', content: 'x' }), /Path is outside the study folder/);
 
     const r1 = await scraper.writeNote({ path: 'Internet Networks/Notas.md', content: '# Parte 1' });
     assert.equal(r1.ok, true);

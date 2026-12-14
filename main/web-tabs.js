@@ -17,10 +17,10 @@ function validateHttpUrl(rawUrl) {
   try {
     u = new URL(String(rawUrl || '').trim());
   } catch {
-    throw new Error('URL inválida. Informe um endereço começando com http:// ou https://.');
+    throw new Error('Invalid URL. Please provide an address starting with http:// or https://.');
   }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') {
-    throw new Error(`Protocolo não permitido (${u.protocol}). Apenas http:// e https:// são aceitos.`);
+    throw new Error(`Protocol not allowed (${u.protocol}). Only http:// and https:// are accepted.`);
   }
   return u.toString();
 }
@@ -191,7 +191,7 @@ function createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDes
       awaitPromise,
     });
     if (res?.exceptionDetails) {
-      throw new Error(res.exceptionDetails.text || 'Erro ao avaliar script no frame.');
+      throw new Error(res.exceptionDetails.text || 'Error evaluating script in frame.');
     }
     return res?.result?.value;
   };
@@ -432,7 +432,7 @@ function createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDes
             settled = true;
             cleanup();
             if (!sawDownload) resolve(null);
-            else reject(new Error('Tempo esgotado aguardando conclusão do download.'));
+            else reject(new Error('Timed out waiting for download to complete.'));
           }
         }, timeoutMs);
 
@@ -459,7 +459,7 @@ function createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDes
               }
             } else {
               try { fs.unlinkSync(tmpAbs); } catch {}
-              reject(new Error(`Download interrompido (${state}).`));
+              reject(new Error(`Download interrupted (${state}).`));
             }
           });
         };
@@ -554,7 +554,7 @@ function createElectronTabDriver({ webAuth, getMainWindow, getSession, uniqueDes
       win.webContents.on('did-finish-load', onLoad);
       if (!isDocked) {
         win.on('close', onClose);
-        win.setTitle('Entrar no portal — Feche esta janela após concluir o login');
+        win.setTitle('Sign in to portal — Close this window after signing in');
         win.show();
         win.focus();
       } else {
@@ -686,7 +686,7 @@ class WebTabManager {
     const fn = this._resumeTakeoverFn;
     this._resumeTakeoverFn = null;
     if (fn) {
-      this.#updateDock({ mode: 'agent', action: 'Retomando navegação…' });
+      this.#updateDock({ mode: 'agent', action: 'Resuming navigation…' });
       fn();
       return { ok: true, resumed: true };
     }
@@ -701,7 +701,7 @@ class WebTabManager {
       tabId: tab.id,
       url: tab.lastUrl || targetUrl,
       title: tab.title || '',
-      action: 'Login necessário',
+      action: 'Sign-in required',
     });
     try {
       return await this.driver.showForLogin(tab, targetUrl, {
@@ -709,13 +709,13 @@ class WebTabManager {
       });
     } finally {
       this._resumeTakeoverFn = null;
-      this.#updateDock({ mode: 'agent', action: 'Continuando navegação…' });
+      this.#updateDock({ mode: 'agent', action: 'Continuing navigation…' });
     }
   }
 
   #getTab(tabId) {
     const tab = this.tabs.get(String(tabId || ''));
-    if (!tab) throw new Error(`Aba "${tabId}" não encontrada ou já foi fechada. Use web_open para abrir uma aba.`);
+    if (!tab) throw new Error(`Tab "${tabId}" not found or already closed. Use web_open to open a tab.`);
     return tab;
   }
 
@@ -762,12 +762,12 @@ class WebTabManager {
     if (ref) {
       const hit = tab.refs.get(String(ref).trim());
       if (!hit) {
-        throw new Error(`Referência "${ref}" não encontrada ou desatualizada. Rode web_snapshot para obter novas referências.`);
+        throw new Error(`Reference "${ref}" not found or stale. Run web_snapshot to get updated references.`);
       }
       return hit;
     }
     const needle = String(text || selector || '').toLowerCase().trim();
-    if (!needle) throw new Error('Informe `ref` ou `text` para identificar o elemento.');
+    if (!needle) throw new Error('Provide `ref` or `text` to identify the element.');
     const matches = [];
     for (const el of tab.refs.values()) {
       const hay = `${el.name || ''} ${el.hint || ''} ${el.href || ''}`.toLowerCase();
@@ -778,7 +778,7 @@ class WebTabManager {
       matches.sort((a, b) => a.len - b.len);
       return matches[0].el;
     }
-    throw new Error(`Elemento "${text || selector}" não encontrado no snapshot atual.`);
+    throw new Error(`Element "${text || selector}" not found in the current snapshot.`);
   }
 
   async open({ url }) {
@@ -796,7 +796,7 @@ class WebTabManager {
       refs: new Map(),
     };
     this.tabs.set(id, tab);
-    this.#updateDock({ tabId: id, url: targetUrl, mode: 'agent', action: 'Abrindo página…' });
+    this.#updateDock({ tabId: id, url: targetUrl, mode: 'agent', action: 'Opening page…' });
 
     try {
       const nav = await this.driver.navigate(tab, targetUrl);
@@ -811,14 +811,14 @@ class WebTabManager {
       })) {
         const auth = await this.#runTakeoverLogin(tab, targetUrl);
         if (!auth?.authenticated) {
-          throw new Error('Autenticação necessária no portal, mas o login não foi concluído pelo usuário.');
+          throw new Error('Portal authentication is required, but sign-in was not completed by the user.');
         }
         this.webAuth?.markAuthenticated(auth.finalUrl || targetUrl, auth.title || '');
         await this.driver.waitStable?.(tab);
         raw = await this.driver.snapshot(tab);
       }
       const snap = this.#buildSnapshot(tab, raw);
-      this.#updateDock({ tabId: id, url: snap.url || targetUrl, title: snap.title, action: snap.title ? `Lendo ${snap.title.slice(0, 48)}` : 'Página carregada' });
+      this.#updateDock({ tabId: id, url: snap.url || targetUrl, title: snap.title, action: snap.title ? `Reading ${snap.title.slice(0, 48)}` : 'Page loaded' });
       const hintRec = this.siteHints?.get(snap.url || targetUrl);
       return hintRec ? { ...snap, siteHint: hintRec.hint } : snap;
     } catch (err) {
@@ -847,7 +847,7 @@ class WebTabManager {
     }
     const auth = await this.#runTakeoverLogin(tab, targetUrl);
     if (!auth?.authenticated) {
-      return { ok: false, authenticated: false, tabId: tab.id, message: 'Login cancelado ou não concluído pelo usuário.' };
+      return { ok: false, authenticated: false, tabId: tab.id, message: 'Sign-in canceled or not completed by the user.' };
     }
     const originInfo = this.webAuth?.markAuthenticated(auth.finalUrl || targetUrl, auth.title || '');
     return {
@@ -870,7 +870,7 @@ class WebTabManager {
     const destDirAbs = this.vault.resolve(cleanDirRel);
     const destDirRel = this.vault.rel(destDirAbs);
     if (destDirRel && this.vault.isIgnored?.(destDirRel)) {
-      throw new Error('Pasta de destino oculta ou ignorada no Lumen.');
+      throw new Error('Destination folder is hidden or ignored in Lumen.');
     }
     fs.mkdirSync(destDirAbs, { recursive: true });
     return destDirAbs;
@@ -883,17 +883,17 @@ class WebTabManager {
 
     if (actName === 'navigate') {
       const targetUrl = validateHttpUrl(url);
-      this.#updateDock({ tabId: tab.id, url: targetUrl, action: 'Navegando…' });
+      this.#updateDock({ tabId: tab.id, url: targetUrl, action: 'Navigating…' });
       const nav = await this.driver.navigate(tab, targetUrl);
       let raw = await this.driver.snapshot(tab);
       if (isAuthRequiredResponse({ status: nav.status, url: targetUrl, finalUrl: raw.url, title: raw.title, bodyText: raw.text, hasPasswordInput: raw.hasPasswordInput })) {
         const auth = await this.#runTakeoverLogin(tab, targetUrl);
-        if (!auth?.authenticated) throw new Error('Autenticação necessária no portal.');
+        if (!auth?.authenticated) throw new Error('Portal authentication is required.');
         this.webAuth?.markAuthenticated(auth.finalUrl || targetUrl, auth.title || '');
         raw = await this.driver.snapshot(tab);
       }
       const snap = this.#buildSnapshot(tab, raw);
-      this.#updateDock({ tabId: tab.id, url: snap.url || targetUrl, title: snap.title, action: snap.title ? `Em ${snap.title.slice(0, 48)}` : 'Página carregada' });
+      this.#updateDock({ tabId: tab.id, url: snap.url || targetUrl, title: snap.title, action: snap.title ? `On ${snap.title.slice(0, 48)}` : 'Page loaded' });
       return { ok: true, action: 'navigate', snapshot: snap };
     }
 
@@ -946,7 +946,7 @@ class WebTabManager {
 
     if (actName === 'click') {
       const target = this.#resolveTarget(tab, { ref, text, selector });
-      this.#updateDock({ tabId: tab.id, url: tab.lastUrl, action: target.name ? `Acessando ${String(target.name).slice(0, 40)}` : 'Clicando…' });
+      this.#updateDock({ tabId: tab.id, url: tab.lastUrl, action: target.name ? `Opening ${String(target.name).slice(0, 40)}` : 'Clicking…' });
       const destDirAbs = this.vault?.root ? this.#resolveDestDir(targetDir) : null;
       let downloaded = null;
       if (destDirAbs && this.driver.captureDownloadDuring) {
@@ -973,7 +973,7 @@ class WebTabManager {
       };
     }
 
-    throw new Error(`Ação "${action}" não suportada. Use: click, type, press, scroll, navigate, back ou wait_for.`);
+    throw new Error(`Action "${action}" is not supported. Use: click, type, press, scroll, navigate, back, or wait_for.`);
   }
 
   async runScript({ tabId, steps = [], repeat = null, targetDir = '', maxSteps = 25, timeoutMs = 45000 }) {
@@ -981,7 +981,7 @@ class WebTabManager {
     const topSteps = Array.isArray(steps) ? steps : [];
     const hasRepeat = Boolean(repeat && typeof repeat === 'object' && Array.isArray(repeat.steps) && repeat.steps.length);
     if (!topSteps.length && !hasRepeat) {
-      throw new Error('Informe um array `steps` (e/ou `repeat.steps`) de ações declarativas para executar.');
+      throw new Error('Provide a `steps` array (and/or `repeat.steps`) of declarative actions to run.');
     }
 
     const stepCap = Math.min(Math.max(Number(maxSteps) || 25, 1), 50);
@@ -991,13 +991,13 @@ class WebTabManager {
     const collected = [];
 
     const checkBudget = () => {
-      if (Date.now() > deadline) throw new Error('Tempo limite do web_run_script excedido.');
+      if (Date.now() > deadline) throw new Error('web_run_script timed out.');
       stepsUsed += 1;
-      if (stepsUsed > stepCap) throw new Error(`Limite de ${stepCap} passos do web_run_script excedido.`);
+      if (stepsUsed > stepCap) throw new Error(`web_run_script limit of ${stepCap} steps exceeded.`);
     };
 
     const runOneStep = async (step) => {
-      if (!step || typeof step !== 'object') throw new Error('Cada passo em `steps` deve ser um objeto.');
+      if (!step || typeof step !== 'object') throw new Error('Each item in `steps` must be an object.');
       checkBudget();
       const action = String(step.action || '').trim().toLowerCase();
 
@@ -1040,7 +1040,7 @@ class WebTabManager {
         }
         return res.snapshot || null;
       }
-      throw new Error(`Ação "${step.action}" não permitida em web_run_script. Use: snapshot, click, type, press, scroll, navigate, back, wait_for ou sleep.`);
+      throw new Error(`Action "${step.action}" is not allowed in web_run_script. Use: snapshot, click, type, press, scroll, navigate, back, wait_for, or sleep.`);
     };
 
     for (const s of topSteps) {

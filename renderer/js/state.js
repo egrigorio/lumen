@@ -287,17 +287,17 @@ function awardXp(amount) {
 }
 
 export const ACHIEVEMENTS = [
-  { id: 'first-review', icon: 'cards', name: 'Primeiro cartão', desc: 'Revise o seu primeiro flashcard', test: (s) => s.reviews >= 1 },
-  { id: 'reviews-100', icon: 'layers', name: 'Centena', desc: '100 revisões feitas', test: (s) => s.reviews >= 100 },
-  { id: 'reviews-1000', icon: 'brain', name: 'Memória de elefante', desc: '1000 revisões feitas', test: (s) => s.reviews >= 1000 },
-  { id: 'streak-3', icon: 'flame', name: 'Aquecendo', desc: '3 dias seguidos', test: (s) => s.streak >= 3 },
-  { id: 'streak-7', icon: 'flame', name: 'Semana perfeita', desc: '7 dias seguidos', test: (s) => s.streak >= 7 },
-  { id: 'streak-30', icon: 'trophy', name: 'Imparável', desc: '30 dias seguidos', test: (s) => s.streak >= 30 },
-  { id: 'quiz-first', icon: 'quiz', name: 'Posto à prova', desc: 'Termine um quiz', test: (s) => s.quizzes >= 1 },
-  { id: 'quiz-perfect', icon: 'star', name: 'Nota máxima', desc: '100% em um quiz com 5+ perguntas', test: (s) => s.perfect },
-  { id: 'hours-10', icon: 'clock', name: 'Dez horas', desc: '10 horas de estudo registradas', test: (s) => s.seconds >= 36000 },
-  { id: 'cards-50', icon: 'sparkles', name: 'Colecionador', desc: '50 flashcards criados', test: (s) => s.cards >= 50 },
-  { id: 'level-5', icon: 'bolt', name: 'Nível 5', desc: 'Chegue ao nível 5', test: (s) => s.level >= 5 },
+  { id: 'first-review', icon: 'cards', name: 'First card', desc: 'Review your first flashcard', test: (s) => s.reviews >= 1 },
+  { id: 'reviews-100', icon: 'layers', name: 'Century', desc: '100 reviews completed', test: (s) => s.reviews >= 100 },
+  { id: 'reviews-1000', icon: 'brain', name: 'Elephant memory', desc: '1,000 reviews completed', test: (s) => s.reviews >= 1000 },
+  { id: 'streak-3', icon: 'flame', name: 'Warming up', desc: '3 days in a row', test: (s) => s.streak >= 3 },
+  { id: 'streak-7', icon: 'flame', name: 'Perfect week', desc: '7 days in a row', test: (s) => s.streak >= 7 },
+  { id: 'streak-30', icon: 'trophy', name: 'Unstoppable', desc: '30 days in a row', test: (s) => s.streak >= 30 },
+  { id: 'quiz-first', icon: 'quiz', name: 'Put to the test', desc: 'Finish a quiz', test: (s) => s.quizzes >= 1 },
+  { id: 'quiz-perfect', icon: 'star', name: 'Perfect score', desc: '100% on a quiz with 5+ questions', test: (s) => s.perfect },
+  { id: 'hours-10', icon: 'clock', name: 'Ten hours', desc: '10 hours of study logged', test: (s) => s.seconds >= 36000 },
+  { id: 'cards-50', icon: 'sparkles', name: 'Collector', desc: '50 flashcards created', test: (s) => s.cards >= 50 },
+  { id: 'level-5', icon: 'bolt', name: 'Level 5', desc: 'Reach level 5', test: (s) => s.level >= 5 },
 ];
 
 function checkAchievements() {
@@ -380,7 +380,7 @@ export function movePath(from, to) {
 }
 
 // ---------- Flashcards ----------
-export const topicOf = (card) => card.topic || (card.source ? stripExt(baseName(card.source)) : 'Geral');
+export const topicOf = (card) => card.topic || (card.source ? stripExt(baseName(card.source)) : 'General');
 
 export function addCards(cards, { subjectId, source = null, origin = 'manual' }) {
   const now = Date.now();
@@ -621,7 +621,7 @@ export function buildQuizFromCards(subjectId, count = 10) {
     const options = shuffle([card.back, ...distractors]);
     return { q: card.front, options, answer: options.indexOf(card.back), explain: '', topic: topicOf(card), cardId: card.id };
   }).filter((q) => q.options.length >= 2);
-  return { title: `Prática · ${subject(subjectId).name}`, subject: subjectId, questions, transient: true, id: `local-${uid()}` };
+  return { title: `Practice · ${subject(subjectId).name}`, subject: subjectId, questions, transient: true, id: `local-${uid()}` };
 }
 
 export function shuffle(arr) {

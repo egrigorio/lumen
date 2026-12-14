@@ -24,7 +24,7 @@ function lastAttempt(quizId) {
 export function openCreateQuizModal({ subjectId = null, topics: initialTopics = [] } = {}) {
   const subjectIds = getSubjectIds();
   if (!subjectIds.length) {
-    toast('Adicione pelo menos uma cadeira no espaço de estudo antes de criar um quiz.', { kind: 'info' });
+    toast('Add at least one course to your study space before creating a quiz.', { kind: 'info' });
     return null;
   }
 
@@ -44,7 +44,7 @@ export function openCreateQuizModal({ subjectId = null, topics: initialTopics = 
   const body = h('div', { class: 'gen quiz-create-body' });
   const footer = h('div', { class: 'row end' });
   const m = modal({
-    title: 'Criar Quiz',
+    title: 'Create Quiz',
     width: 580,
     body,
     footer,
@@ -71,17 +71,17 @@ export function openCreateQuizModal({ subjectId = null, topics: initialTopics = 
 
   const runGenerate = async () => {
     if (!state.ai.available) {
-      toast('Nenhum agente de IA conectado. Configure Claude, Antigravity ou OpenCode nas Configurações.', { kind: 'error' });
+      toast('No AI agent connected. Configure Claude, Antigravity, or OpenCode in Settings.', { kind: 'error' });
       return;
     }
     if (!state.data.settings.aiConsent) {
       const remember = h('input', { type: 'checkbox' });
       clear(body).append(h('div', { class: 'notice' }, ico('info', 16),
         h('div', null,
-          h('p', null, `Os materiais selecionados da cadeira serão enviados ao provedor de IA (${providerLabel}) para gerar o quiz.`),
-          h('label', { class: 'check' }, remember, 'Não avisar de novo'))));
+          h('p', null, `Selected course materials will be sent to the AI provider (${providerLabel}) to generate the quiz.`),
+          h('label', { class: 'check' }, remember, 'Do not ask again'))));
       clear(footer).append(
-        h('button', { type: 'button', class: 'btn', onClick: paintForm }, 'Voltar'),
+        h('button', { type: 'button', class: 'btn', onClick: paintForm }, 'Back'),
         h('button', {
           type: 'button',
           class: 'btn primary',
@@ -89,7 +89,7 @@ export function openCreateQuizModal({ subjectId = null, topics: initialTopics = 
             if (remember.checked) updateSettings({ aiConsent: true });
             executeGenerate();
           },
-        }, 'Continuar'));
+        }, 'Continue'));
       return;
     }
     executeGenerate();
@@ -101,11 +101,11 @@ export function openCreateQuizModal({ subjectId = null, topics: initialTopics = 
     const examMode = (indexData.hasExams && useExams) ? examStyle : 'none';
     clear(body).append(h('div', { class: 'gen-wait' },
       h('div', { class: 'spinner' }),
-      h('p', null, `O ${providerLabel} está analisando ${subject(selectedSubject).name} e preparando ${countVal} perguntas…`),
+      h('p', null, `${providerLabel} is analyzing ${subject(selectedSubject).name} and preparing ${countVal} questions…`),
       h('p', { class: 'muted small' }, activeTopics.length
-        ? `Foco nos tópicos: ${activeTopics.join(', ')}`
-        : 'Usando os materiais da cadeira.')));
-    clear(footer).append(h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Cancelar'));
+        ? `Focusing on topics: ${activeTopics.join(', ')}`
+        : 'Using course materials.')));
+    clear(footer).append(h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Cancel'));
 
     try {
       const res = await api.ai.generate({
@@ -133,31 +133,31 @@ export function openCreateQuizModal({ subjectId = null, topics: initialTopics = 
       clear(body).append(h('div', { class: 'gen-wait' },
         ico('check', 30, 'ok'),
         h('p', null, h('strong', null, quiz.title)),
-        h('p', { class: 'muted' }, `${quiz.questions.length} perguntas salvas em Quizzes.`)));
+        h('p', { class: 'muted' }, `${quiz.questions.length} ${quiz.questions.length === 1 ? 'question' : 'questions'} saved to Quizzes.`)));
       clear(footer).append(
-        h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Mais tarde'),
+        h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Later'),
         h('button', {
           type: 'button',
           class: 'btn primary',
           onClick: () => { m.close(); openView('quiz-run', { id: quiz.id }); },
-        }, 'Começar quiz'));
+        }, 'Start quiz'));
     } catch (err) {
       jobId = null;
       if (!m.el.isConnected) return;
       if (isAuthRequiredError(err) && state.ai.provider === 'agy') {
         const connect = () => openAgyAuthModal({ onSuccess: () => { if (m.el.isConnected) executeGenerate(); } });
         clear(body).append(h('div', { class: 'notice' }, ico('lock', 16), h('div', null,
-          h('strong', null, 'Conecte o Antigravity para continuar'),
-          h('p', { class: 'muted small' }, 'Entre com sua conta Google ou insira uma chave de API para gerar o quiz.'))));
+          h('strong', null, 'Connect Antigravity to continue'),
+          h('p', { class: 'muted small' }, 'Sign in with your Google account or enter an API key to generate the quiz.'))));
         clear(footer).append(
-          h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Fechar'),
-          h('button', { type: 'button', class: 'btn primary', onClick: connect }, 'Conectar Antigravity'));
+          h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Close'),
+          h('button', { type: 'button', class: 'btn primary', onClick: connect }, 'Connect Antigravity'));
         connect();
       } else {
-        clear(body).append(h('div', { class: 'notice error' }, ico('alert', 16), h('p', null, err.message || 'Falha ao gerar o quiz.')));
+        clear(body).append(h('div', { class: 'notice error' }, ico('alert', 16), h('p', null, err.message || 'Failed to generate quiz.')));
         clear(footer).append(
-          h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Fechar'),
-          h('button', { type: 'button', class: 'btn primary', onClick: paintForm }, 'Tentar de novo'));
+          h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Close'),
+          h('button', { type: 'button', class: 'btn primary', onClick: paintForm }, 'Try again'));
       }
     }
   };
@@ -193,8 +193,8 @@ export function openCreateQuizModal({ subjectId = null, topics: initialTopics = 
 
     const scopeSeg = segmented(
       [
-        { value: 'all', label: 'Cadeira inteira' },
-        { value: 'topics', label: 'Tópicos específicos' },
+        { value: 'all', label: 'Entire course' },
+        { value: 'topics', label: 'Specific topics' },
       ],
       scope,
       (v) => { scope = v; paintForm(); },
@@ -205,25 +205,25 @@ export function openCreateQuizModal({ subjectId = null, topics: initialTopics = 
         topicPool.length
           ? [
             h('div', { class: 'quiz-topics-bar' },
-              h('span', { class: 'muted small' }, `${chosenTopics.size} ${chosenTopics.size === 1 ? 'tópico selecionado' : 'tópicos selecionados'}`),
+              h('span', { class: 'muted small' }, `${chosenTopics.size} ${chosenTopics.size === 1 ? 'topic selected' : 'topics selected'}`),
               h('div', { class: 'row' },
                 h('button', {
                   type: 'button',
                   class: 'btn ghost small',
                   disabled: loadingIndex,
-                  title: 'Re-sintetizar tópicos da cadeira',
+                  title: 'Re-synthesize course topics',
                   onClick: () => loadSubjectIndex(selectedSubject, { force: true }),
-                }, ico('refresh', 12), loadingIndex ? 'Atualizando…' : 'Atualizar tópicos'),
+                }, ico('refresh', 12), loadingIndex ? 'Updating…' : 'Refresh topics'),
                 h('button', {
                   type: 'button',
                   class: 'btn ghost small',
                   onClick: () => { chosenTopics = new Set(topicPool); paintForm(); },
-                }, 'Selecionar todos'),
+                }, 'Select all'),
                 h('button', {
                   type: 'button',
                   class: 'btn ghost small',
                   onClick: () => { chosenTopics.clear(); paintForm(); },
-                }, 'Limpar'))),
+                }, 'Clear'))),
             h('div', { class: 'quiz-topic-chips' }, topicPool.map((topic) => {
               const active = chosenTopics.has(topic);
               return h('button', {
@@ -239,15 +239,15 @@ export function openCreateQuizModal({ subjectId = null, topics: initialTopics = 
             })),
           ]
           : h('p', { class: 'muted small' }, loadingIndex
-            ? 'Analisando materiais da cadeira…'
-            : 'Nenhum tópico extraído ainda — o quiz usará todos os materiais da cadeira.'))
+            ? 'Analyzing course materials…'
+            : 'No topics extracted yet — the quiz will use all course materials.'))
       : '';
 
     const recBanner = weakList.length
       ? h('div', { class: 'quiz-rec-banner' },
         ico('target', 15),
         h('div', { class: 'quiz-rec-text' },
-          'Recomendado reforçar: ',
+          'Recommended to reinforce: ',
           ...weakList.flatMap((w, i) => [
             i > 0 ? ', ' : '',
             h('strong', null, `${w.topic} (${w.pct}%)`),
@@ -260,32 +260,32 @@ export function openCreateQuizModal({ subjectId = null, topics: initialTopics = 
             chosenTopics = new Set(weakList.map((w) => w.topic));
             paintForm();
           },
-        }, 'Aplicar sugestão'))
+        }, 'Apply suggestion'))
       : '';
 
     const examsBlock = indexData.hasExams
       ? h('div', { class: 'quiz-exams-box' },
         h('div', { class: 'quiz-exams-head' },
-          h('span', { class: 'quiz-exams-title' }, ico('file-text', 14), h('strong', null, 'Exames anteriores')),
+          h('span', { class: 'quiz-exams-title' }, ico('file-text', 14), h('strong', null, 'Past exams')),
           segmented(
             [
-              { value: 'none', label: 'Não usar exames' },
-              { value: 'use', label: 'Basear em exames anteriores' },
+              { value: 'none', label: 'Do not use exams' },
+              { value: 'use', label: 'Base on past exams' },
             ],
             useExams ? 'use' : 'none',
             (v) => { useExams = v === 'use'; paintForm(); },
           )),
-        useExams && h('div', { class: 'quiz-exam-modes', role: 'radiogroup', 'aria-label': 'Modo de uso dos exames' },
+        useExams && h('div', { class: 'quiz-exam-modes', role: 'radiogroup', 'aria-label': 'Exam usage mode' },
           [
             {
               id: 'exact',
-              title: 'Perguntas exatas dos exames',
-              desc: 'Inclui questões exatamente como escritas nas provas anteriores.',
+              title: 'Exact exam questions',
+              desc: 'Includes questions exactly as written in past exams.',
             },
             {
               id: 'style',
-              title: 'Novas questões no estilo dos exames',
-              desc: 'Gera perguntas inéditas seguindo o formato e nível das provas.',
+              title: 'New questions in exam style',
+              desc: 'Generates new questions matching the format and difficulty of past exams.',
             },
           ].map((opt) => {
             const active = examStyle === opt.id;
@@ -304,45 +304,45 @@ export function openCreateQuizModal({ subjectId = null, topics: initialTopics = 
     const countSelect = h('select', {
       class: 'select',
       onChange: (e) => { countVal = Number(e.target.value); },
-    }, [5, 10, 15, 20].map((n) => h('option', { value: n, selected: n === countVal }, `${n} perguntas`)));
+    }, [5, 10, 15, 20].map((n) => h('option', { value: n, selected: n === countVal }, `${n} questions`)));
 
     const langSelect = h('select', {
       class: 'select',
       onChange: (e) => { languageVal = e.target.value; },
     }, [
-      { value: '', label: 'Idioma do material' },
-      { value: 'português', label: 'Português' },
-      { value: 'inglês', label: 'Inglês' },
+      { value: '', label: 'Material language' },
+      { value: 'português', label: 'Portuguese' },
+      { value: 'inglês', label: 'English' },
     ].map((o) => h('option', { value: o.value, selected: o.value === languageVal }, o.label)));
 
     const extraInput = h('input', {
       class: 'input',
       value: extraFocus,
-      placeholder: 'Ex.: focar em cálculo de sub-rede /26',
+      placeholder: 'e.g. focus on /26 subnet calculations',
       onInput: (e) => { extraFocus = e.target.value; },
     });
 
     clear(body).append(
-      h('label', { class: 'field' }, h('span', null, 'Cadeira'), subjSelect),
-      h('div', { class: 'field' }, h('span', null, 'Abrangência'), scopeSeg),
+      h('label', { class: 'field' }, h('span', null, 'Course'), subjSelect),
+      h('div', { class: 'field' }, h('span', null, 'Scope'), scopeSeg),
       topicsBlock,
       recBanner,
       examsBlock,
       h('div', { class: 'row gap' },
-        h('label', { class: 'field grow' }, h('span', null, 'Quantidade'), countSelect),
-        h('label', { class: 'field grow' }, h('span', null, 'Idioma'), langSelect)),
-      h('label', { class: 'field' }, h('span', null, 'Instruções extras (opcional)'), extraInput),
+        h('label', { class: 'field grow' }, h('span', null, 'Count'), countSelect),
+        h('label', { class: 'field grow' }, h('span', null, 'Language'), langSelect)),
+      h('label', { class: 'field' }, h('span', null, 'Extra instructions (optional)'), extraInput),
     );
 
     clear(footer).append(
-      h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Cancelar'),
+      h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Cancel'),
       h('button', {
         type: 'button',
         class: 'btn primary',
         disabled: !state.ai.available,
-        title: state.ai.available ? `Gerar com ${providerLabel}` : 'Conecte um provedor de IA nas Configurações',
+        title: state.ai.available ? `Generate with ${providerLabel}` : 'Connect an AI provider in Settings',
         onClick: runGenerate,
-      }, ico('sparkles', 13), 'Gerar quiz'),
+      }, ico('sparkles', 13), 'Generate quiz'),
     );
   }
 
@@ -383,20 +383,20 @@ export function renderQuizList(container) {
     const practiceable = allSubjects.filter((id) => spaceCards().filter((c) => c.subject === id && c.type === 'basic').length >= 4);
 
     page.append(h('header', { class: 'page-header' },
-      h('div', null, h('h1', null, 'Quizzes'), h('p', { class: 'muted' }, 'Teste-se com perguntas de múltipla escolha no estilo de prova')),
+      h('div', null, h('h1', null, 'Quizzes'), h('p', { class: 'muted' }, 'Test yourself with exam-style multiple-choice questions')),
       allSubjects.length > 0 && h('button', {
         type: 'button',
         class: 'btn primary',
         onClick: () => openCreateQuizModal({ subjectId: mapSubjectId }),
-      }, ico('plus', 14), 'Criar Quiz')));
+      }, ico('plus', 14), 'Create Quiz')));
 
     if (practiceable.length) {
-      page.append(h('div', { class: 'section-head' }, h('h2', null, 'Prática rápida'), h('span', { class: 'muted small' }, '10 perguntas a partir dos seus flashcards, com prioridade para os que mais erra')),
+      page.append(h('div', { class: 'section-head' }, h('h2', null, 'Quick practice'), h('span', { class: 'muted small' }, '10 questions from your flashcards, prioritizing the ones you miss most')),
         h('div', { class: 'grid small' }, practiceable.map((id) => {
           const s = subject(id);
           return h('button', { class: 'card quick', style: { '--subject': s.color }, onClick: () => {
             const quiz = buildQuizFromCards(id, 10);
-            if (!quiz) return toast('São precisos pelo menos 4 cartões.', { kind: 'error' });
+            if (!quiz) return toast('At least 4 cards are required.', { kind: 'error' });
             transient.set(quiz.id, quiz);
             openView('quiz-run', { id: quiz.id });
           } }, h('span', { class: 'deck-emoji' }, s.emoji), h('span', { class: 'quick-name' }, s.name), ico('play', 14));
@@ -419,28 +419,28 @@ export function renderQuizList(container) {
           )
           : h('select', {
             class: 'select small',
-            'aria-label': 'Cadeira do mapa de tópicos',
+            'aria-label': 'Topic map course',
             onChange: (e) => { mapSubjectId = e.target.value; ensureMapIndexed(mapSubjectId); paint(); },
           }, allSubjects.map((id) => h('option', { value: id, selected: id === mapSubjectId }, subject(id).name)));
 
       const mapSection = h('section', { class: 'topic-map' },
         h('div', { class: 'section-head topic-map-head' },
-          h('h2', null, 'Mapa de tópicos'),
+          h('h2', null, 'Topic map'),
           h('div', { class: 'row', style: { gap: '8px', alignItems: 'center' } },
             h('button', {
               type: 'button',
               class: 'btn ghost small',
               disabled: refreshingTopics,
-              title: 'Re-sintetizar tópicos desta cadeira',
+              title: 'Re-synthesize topics for this course',
               onClick: () => ensureMapIndexed(mapSubjectId, { force: true }),
-            }, ico('refresh', 12), refreshingTopics ? 'Atualizando…' : 'Atualizar tópicos'),
+            }, ico('refresh', 12), refreshingTopics ? 'Updating…' : 'Refresh topics'),
             switcher)));
 
       if (rows.length) {
         mapSection.append(h('div', { class: 'list topic-map-list' }, rows.map((row) => h('div', { class: 'list-row topic-map-row' },
           h('div', { class: 'topic-map-main' },
             h('strong', null, row.topic),
-            h('span', { class: 'muted small' }, row.total > 0 ? `${row.correct}/${row.total} acertos` : 'Ainda não praticado')),
+            h('span', { class: 'muted small' }, row.total > 0 ? `${row.correct}/${row.total} correct` : 'Not practiced yet')),
           h('div', { class: 'topic-bar-wrap', 'aria-hidden': 'true' },
             h('span', { class: 'topic-bar', style: { width: `${row.total > 0 ? Math.max(row.meta.pct, 6) : 0}%`, background: row.meta.barColor } })),
           h('span', { class: `pill ${row.meta.pillClass}` }, row.meta.label),
@@ -448,20 +448,20 @@ export function renderQuizList(container) {
             type: 'button',
             class: 'btn small',
             onClick: () => openCreateQuizModal({ subjectId: mapSubjectId, topics: [row.topic] }),
-          }, 'Praticar')))));
+          }, 'Practice')))));
       } else {
-        mapSection.append(h('p', { class: 'muted small' }, 'Nenhum tópico indexado ainda nesta cadeira. Adicione notas ou clique em "+ Criar Quiz".'));
+        mapSection.append(h('p', { class: 'muted small' }, 'No topics indexed in this course yet. Add notes or click "+ Create Quiz".'));
       }
       page.append(mapSection);
     }
 
-    page.append(h('div', { class: 'section-head' }, h('h2', null, 'Quizzes salvos')));
+    page.append(h('div', { class: 'section-head' }, h('h2', null, 'Saved quizzes')));
     const quizzes = spaceQuizzes();
     if (!quizzes.length) {
-      page.append(emptyState('quiz', 'Nenhum quiz salvo',
+      page.append(emptyState('quiz', 'No saved quizzes',
         state.ai.available
-          ? 'Clique em "+ Criar Quiz" acima ou abra um material e escolha "Gerar quiz" no inspetor.'
-          : 'Conecte o Claude, o Antigravity ou o agente padrão (OpenCode) nas Configurações para gerar quizzes.'));
+          ? 'Click "+ Create Quiz" above or open a material and choose "Generate quiz" in the inspector.'
+          : 'Connect Claude, Antigravity, or the default agent (OpenCode) in Settings to generate quizzes.'));
       return;
     }
     const list = h('div', { class: 'list' });
@@ -469,16 +469,16 @@ export function renderQuizList(container) {
       const s = subject(q.subject);
       const a = lastAttempt(q.id);
       const row = h('div', { class: 'list-row quiz-row', onContextmenu: (e) => contextMenu(e, [
-        q.source && { label: 'Abrir material de origem', icon: 'file-text', run: () => openFile(q.source) },
-        { label: 'Excluir quiz', icon: 'trash', danger: true, run: async () => {
-          if (await confirmDialog({ title: `Excluir "${q.title}"?`, message: 'Os resultados anteriores continuam nas estatísticas.', confirmLabel: 'Excluir', danger: true })) deleteQuiz(q.id);
+        q.source && { label: 'Open source material', icon: 'file-text', run: () => openFile(q.source) },
+        { label: 'Delete quiz', icon: 'trash', danger: true, run: async () => {
+          if (await confirmDialog({ title: `Delete "${q.title}"?`, message: 'Previous results will remain in your stats.', confirmLabel: 'Delete', danger: true })) deleteQuiz(q.id);
         } },
       ]) },
       h('span', { class: 'dot', style: { background: s.color } }),
       h('div', { class: 'quiz-row-main' }, h('strong', null, q.title),
-        h('span', { class: 'muted small' }, `${s.name} · ${q.questions.length} perguntas${q.source ? ` · ${baseName(q.source)}` : ''}`)),
-      a ? h('span', { class: `pill ${a.best >= 0.8 ? 'ok' : a.best < 0.5 ? 'warn' : ''}`, title: `${a.count} tentativa(s), última ${relativeTime(a.last.t)}` }, `Melhor ${Math.round(a.best * 100)}%`) : h('span', { class: 'pill' }, 'Novo'),
-      h('button', { class: 'btn small primary', onClick: () => openView('quiz-run', { id: q.id }) }, a ? 'Repetir' : 'Começar'));
+        h('span', { class: 'muted small' }, `${s.name} · ${q.questions.length} ${q.questions.length === 1 ? 'question' : 'questions'}${q.source ? ` · ${baseName(q.source)}` : ''}`)),
+      a ? h('span', { class: `pill ${a.best >= 0.8 ? 'ok' : a.best < 0.5 ? 'warn' : ''}`, title: `${a.count} ${a.count === 1 ? 'attempt' : 'attempts'}, last ${relativeTime(a.last.t)}` }, `Best ${Math.round(a.best * 100)}%`) : h('span', { class: 'pill' }, 'New'),
+      h('button', { class: 'btn small primary', onClick: () => openView('quiz-run', { id: q.id }) }, a ? 'Retake' : 'Start'));
       list.append(row);
     }
     page.append(list);
@@ -494,7 +494,7 @@ export function renderQuizRun(container, params) {
   const root = h('div', { class: 'review quiz' });
   container.append(root);
   if (!quiz) {
-    root.append(emptyState('quiz', 'Quiz não encontrado', '', h('button', { class: 'btn primary', onClick: () => openView('quiz') }, 'Voltar aos quizzes')));
+    root.append(emptyState('quiz', 'Quiz not found', '', h('button', { class: 'btn primary', onClick: () => openView('quiz') }, 'Back to quizzes')));
     return () => {};
   }
   const s = subject(quiz.subject);
@@ -538,17 +538,17 @@ export function renderQuizRun(container, params) {
           : answers;
 
       if (!filtered.length) {
-        reviewList.append(h('p', { class: 'muted small' }, 'Nenhuma questão neste filtro.'));
+        reviewList.append(h('p', { class: 'muted small' }, 'No questions in this filter.'));
         return;
       }
 
       for (const a of filtered) {
         reviewList.append(h('article', { class: `card quiz-review-card ${a.correct ? 'is-correct' : 'is-wrong'}` },
           h('div', { class: 'quiz-review-card-top' },
-            h('strong', null, `Questão ${a.num}`),
+            h('strong', null, `Question ${a.num}`),
             a.topic && h('span', { class: 'pill' }, a.topic),
             h('span', { class: 'spacer' }),
-            h('span', { class: `pill ${a.correct ? 'ok' : 'warn'}` }, a.correct ? 'Correta' : 'Incorreta')),
+            h('span', { class: `pill ${a.correct ? 'ok' : 'warn'}` }, a.correct ? 'Correct' : 'Incorrect')),
           h('div', { class: 'md quiz-review-q', html: renderMarkdown(a.q) }),
           h('div', { class: 'quiz-review-options' }, a.options.map((opt, oi) => {
             const isCorrect = oi === a.answer;
@@ -586,16 +586,16 @@ export function renderQuizRun(container, params) {
     root.append(
       h('div', { class: 'summary quiz-summary' },
         h('div', { class: `score-ring ${pct >= 80 ? 'ok' : pct < 50 ? 'bad' : ''}`, style: { '--pct': pct } }, h('span', null, `${pct}%`)),
-        h('h1', null, pct >= 80 ? 'Excelente!' : pct >= 50 ? 'Bom trabalho' : 'Vale a pena revisar'),
-        h('p', { class: 'muted' }, `${score} de ${total} certas · +${levelInfo().xp - startXp} XP`),
+        h('h1', null, pct >= 80 ? 'Excellent!' : pct >= 50 ? 'Good job' : 'Worth reviewing'),
+        h('p', { class: 'muted' }, `${score} of ${total} correct · +${levelInfo().xp - startXp} XP`),
         h('div', { class: 'row center wrap' },
-          wrong.length > 0 && h('button', { type: 'button', class: 'btn primary', onClick: startRetryWrong }, ico('refresh', 14), 'Refazer só as erradas'),
-          h('button', { type: 'button', class: 'btn', onClick: startRetryAll }, 'Refazer tudo'),
-          quiz.source && h('button', { type: 'button', class: 'btn', onClick: () => openFile(quiz.source) }, 'Abrir material'),
-          h('button', { type: 'button', class: 'btn', onClick: () => openView('quiz') }, 'Voltar'),
-          h('button', { type: 'button', class: 'btn', onClick: () => openView('stats') }, 'Ver progresso')),
+          wrong.length > 0 && h('button', { type: 'button', class: 'btn primary', onClick: startRetryWrong }, ico('refresh', 14), 'Retry missed only'),
+          h('button', { type: 'button', class: 'btn', onClick: startRetryAll }, 'Retry all'),
+          quiz.source && h('button', { type: 'button', class: 'btn', onClick: () => openFile(quiz.source) }, 'Open material'),
+          h('button', { type: 'button', class: 'btn', onClick: () => openView('quiz') }, 'Back'),
+          h('button', { type: 'button', class: 'btn', onClick: () => openView('stats') }, 'View progress')),
         weakTopics.length > 0 && h('div', { class: 'card left' },
-          h('h3', null, 'Temas a reforçar'),
+          h('h3', null, 'Topics to reinforce'),
           h('div', { class: 'list flat' }, weakTopics.map(([topic, rec]) => {
             const tpPct = Math.round((rec.correct / rec.total) * 100);
             return h('div', { class: 'list-row' },
@@ -605,12 +605,12 @@ export function renderQuizRun(container, params) {
           }))),
         h('section', { class: 'quiz-review-section left' },
           h('div', { class: 'quiz-review-head' },
-            h('h3', null, 'Revisão das questões'),
+            h('h3', null, 'Question review'),
             segmented(
               [
-                { value: 'wrong', label: `Erradas (${wrong.length})` },
-                { value: 'all', label: `Todas (${answers.length})` },
-                { value: 'right', label: `Certas (${rightCount})` },
+                { value: 'wrong', label: `Incorrect (${wrong.length})` },
+                { value: 'all', label: `All (${answers.length})` },
+                { value: 'right', label: `Correct (${rightCount})` },
               ],
               filter,
               (v) => { filter = v; paintReviewCards(); },
@@ -647,7 +647,7 @@ export function renderQuizRun(container, params) {
     const q = questions[index];
     root.append(
       h('div', { class: 'review-top' },
-        h('button', { class: 'icon-btn', title: 'Sair do quiz', 'aria-label': 'Sair do quiz', onClick: () => openView('quiz') }, ico('x', 16)),
+        h('button', { class: 'icon-btn', title: 'Exit quiz', 'aria-label': 'Exit quiz', onClick: () => openView('quiz') }, ico('x', 16)),
         h('div', { class: 'progress grow' }, h('span', { style: { width: `${(index / questions.length) * 100}%` } })),
         h('span', { class: 'muted small' }, `${index + 1} / ${questions.length}`)),
       h('div', { class: 'flash', style: { '--subject': s.color } },
@@ -662,7 +662,7 @@ export function renderQuizRun(container, params) {
         })),
         picked != null && q.explain && h('div', { class: `notice ${picked === q.answer ? 'ok' : ''}` }, ico('info', 15), h('div', { class: 'md', html: renderMarkdown(q.explain) }))),
       h('div', { class: 'grade-bar' }, picked != null && h('button', { class: 'btn primary large', onClick: advance },
-        index + 1 >= questions.length ? 'Ver resultado' : 'Próxima', h('kbd', null, '↩'))));
+        index + 1 >= questions.length ? 'See results' : 'Next', h('kbd', null, '↩'))));
   };
 
   const onKey = (e) => {

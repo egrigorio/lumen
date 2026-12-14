@@ -16,20 +16,20 @@ function emptyView({ files, attachFile, removeFile }) {
   return h('div', { class: 'home-empty' },
     !state.ai.available ? h('div', { class: 'home-warn' },
       ico('alert', 14),
-      h('span', null, 'Nenhuma IA interna conectada. Conecte o Claude, o Antigravity ou instale o agente padrão (OpenCode) nas Configurações.'),
+      h('span', null, 'No built-in AI connected. Connect Claude, Antigravity, or install the default agent (OpenCode) in Settings.'),
       h('button', {
         type: 'button',
         class: 'btn small',
         onClick: () => openSettings({ section: 'ai' }),
-      }, 'Configurar IA')) : '',
+      }, 'Configure AI')) : '',
     recent.length ? h('div', { class: 'home-ctx' },
-      h('span', { class: 'home-ctx-label' }, 'Últimos arquivos vistos'),
+      h('span', { class: 'home-ctx-label' }, 'Recently viewed files'),
       h('div', { class: 'home-ctx-list' }, recent.map((p) => {
         const picked = files.includes(p);
         const sid = subjectOf(p);
         return h('button', {
           class: `home-file ${picked ? 'on' : ''}`,
-          title: picked ? `Remover ${p} do contexto` : `Adicionar ${p} ao contexto`,
+          title: picked ? `Remove ${p} from context` : `Add ${p} to context`,
           'aria-pressed': String(picked),
           style: { '--subject': sid ? subject(sid).color : 'var(--accent)' },
           onClick: () => (picked ? removeFile(p) : attachFile(p)),
@@ -42,9 +42,9 @@ setEmptyView(emptyView);
 
 export function renderHome(container) {
   const historyList = h('div', { class: 'home-history-list' });
-  const side = h('aside', { class: 'home-history', 'aria-label': 'Conversas' },
-    h('button', { class: 'btn home-new', onClick: () => newConversation() }, ico('edit', 14), 'Nova conversa'),
-    h('div', { class: 'home-history-label' }, 'Conversas anteriores'),
+  const side = h('aside', { class: 'home-history', 'aria-label': 'Conversations' },
+    h('button', { class: 'btn home-new', onClick: () => newConversation() }, ico('edit', 14), 'New conversation'),
+    h('div', { class: 'home-history-label' }, 'Previous conversations'),
     historyList);
   const main = h('div', { class: 'home-main' });
   container.append(h('div', { class: 'home-page' }, side, main));
@@ -53,15 +53,15 @@ export function renderHome(container) {
     const act = activeConversation();
     const items = conversations();
     clear(historyList);
-    if (!items.length) { historyList.append(h('p', { class: 'muted small home-history-empty' }, 'As conversas aparecem aqui.')); return; }
+    if (!items.length) { historyList.append(h('p', { class: 'muted small home-history-empty' }, 'Conversations appear here.')); return; }
     for (const c of items) {
       historyList.append(h('button', {
         class: `home-conv ${act?.data.id === c.id ? 'active' : ''}`,
         title: c.title,
         onClick: () => openConversation(c.id),
         onContextmenu: (e) => contextMenu(e, [
-          { label: 'Excluir conversa', icon: 'trash', danger: true, run: async () => {
-            if (await confirmDialog({ title: 'Excluir esta conversa?', message: `"${c.title}" sai do histórico. Não dá para desfazer.`, confirmLabel: 'Excluir', danger: true })) deleteConversation(c.id);
+          { label: 'Delete conversation', icon: 'trash', danger: true, run: async () => {
+            if (await confirmDialog({ title: 'Delete this conversation?', message: `"${c.title}" will be removed from history. This cannot be undone.`, confirmLabel: 'Delete', danger: true })) deleteConversation(c.id);
           } },
         ]),
       }, h('span', { class: 'home-conv-title' }, c.title), h('span', { class: 'muted small' }, relativeTime(c.updatedAt))));

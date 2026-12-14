@@ -16,36 +16,36 @@ export function studyKind(path) {
 
 export function parseStudySet(kind, text) {
   let json;
-  try { json = JSON.parse(text); } catch (err) { return { ok: false, errors: [`JSON inválido: ${err.message}`] }; }
+  try { json = JSON.parse(text); } catch (err) { return { ok: false, errors: [`Invalid JSON: ${err.message}`] }; }
   const errors = [];
   const title = str(json?.title);
   const source = str(json?.source) || null;
   if (kind === 'flashcards') {
-    if (!Array.isArray(json?.cards)) return { ok: false, errors: ['Falta a lista "cards".'] };
+    if (!Array.isArray(json?.cards)) return { ok: false, errors: ['Missing "cards" list.'] };
     const cards = [];
     json.cards.slice(0, 500).forEach((c, i) => {
       const front = str(c?.front);
       const back = str(c?.back);
-      if (!front || !back) { errors.push(`Cartão ${i + 1}: "front" e "back" são obrigatórios.`); return; }
+      if (!front || !back) { errors.push(`Card ${i + 1}: "front" and "back" are required.`); return; }
       cards.push({ front, back, topic: str(c.topic) });
     });
-    return { ok: cards.length > 0, kind, title: title || 'Flashcards', source, cards, errors: cards.length ? errors : [...errors, 'Nenhum cartão válido.'] };
+    return { ok: cards.length > 0, kind, title: title || 'Flashcards', source, cards, errors: cards.length ? errors : [...errors, 'No valid cards.'] };
   }
-  if (!Array.isArray(json?.questions)) return { ok: false, errors: ['Falta a lista "questions".'] };
+  if (!Array.isArray(json?.questions)) return { ok: false, errors: ['Missing "questions" list.'] };
   const questions = [];
   json.questions.slice(0, 500).forEach((item, i) => {
     const q = str(item?.q);
     const options = Array.isArray(item?.options) ? item.options.map((o) => str(typeof o === 'number' ? String(o) : o)) : [];
-    if (!q) { errors.push(`Pergunta ${i + 1}: falta "q".`); return; }
+    if (!q) { errors.push(`Question ${i + 1}: missing "q".`); return; }
     if (options.length < 2 || options.length > 6 || options.some((o) => !o) || new Set(options).size !== options.length) {
-      errors.push(`Pergunta ${i + 1}: "options" precisa de 2 a 6 opções distintas.`); return;
+      errors.push(`Question ${i + 1}: "options" needs 2 to 6 distinct options.`); return;
     }
     if (!Number.isInteger(item.answer) || item.answer < 0 || item.answer >= options.length) {
-      errors.push(`Pergunta ${i + 1}: "answer" deve ser o índice (a partir de 0) da opção correta.`); return;
+      errors.push(`Question ${i + 1}: "answer" must be the 0-based index of the correct option.`); return;
     }
     questions.push({ q, options, answer: item.answer, explain: str(item.explain), topic: str(item.topic) });
   });
-  return { ok: questions.length > 0, kind, title: title || 'Quiz', source, questions, errors: questions.length ? errors : [...errors, 'Nenhuma pergunta válida.'] };
+  return { ok: questions.length > 0, kind, title: title || 'Quiz', source, questions, errors: questions.length ? errors : [...errors, 'No valid questions.'] };
 }
 
 async function syncOne(path, { announce }) {
@@ -60,10 +60,10 @@ async function syncOne(path, { announce }) {
   const source = set.source && state.index.includes(set.source) ? set.source : null;
   if (kind === 'flashcards') {
     const r = syncFileCards(path, { subjectId, source, cards: set.cards });
-    if (announce && r.added) toast(`${r.added} ${r.added === 1 ? 'flashcard importado' : 'flashcards importados'} de "${set.title}"`, { kind: 'success', timeout: 5000 });
+    if (announce && r.added) toast(`${r.added} ${r.added === 1 ? 'flashcard' : 'flashcards'} imported from "${set.title}"`, { kind: 'success', timeout: 5000 });
   } else {
     const r = syncFileQuiz(path, { subjectId, source, title: set.title, questions: set.questions });
-    if (announce && (r.added || r.updated)) toast(`Quiz "${set.title}" ${r.added ? 'importado' : 'atualizado'} (${set.questions.length} perguntas)`, { kind: 'success', timeout: 5000 });
+    if (announce && (r.added || r.updated)) toast(`Quiz "${set.title}" ${r.added ? 'imported' : 'updated'} (${set.questions.length} questions)`, { kind: 'success', timeout: 5000 });
   }
 }
 

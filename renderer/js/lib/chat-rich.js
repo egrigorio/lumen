@@ -64,15 +64,15 @@ export function modelBrandSvg(brand) {
 }
 
 const EFFORT_LABELS = {
-  low: 'Baixo',
-  minimal: 'Baixo',
-  medium: 'Médio',
-  med: 'Médio',
-  normal: 'Médio',
-  default: 'Médio',
-  high: 'Alto',
-  max: 'Alto',
-  xhigh: 'Alto',
+  low: 'Low',
+  minimal: 'Low',
+  medium: 'Medium',
+  med: 'Medium',
+  normal: 'Medium',
+  default: 'Medium',
+  high: 'High',
+  max: 'High',
+  xhigh: 'High',
 };
 
 // Detecta se `configOptions` do provedor expõe controle de esforço/raciocínio.

@@ -92,7 +92,7 @@ test('installMcpForClient recusa sobrescrever arquivo JSON inválido', async () 
 
     await assert.rejects(
       () => installMcpForClient('cursor', { command: 'node', args: [] }, env),
-      /não é um JSON válido/,
+      /not valid JSON/,
     );
   } finally {
     fs.rmSync(env.root, { recursive: true, force: true });

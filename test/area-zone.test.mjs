@@ -41,15 +41,15 @@ test('readMarkdownLines: leitura normal vs modo restrito', () => {
     selection: 'linha 1',
     zone: { kind: 'markdown', from: 2, to: 4, restricted: true },
   });
-  assert.match(restricted, /MODO RESTRITO ATIVO/);
-  assert.match(restricted, /linhas 2–4/);
+  assert.match(restricted, /RESTRICTED MODE ACTIVE/);
+  assert.match(restricted, /lines 2–4/);
   assert.doesNotMatch(restricted, /1\| linha 1/);
   assert.match(restricted, /2\| linha 2/);
   assert.match(restricted, /4\| linha 4/);
   assert.doesNotMatch(restricted, /5\| linha 5/);
 
   const empty = readMarkdownLines(doc, { path: 'a.md', zone: { kind: 'markdown', empty: true, restricted: true } });
-  assert.match(empty, /não contém linhas editáveis/);
+  assert.match(empty, /contains no editable lines/);
 });
 
 test('applyMarkdownEdit: bloqueia fora da zona e atualiza limites ao editar dentro', () => {
@@ -87,7 +87,7 @@ test('applyMarkdownEdit: bloqueia fora da zona e atualiza limites ao editar dent
   // Zona vazia recusa tudo
   const emptyRes = applyMarkdownEdit(doc, [{ op: 'replace_text', find: 'dois', replace: '2' }], { kind: 'markdown', empty: true, restricted: true });
   assert.equal(emptyRes.applied, 0);
-  assert.match(emptyRes.errors[0], /não contém linhas editáveis/);
+  assert.match(emptyRes.errors[0], /contains no editable lines/);
 });
 
 test('validateDocxOpInZone valida todas as operações de blocos', () => {

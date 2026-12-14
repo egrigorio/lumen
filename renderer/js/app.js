@@ -32,7 +32,7 @@ const VIEWS = {
   stats: renderStats,
   agent: renderAgent,
 };
-const VIEW_TITLES = { home: 'Início', cards: 'Flashcards', review: 'Revisão', quiz: 'Quizzes', 'quiz-run': 'Quiz', stats: 'Progresso', agent: 'Agente de IA' };
+const VIEW_TITLES = { home: 'Home', cards: 'Flashcards', review: 'Review', quiz: 'Quizzes', 'quiz-run': 'Quiz', stats: 'Progress', agent: 'AI Agent' };
 const TICK_SECONDS = 15;
 const IDLE_LIMIT = 120;
 
@@ -225,7 +225,7 @@ async function doRenameInner(path, base) {
   renderSplit();
   await store.refreshIndex();
   store.commit('fileMeta'); // a árvore da barra lateral se redesenha
-  if (to !== path) toast(`Renomeado para ${baseName(to)}`);
+  if (to !== path) toast(`Renamed to ${baseName(to)}`);
 }
 
 function renderTabs() {
@@ -236,7 +236,7 @@ function renderTabs() {
     const active = path === focused;
     const visible = !active && (path === mainPath || path === ui.split);
     const isPreview = path === ui.previewTab;
-    const tab = h('div', { class: `tab ${active ? 'active' : ''} ${visible ? 'visible' : ''} ${isPreview ? 'is-preview' : ''}`, title: isPreview ? `${path}\nPré-visualização · ⌥ clique: abrir ao lado · duplo clique: fixar aba` : `${path}\n⌥ clique: abrir ao lado · duplo clique: renomear`, role: 'tab', 'aria-selected': String(active), draggable: 'true', 'data-path': path,
+    const tab = h('div', { class: `tab ${active ? 'active' : ''} ${visible ? 'visible' : ''} ${isPreview ? 'is-preview' : ''}`, title: isPreview ? `${path}\nPreview · ⌥ click: open to the side · double-click: pin tab` : `${path}\n⌥ click: open to the side · double-click: rename`, role: 'tab', 'aria-selected': String(active), draggable: 'true', 'data-path': path,
       onClick: (e) => {
         if (isPreview && e.detail >= 2) {
           lastPinned = { path, at: Date.now() };
@@ -255,19 +255,19 @@ function renderTabs() {
       },
       onDragend: () => { dragTab = null; clearTabDrop(); document.body.classList.remove('dragging-tab'); els.dropHint.className = 'drop-hint'; },
       onContextmenu: (e) => contextMenu(e, [
-        isPreview && { label: 'Fixar aba', run: () => pinTab(path) },
+        isPreview && { label: 'Pin tab', run: () => pinTab(path) },
         isPreview && '-',
-        { label: 'Abrir ao lado', run: () => openSide(path) },
-        ui.split && { label: 'Abrir no painel esquerdo', run: () => openFile(path, { side: false }) },
+        { label: 'Open to the side', run: () => openSide(path) },
+        ui.split && { label: 'Open in left pane', run: () => openFile(path, { side: false }) },
         '-',
-        { label: 'Fechar aba', run: () => closeTab(path) },
-        { label: 'Fechar as outras', run: () => { for (const p of [...ui.tabs]) if (p !== path) closeTab(p); } },
+        { label: 'Close tab', run: () => closeTab(path) },
+        { label: 'Close others', run: () => { for (const p of [...ui.tabs]) if (p !== path) closeTab(p); } },
         '-',
-        { label: 'Mostrar no Finder', run: () => api.shell.reveal(path) },
+        { label: 'Reveal in Finder', run: () => api.shell.reveal(path) },
       ].filter(Boolean)) },
     ico(kindOf(baseName(path)).icon, 13),
     h('span', { class: 'tab-title' }, stripExt(baseName(path))),
-    h('button', { class: 'tab-close', 'aria-label': 'Fechar aba', onClick: (e) => { e.stopPropagation(); closeTab(path); } }, ico('x', 11)));
+    h('button', { class: 'tab-close', 'aria-label': 'Close tab', onClick: (e) => { e.stopPropagation(); closeTab(path); } }, ico('x', 11)));
     els.tabs.append(tab);
     if (active) tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
@@ -324,7 +324,7 @@ function onFocusChange() {
 function inspectorResizer() {
   const apply = (w) => document.documentElement.style.setProperty('--insp-w', `${w}px`);
   try { const w = Number(localStorage.getItem('lumen.inspWidth')); if (w) apply(w); } catch {}
-  const handle = h('div', { class: 'insp-resizer', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Largura do inspetor', title: 'Arraste para mudar a largura' });
+  const handle = h('div', { class: 'insp-resizer', role: 'separator', 'aria-orientation': 'vertical', 'aria-label': 'Inspector width', title: 'Drag to resize' });
   handle.addEventListener('mousedown', (e) => {
     e.preventDefault();
     const startX = e.clientX;
@@ -346,14 +346,14 @@ function inspectorResizer() {
 }
 
 function setupPanes() {
-  panes.main.el = h('section', { class: 'pane pane-main', 'aria-label': 'Painel principal' });
-  panes.side.el = h('section', { class: 'pane pane-side', 'aria-label': 'Painel ao lado' });
+  panes.main.el = h('section', { class: 'pane pane-main', 'aria-label': 'Main pane' });
+  panes.side.el = h('section', { class: 'pane pane-side', 'aria-label': 'Side pane' });
   for (const pane of Object.values(panes)) pane.el.addEventListener('pointerdown', () => setFocus(pane.name), true);
 
   const ratio = Number(localStorage.getItem('lumen.splitRatio')) || 0.5;
   els.panes = h('div', { id: 'panes' });
   els.panes.style.setProperty('--split', String(ratio));
-  const divider = h('div', { class: 'pane-divider', role: 'separator', 'aria-orientation': 'vertical', title: 'Arraste para redimensionar · duplo clique: 50/50' });
+  const divider = h('div', { class: 'pane-divider', role: 'separator', 'aria-orientation': 'vertical', title: 'Drag to resize · double-click: 50/50' });
   divider.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     divider.setPointerCapture(e.pointerId);
@@ -400,7 +400,7 @@ function paintFocus() {
   const s = focus.left % 60;
   clear(els.focus).append(ico(focus.running ? 'pause' : 'timer', 14), h('span', null, `${m}:${String(s).padStart(2, '0')}`));
   els.focus.classList.toggle('running', focus.running);
-  els.focus.title = focus.running ? 'Pausar foco' : 'Iniciar sessão de foco (clique direito para opções)';
+  els.focus.title = focus.running ? 'Pause focus' : 'Start focus session (right-click for options)';
 }
 function toggleFocus() {
   focus.running = !focus.running;
@@ -412,8 +412,8 @@ function toggleFocus() {
         clearInterval(focus.timer);
         focus.running = false;
         focus.left = focus.total;
-        toast('Sessão de foco concluída. Faça uma pausa!', { kind: 'success', timeout: 8000 });
-        try { new Notification('Lumen', { body: 'Sessão de foco concluída. Hora de uma pausa.' }); } catch {}
+        toast('Focus session complete. Take a break!', { kind: 'success', timeout: 8000 });
+        try { new Notification('Lumen', { body: 'Focus session complete. Time for a break.' }); } catch {}
       }
       paintFocus();
     }, 1000);
@@ -446,12 +446,12 @@ function paintUpdate(status) {
   const ready = status?.state === 'ready';
   els.update.hidden = !ready;
   els.update.disabled = false;
-  els.update.querySelector('.update-label').textContent = 'Reiniciar para atualizar';
-  if (ready) els.update.title = `Nova versão pronta${status.message ? `: ${status.message}` : ''}`;
+  els.update.querySelector('.update-label').textContent = 'Restart to update';
+  if (ready) els.update.title = `New version ready${status.message ? `: ${status.message}` : ''}`;
 }
 async function applyUpdate() {
   els.update.disabled = true;
-  els.update.querySelector('.update-label').textContent = 'Reiniciando…';
+  els.update.querySelector('.update-label').textContent = 'Restarting…';
   try { await api.update.apply(); } catch (err) {
     toast(err.message, { kind: 'error', timeout: 8000 });
     paintUpdate(await api.update.status().catch(() => null));
@@ -462,24 +462,24 @@ function onUpdateStatus(status) {
   // Configurações escuta este evento para mostrar o estado da atualização.
   window.dispatchEvent(new CustomEvent('lumen:update', { detail: status }));
   if (!status?.manual) return;
-  if (status.state === 'idle' && status.upToDate) toast('O Lumen está atualizado.', { kind: 'success' });
-  else if (status.state === 'preparing') toast('Nova versão encontrada. Preparando em segundo plano: o botão aparece quando estiver pronta.', { timeout: 6000 });
-  else if (status.state === 'error') toast(`Não foi possível atualizar: ${status.error}`, { kind: 'error', timeout: 10000 });
+  if (status.state === 'idle' && status.upToDate) toast('Lumen is up to date.', { kind: 'success' });
+  else if (status.state === 'preparing') toast('New version found. Preparing in the background: the button will appear when ready.', { timeout: 6000 });
+  else if (status.state === 'error') toast(`Could not update: ${status.error}`, { kind: 'error', timeout: 10000 });
 }
 async function checkUpdates() {
   const status = await api.update.status().catch(() => null);
-  if (status?.state === 'disabled') return toast('A atualização automática só funciona no Lumen instalado (gerado com npm run dist).', { timeout: 6000 });
-  if (status?.state === 'ready') return toast('Já há uma atualização pronta: clique em "Reiniciar para atualizar".');
-  if (status?.state === 'preparing') return toast('A atualização já está sendo preparada.');
-  toast('Procurando atualizações…');
+  if (status?.state === 'disabled') return toast('Automatic updates only work in an installed Lumen build (built with npm run dist).', { timeout: 6000 });
+  if (status?.state === 'ready') return toast('An update is already ready: click "Restart to update".');
+  if (status?.state === 'preparing') return toast('The update is already being prepared.');
+  toast('Checking for updates…');
   api.update.check().catch((err) => toast(err.message, { kind: 'error' }));
 }
 
 function celebrate(event) {
   if (!store.isViewEnabled('celebrations')) return;
-  if (event.kind === 'goal') toast('Meta diária cumprida!', { kind: 'celebrate', timeout: 5000 });
-  else if (event.kind === 'level') toast(`Você subiu para o nível ${event.level}!`, { kind: 'celebrate', timeout: 5000 });
-  else if (event.kind === 'achievement') toast(`Conquista desbloqueada: ${event.achievement.name}`, { kind: 'celebrate', timeout: 5000 });
+  if (event.kind === 'goal') toast('Daily goal reached!', { kind: 'celebrate', timeout: 5000 });
+  else if (event.kind === 'level') toast(`You reached level ${event.level}!`, { kind: 'celebrate', timeout: 5000 });
+  else if (event.kind === 'achievement') toast(`Achievement unlocked: ${event.achievement.name}`, { kind: 'celebrate', timeout: 5000 });
 }
 
 let lastZoomAt = 0;
@@ -600,23 +600,23 @@ async function main() {
   const root = document.getElementById('app');
 
   els.hub = h('div', { id: 'hub' });
-  els.sidebar = h('aside', { id: 'sidebar', 'aria-label': 'Navegação' });
+  els.sidebar = h('aside', { id: 'sidebar', 'aria-label': 'Navigation' });
   els.tabs = h('div', { class: 'tabs', role: 'tablist' });
   els.title = h('div', { class: 'toolbar-title' });
-  els.back = h('button', { class: 'icon-btn', title: 'Voltar (⌘[)', 'aria-label': 'Voltar', onClick: goBack }, ico('chevron-left', 17));
-  els.forward = h('button', { class: 'icon-btn', title: 'Avançar (⌘])', 'aria-label': 'Avançar', onClick: goForward }, ico('chevron-right', 17));
+  els.back = h('button', { class: 'icon-btn', title: 'Back (⌘[)', 'aria-label': 'Back', onClick: goBack }, ico('chevron-left', 17));
+  els.forward = h('button', { class: 'icon-btn', title: 'Forward (⌘])', 'aria-label': 'Forward', onClick: goForward }, ico('chevron-right', 17));
   els.focus = h('button', { class: 'focus-chip', onClick: toggleFocus, onContextmenu: (e) => contextMenu(e, [
-    { label: 'Foco de 25 min', run: () => setFocusLength(25) },
-    { label: 'Foco de 50 min', run: () => setFocusLength(50) },
-    { label: 'Pausa de 5 min', run: () => setFocusLength(5) },
+    { label: '25 min focus', run: () => setFocusLength(25) },
+    { label: '50 min focus', run: () => setFocusLength(50) },
+    { label: '5 min break', run: () => setFocusLength(5) },
     '-',
-    { label: 'Reiniciar', run: () => setFocusLength(focus.total / 60) },
+    { label: 'Reset', run: () => setFocusLength(focus.total / 60) },
   ]) });
-  els.update = h('button', { class: 'update-chip', hidden: true, onClick: applyUpdate }, ico('refresh', 13), h('span', { class: 'update-label' }, 'Reiniciar para atualizar'));
-  els.inspectorToggle = h('button', { class: 'icon-btn', title: 'Inspetor (⌥⌘I)', 'aria-label': 'Mostrar ou ocultar inspetor', onClick: toggleInspector }, ico('sidebar', 16, 'flip'));
-  els.inspector = h('aside', { id: 'inspector', 'aria-label': 'Inspetor' });
+  els.update = h('button', { class: 'update-chip', hidden: true, onClick: applyUpdate }, ico('refresh', 13), h('span', { class: 'update-label' }, 'Restart to update'));
+  els.inspectorToggle = h('button', { class: 'icon-btn', title: 'Inspector (⌥⌘I)', 'aria-label': 'Show or hide inspector', onClick: toggleInspector }, ico('sidebar', 16, 'flip'));
+  els.inspector = h('aside', { id: 'inspector', 'aria-label': 'Inspector' });
   els.navGroup = h('div', { class: 'toolbar-left' },
-    h('button', { class: 'icon-btn', title: 'Barra lateral (⌘\\)', 'aria-label': 'Mostrar ou ocultar barra lateral', onClick: toggleSidebar }, ico('sidebar', 16)),
+    h('button', { class: 'icon-btn', title: 'Sidebar (⌘\\)', 'aria-label': 'Show or hide sidebar', onClick: toggleSidebar }, ico('sidebar', 16)),
     els.back, els.forward);
   const toolbar = els.toolbar = h('header', { id: 'toolbar' },
     els.navGroup,
@@ -624,7 +624,7 @@ async function main() {
     h('div', { class: 'toolbar-right' },
       els.update,
       els.focus,
-      h('button', { class: 'search-chip', title: 'Abrir rapidamente (⌘P)', onClick: () => openPalette('files', { onSpaces: enterHub }) }, ico('search', 14), h('span', null, 'Buscar'), h('kbd', null, fmtShortcut('⌘P'))),
+      h('button', { class: 'search-chip', title: 'Quick open (⌘P)', onClick: () => openPalette('files', { onSpaces: enterHub }) }, ico('search', 14), h('span', null, 'Search'), h('kbd', null, fmtShortcut('⌘P'))),
       els.inspectorToggle));
   els.webDock = createWebDock();
   root.append(els.hub, els.sidebar, h('main', { id: 'main' }, toolbar, h('div', { id: 'stage' }, setupPanes(), inspectorResizer(), els.inspector, els.webDock.el)));
@@ -737,5 +737,5 @@ async function main() {
 
 main().catch((err) => {
   console.error(err);
-  document.getElementById('app').append(h('div', { class: 'empty' }, h('h3', null, 'O Lumen não conseguiu iniciar'), h('p', null, err.message)));
+  document.getElementById('app').append(h('div', { class: 'empty' }, h('h3', null, 'Lumen failed to start'), h('p', null, err.message)));
 });

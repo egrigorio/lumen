@@ -292,8 +292,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
 
     const prompts = logs.filter((x) => x.method === 'session/prompt');
     assert.equal(prompts.length, 2);
-    assert.match(prompts[0].params.prompt[0].text, /<instrucoes_do_sistema>/);
-    assert.doesNotMatch(prompts[1].params.prompt[0].text, /<instrucoes_do_sistema>/);
+    assert.match(prompts[0].params.prompt[0].text, /<system_instructions>/);
+    assert.doesNotMatch(prompts[1].params.prompt[0].text, /<system_instructions>/);
 
     const bashPerm = logs.find((x) => x.bashPerm)?.bashPerm;
     assert.equal(bashPerm.outcome.optionId, 'deny');

@@ -32,9 +32,9 @@ function containsSecret(text) {
 
 function sanitizeHint(hint) {
   const clean = String(hint || '').replace(/\s+/g, ' ').trim();
-  if (!clean) throw new Error('Informe uma dica de navegação não vazia.');
+  if (!clean) throw new Error('Please provide a non-empty navigation hint.');
   if (containsSecret(clean)) {
-    throw new Error('Dica recusada: não é permitido salvar senhas, tokens ou credenciais em Site Hints.');
+    throw new Error('Hint rejected: saving passwords, tokens, or credentials in Site Hints is not allowed.');
   }
   return clean.slice(0, MAX_HINT_CHARS);
 }
@@ -87,7 +87,7 @@ class SiteHintsStore {
 
   save(urlOrDomain, hint) {
     const domain = normalizeDomain(urlOrDomain);
-    if (!domain) throw new Error('Domínio ou URL inválida para salvar Site Hint.');
+    if (!domain) throw new Error('Invalid domain or URL for saving Site Hint.');
     const cleanHint = sanitizeHint(hint);
     const rec = { domain, hint: cleanHint, updatedAt: Date.now() };
     this.map.set(domain, rec);

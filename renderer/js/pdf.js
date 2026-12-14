@@ -25,8 +25,8 @@ function loadLib() {
 
 const thumbsPref = () => { try { return localStorage.getItem('lumen.pdfThumbs') !== '0'; } catch { return true; } };
 const ZOOM_PRESETS = [
-  { label: 'Ajustar à largura', value: 'page-width' },
-  { label: 'Página inteira', value: 'page-fit' },
+  { label: 'Fit to width', value: 'page-width' },
+  { label: 'Fit page', value: 'page-fit' },
   '-',
   ...[0.5, 0.75, 1, 1.25, 1.5, 2, 3].map((v) => ({ label: `${Math.round(v * 100)}%`, value: String(v) })),
 ];
@@ -55,30 +55,30 @@ export function pdfView(body, path, ctx, opts = {}) {
   const viewerEl = h('div', { class: 'pdfViewer' });
   const container = h('div', { class: 'pdf-container', tabindex: '-1' }, viewerEl);
   const thumbList = h('div', { class: 'pdf-thumb-list' });
-  const flaggedEmpty = h('p', { class: 'pdf-thumbs-empty muted small', hidden: true }, 'Nenhuma página marcada. Use a bandeira na barra ou clique com o botão direito numa miniatura.');
+  const flaggedEmpty = h('p', { class: 'pdf-thumbs-empty muted small', hidden: true }, 'No flagged pages. Use the flag in the toolbar or right-click a thumbnail.');
   const filterCtl = segmented([
-    { value: 'all', label: 'Todas' },
-    { value: 'flagged', label: 'Marcadas', icon: 'flag' },
+    { value: 'all', label: 'All' },
+    { value: 'flagged', label: 'Flagged', icon: 'flag' },
   ], filter, (v) => { filter = v; paintFlags(); });
   const layout = h('div', { class: `pdf-layout ${thumbsPref() ? '' : 'thumbs-off'}` },
-    h('aside', { class: 'pdf-thumbs', 'aria-label': 'Miniaturas das páginas' }, h('div', { class: 'pdf-thumbs-head' }, filterCtl), thumbList, flaggedEmpty),
+    h('aside', { class: 'pdf-thumbs', 'aria-label': 'Page thumbnails' }, h('div', { class: 'pdf-thumbs-head' }, filterCtl), thumbList, flaggedEmpty),
     h('div', { class: 'pdf-stage' }, container));
   body.append(layout);
 
   // ---------- Controles (na barra do arquivo, para não criar outra barra) ----------
-  const thumbBtn = h('button', { class: 'icon-btn', title: 'Miniaturas (⌥⌘T)', 'aria-label': 'Mostrar ou ocultar miniaturas', onClick: () => toggleThumbs() }, ico('sidebar', 15));
-  const pageInput = h('input', { class: 'pdf-page-input', inputmode: 'numeric', 'aria-label': 'Página atual', value: '1' });
+  const thumbBtn = h('button', { class: 'icon-btn', title: 'Thumbnails (⌥⌘T)', 'aria-label': 'Show or hide thumbnails', onClick: () => toggleThumbs() }, ico('sidebar', 15));
+  const pageInput = h('input', { class: 'pdf-page-input', inputmode: 'numeric', 'aria-label': 'Current page', value: '1' });
   const pageTotal = h('span', { class: 'pdf-page-total muted' }, '/ –');
   const zoomLabel = h('button', { class: 'pdf-zoom', title: 'Zoom', onClick: (e) => contextMenu(e, ZOOM_PRESETS.map((p) => (p === '-' ? p : { label: p.label, run: () => setScale(p.value) }))) }, '–');
-  const flagBtn = h('button', { class: 'icon-btn flag-btn', title: 'Marcar esta página', 'aria-label': 'Marcar esta página', onClick: () => toggleFlag(currentPage) }, ico('flag', 15));
+  const flagBtn = h('button', { class: 'icon-btn flag-btn', title: 'Flag this page', 'aria-label': 'Flag this page', onClick: () => toggleFlag(currentPage) }, ico('flag', 15));
   const controls = h('div', { class: 'pdf-controls' },
     thumbBtn,
     h('span', { class: 'pdf-sep' }),
     pageInput, pageTotal,
     h('span', { class: 'pdf-sep' }),
-    h('button', { class: 'icon-btn small', title: 'Diminuir zoom (⌘−)', 'aria-label': 'Diminuir zoom', onClick: () => zoom(-1) }, ico('minus', 14)),
+    h('button', { class: 'icon-btn small', title: 'Zoom out (⌘−)', 'aria-label': 'Zoom out', onClick: () => zoom(-1) }, ico('minus', 14)),
     zoomLabel,
-    h('button', { class: 'icon-btn small', title: 'Aumentar zoom (⌘+)', 'aria-label': 'Aumentar zoom', onClick: () => zoom(1) }, ico('plus', 14)),
+    h('button', { class: 'icon-btn small', title: 'Zoom in (⌘+)', 'aria-label': 'Zoom in', onClick: () => zoom(1) }, ico('plus', 14)),
     h('span', { class: 'pdf-sep' }),
     flagBtn);
   ctx.actions.prepend(controls);
@@ -136,7 +136,7 @@ export function pdfView(body, path, ctx, opts = {}) {
     const on = list.includes(currentPage);
     flagBtn.classList.toggle('on', on);
     clear(flagBtn).append(ico(on ? 'flag-filled' : 'flag', 15));
-    flagBtn.title = on ? 'Remover marcador desta página' : 'Marcar esta página';
+    flagBtn.title = on ? 'Remove flag from this page' : 'Flag this page';
   }
 
   function paintPage(n) {
@@ -195,18 +195,18 @@ export function pdfView(body, path, ctx, opts = {}) {
     const frag = document.createDocumentFragment();
     for (let i = 1; i <= doc.numPages; i++) {
       const item = h('div', {
-        class: 'pdf-thumb', role: 'button', tabindex: '0', 'data-page': String(i), title: `Página ${i}`,
+        class: 'pdf-thumb', role: 'button', tabindex: '0', 'data-page': String(i), title: `Page ${i}`,
         onClick: () => goTo(i),
         onKeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goTo(i); } },
         onContextmenu: (e) => contextMenu(e, [
-          { label: isFlagged(i) ? 'Remover marcador' : 'Marcar página', run: () => toggleFlag(i) },
-          { label: `Ir para a página ${i}`, run: () => goTo(i) },
+          { label: isFlagged(i) ? 'Remove flag' : 'Flag page', run: () => toggleFlag(i) },
+          { label: `Go to page ${i}`, run: () => goTo(i) },
         ]),
       },
       h('div', { class: 'pdf-thumb-img', style: { aspectRatio: ratio } }),
       h('div', { class: 'pdf-thumb-foot' },
         h('span', { class: 'pdf-thumb-num' }, String(i)),
-        h('button', { class: 'pdf-thumb-flag', title: 'Marcar/desmarcar', 'aria-label': `Marcar página ${i}`, onClick: (e) => { e.stopPropagation(); toggleFlag(i); } }, ico('flag-filled', 11))));
+        h('button', { class: 'pdf-thumb-flag', title: 'Flag/unflag', 'aria-label': `Flag page ${i}`, onClick: (e) => { e.stopPropagation(); toggleFlag(i); } }, ico('flag-filled', 11))));
       frag.append(item);
       observer.observe(item);
     }
@@ -251,7 +251,7 @@ export function pdfView(body, path, ctx, opts = {}) {
     let data = opts.data;
     if (!data) {
       const res = await fetch(vaultUrl(path));
-      if (!res.ok) throw new Error(`Não foi possível ler o PDF (${res.status}).`);
+      if (!res.ok) throw new Error(`Could not read PDF (${res.status}).`);
       data = new Uint8Array(await res.arrayBuffer());
     }
     if (destroyed) return;
@@ -310,12 +310,12 @@ export function pdfView(body, path, ctx, opts = {}) {
   }
   function inspectorSections(section) {
     const list = flags();
-    const out = [section('Páginas marcadas', list.length
+    const out = [section('Flagged pages', list.length
       ? h('div', { class: 'insp-links' }, list.map((n) => h('button', { class: `link-row ${n === currentPage ? 'current' : ''}`, onClick: () => goTo(n) },
-        ico('flag-filled', 13), h('span', null, `Página ${n}`),
-        h('span', { class: 'link-row-x', role: 'button', title: 'Remover marcador', 'aria-label': `Remover marcador da página ${n}`, onClick: (e) => { e.stopPropagation(); toggleFlag(n); } }, ico('x', 11)))))
-      : h('p', { class: 'muted small' }, 'Marque páginas com a bandeira da barra (ou clique direito numa miniatura) para voltar a elas depois.'))];
-    if (outline?.length) out.push(section('Sumário do PDF', h('div', { class: 'outline' }, outlineTree(outline))));
+        ico('flag-filled', 13), h('span', null, `Page ${n}`),
+        h('span', { class: 'link-row-x', role: 'button', title: 'Remove flag', 'aria-label': `Remove flag from page ${n}`, onClick: (e) => { e.stopPropagation(); toggleFlag(n); } }, ico('x', 11)))))
+      : h('p', { class: 'muted small' }, 'Flag pages using the toolbar flag (or right-click a thumbnail) to return to them later.'))];
+    if (outline?.length) out.push(section('PDF outline', h('div', { class: 'outline' }, outlineTree(outline))));
     return out;
   }
 
@@ -353,9 +353,9 @@ export function pdfView(body, path, ctx, opts = {}) {
         }
         if (curRow.length) pLines.push(curRow.join(' ').replace(/\s+/g, ' ').trim());
         const joined = pLines.filter(Boolean).join('\n');
-        if (joined) lines.push(pages.length > 1 ? `[Página ${pNum}]\n${joined}` : joined);
+        if (joined) lines.push(pages.length > 1 ? `[Page ${pNum}]\n${joined}` : joined);
       }
-      const label = formatRangeLabel(pageNums, 'Página', 'Páginas') || 'Área no PDF';
+      const label = formatRangeLabel(pageNums, 'Page', 'Pages') || 'PDF area';
       return {
         label,
         scopeDetail: label,

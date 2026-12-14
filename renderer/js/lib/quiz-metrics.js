@@ -37,16 +37,16 @@ export function aggregateTopicStats(quizAttempts = [], { spaceId = null, subject
 
 export function topicStatus(stats) {
   if (!stats || !stats.total) {
-    return { status: 'new', pct: 0, label: 'Novo', pillClass: '', barColor: 'var(--border-strong)' };
+    return { status: 'new', pct: 0, label: 'New', pillClass: '', barColor: 'var(--border-strong)' };
   }
   const pct = Math.round((stats.correct / stats.total) * 100);
   if (pct >= 80) {
-    return { status: 'mastered', pct, label: `${pct}% · Dominado`, pillClass: 'ok', barColor: 'var(--good)' };
+    return { status: 'mastered', pct, label: `${pct}% · Mastered`, pillClass: 'ok', barColor: 'var(--good)' };
   }
   if (pct >= 50) {
-    return { status: 'progress', pct, label: `${pct}% · Em progresso`, pillClass: '', barColor: 'var(--accent)' };
+    return { status: 'progress', pct, label: `${pct}% · In progress`, pillClass: '', barColor: 'var(--accent)' };
   }
-  return { status: 'weak', pct, label: `${pct}% · Reforçar`, pillClass: 'warn', barColor: 'var(--warn)' };
+  return { status: 'weak', pct, label: `${pct}% · Needs review`, pillClass: 'warn', barColor: 'var(--warn)' };
 }
 
 export function recommendedWeakTopics(topicStatsMap, { threshold = 0.75, limit = 3 } = {}) {
@@ -109,7 +109,7 @@ export function buildRetryWrongQuiz(originalQuiz, wrongAnswers = []) {
   if (!questions.length) return null;
   return {
     id: `retry-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    title: `${originalQuiz.title} · Revisão de erros`,
+    title: `${originalQuiz.title} · Error review`,
     subject: originalQuiz.subject,
     source: originalQuiz.source || null,
     transient: true,

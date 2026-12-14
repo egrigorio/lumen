@@ -278,8 +278,8 @@ function elementPlainText(el) {
   if (el.type === 'chart') {
     return [el.chart?.title, ...(el.chart?.categories || [])].filter(Boolean).join(' ').trim();
   }
-  if (el.type === 'media') return el.alt || '[Mídia]';
-  if (el.type === 'image') return el.alt || '[Imagem]';
+  if (el.type === 'media') return el.alt || '[Media]';
+  if (el.type === 'image') return el.alt || '[Image]';
   return '';
 }
 
@@ -309,7 +309,7 @@ function openPopover(anchor, content) {
 
 function colorPalette(onPick, allowNone) {
   return h('div', { class: 'docx-swatches' },
-    allowNone && h('button', { type: 'button', class: 'docx-none', onClick: () => onPick(null) }, ico('eraser', 13), 'Sem cor'),
+    allowNone && h('button', { type: 'button', class: 'docx-none', onClick: () => onPick(null) }, ico('eraser', 13), 'No color'),
     h('div', { class: 'docx-grid' }, COLORS.map((c) =>
       h('button', { type: 'button', class: 'docx-swatch', style: { background: c }, title: c, 'aria-label': c, onClick: () => onPick(c) }))));
 }
@@ -583,7 +583,7 @@ function chartSvg(chart, width, height) {
       if (lx > w - 40) return;
       svg.append(svgEl('rect', { x: lx, y: ly - 8, width: 9, height: 9, rx: 2, fill: s.color || '#4f81bd' }));
       const lt = svgEl('text', { x: lx + 12, y: ly, 'font-size': 9.5, fill: '#4b5563' });
-      const label = (s.name || 'Série').slice(0, 14);
+      const label = (s.name || 'Series').slice(0, 14);
       lt.textContent = label;
       svg.append(lt);
       lx += 20 + label.length * 5.5;
@@ -623,11 +623,11 @@ function renderSlideElements(elements, { editable = false, filePath = '', select
       const mediaUrl = filePath && el.mediaPart ? zipUrl(filePath, el.mediaPart) : '';
       const mediaNode = el.mediaKind === 'audio'
         ? h('div', { class: 'pptx-audio-wrap' },
-          h('div', { class: 'pptx-audio-label' }, ico('volume-2', 14), el.alt || 'Áudio'),
+          h('div', { class: 'pptx-audio-label' }, ico('volume-2', 14), el.alt || 'Audio'),
           mediaUrl ? h('audio', { controls: true, preload: 'metadata', src: mediaUrl, onPointerdown: (e) => e.stopPropagation() }) : '')
         : (mediaUrl
           ? h('video', { controls: true, preload: 'metadata', poster: el.poster || undefined, src: mediaUrl, onPointerdown: (e) => { if (e.offsetY > Math.max(24, el.h - 42)) e.stopPropagation(); } })
-          : h('div', { class: 'pptx-media-fallback' }, ico('film', 24), el.alt || 'Vídeo'));
+          : h('div', { class: 'pptx-media-fallback' }, ico('film', 24), el.alt || 'Video'));
       const box = h('div', {
         class: `pptx-el pptx-media ${isSel ? 'selected' : ''}`,
         style,
@@ -842,19 +842,19 @@ export async function pptxView(body, path, ctx) {
 
   // ----- Proteção ao original (igual ao docx-editor.js) -----
   function ensureApproval() {
-    if (readOnly) { toast('Arquivo fora da pasta de estudo: somente leitura.'); return Promise.resolve(false); }
+    if (readOnly) { toast('File outside the study folder: read-only.'); return Promise.resolve(false); }
     if (approved()) return Promise.resolve(true);
     if (approvalPrompt) return approvalPrompt;
     approvalPrompt = new Promise((resolve) => {
       let done = false;
       const finish = (v) => { if (done) return; done = true; approvalPrompt = null; resolve(v); };
       const m = modal({
-        title: 'Editar apresentação',
-        body: h('p', { class: 'muted' }, 'O Lumen não altera materiais originais sem perguntar. Você quer editar este arquivo diretamente (uma cópia de segurança do original fica guardada) ou criar uma cópia editável ao lado?'),
+        title: 'Edit presentation',
+        body: h('p', { class: 'muted' }, 'Lumen does not modify original materials without asking. Do you want to edit this file directly (a backup of the original is kept) or create an editable copy alongside it?'),
         actions: [
-          h('button', { class: 'btn', onClick: () => { finish(false); m.close(); } }, 'Cancelar'),
-          h('button', { class: 'btn', onClick: async () => { m.close(); await editCopy(); finish(false); } }, 'Editar uma cópia'),
-          h('button', { class: 'btn primary', onClick: () => { setFileMeta(path, { pptxEdit: true }); paintStatus(''); finish(true); m.close(); } }, 'Editar o original'),
+          h('button', { class: 'btn', onClick: () => { finish(false); m.close(); } }, 'Cancel'),
+          h('button', { class: 'btn', onClick: async () => { m.close(); await editCopy(); finish(false); } }, 'Edit a copy'),
+          h('button', { class: 'btn primary', onClick: () => { setFileMeta(path, { pptxEdit: true }); paintStatus(''); finish(true); m.close(); } }, 'Edit original'),
         ],
         onClose: () => finish(false),
       });
@@ -867,7 +867,7 @@ export async function pptxView(body, path, ctx) {
       const rel = await api.pptx.copyName(path);
       await api.pptx.write(rel, model, { sourcePath: path });
       setFileMeta(rel, { pptxEdit: true });
-      toast(`Cópia criada: ${baseName(rel)}`);
+      toast(`Copy created: ${baseName(rel)}`);
       openFile(rel);
     } catch (err) { toast(err.message, { kind: 'error' }); }
   }
@@ -879,10 +879,10 @@ export async function pptxView(body, path, ctx) {
   async function doSave() {
     if (!dirty || !approved()) return;
     saving = true;
-    paintStatus('Salvando…');
+    paintStatus('Saving…');
     const p = api.pptx.write(path, model)
-      .then((res) => { mtime = res.mtime; dirty = false; paintStatus('Salvo'); })
-      .catch((err) => { paintStatus(`Erro ao salvar: ${err.message}`, true); toast(err.message, { kind: 'error' }); })
+      .then((res) => { mtime = res.mtime; dirty = false; paintStatus('Saved'); })
+      .catch((err) => { paintStatus(`Save error: ${err.message}`, true); toast(err.message, { kind: 'error' }); })
       .finally(() => { saving = false; pendingPptxSaves.delete(p); });
     pendingPptxSaves.add(p);
     await p;
@@ -892,27 +892,27 @@ export async function pptxView(body, path, ctx) {
   function markDirty() {
     dirty = true;
     ctx.onDirty?.();
-    paintStatus('Alterado…');
+    paintStatus('Modified…');
     save();
     updateOutline();
   }
 
   // ----- UI principal -----
-  const thumbsEl = h('aside', { class: 'pptx-thumbs', 'aria-label': 'Miniaturas dos slides', 'data-scroll': 'thumbs' });
+  const thumbsEl = h('aside', { class: 'pptx-thumbs', 'aria-label': 'Slide thumbnails', 'data-scroll': 'thumbs' });
   const slideEl = h('div', { class: 'pptx-slide' });
   const slideFrame = h('div', { class: 'pptx-slide-frame' }, slideEl);
   const stageWrap = h('div', { class: 'pptx-stage-wrap' }, slideFrame);
   const notesInput = h('textarea', {
     class: 'pptx-notes-input',
-    placeholder: 'Notas do apresentador para este slide…',
-    'aria-label': 'Notas do apresentador',
+    placeholder: 'Speaker notes for this slide…',
+    'aria-label': 'Speaker notes',
   });
   const notesToggleBtn = h('button', { type: 'button', class: 'pptx-notes-toggle', onClick: () => { showNotes = !showNotes; paintNotesPanel(); } });
   const notesPanel = h('div', { class: 'pptx-notes' }, notesToggleBtn, notesInput);
 
   const slideCounter = h('span', { class: 'muted pptx-counter' });
-  const prevBtn = h('button', { type: 'button', class: 'icon-btn tiny', title: 'Slide anterior', 'aria-label': 'Slide anterior', onClick: () => goToSlide(activeIdx - 1) }, ico('chevron-left', 13));
-  const nextBtn = h('button', { type: 'button', class: 'icon-btn tiny', title: 'Próximo slide', 'aria-label': 'Próximo slide', onClick: () => goToSlide(activeIdx + 1) }, ico('chevron-right', 13));
+  const prevBtn = h('button', { type: 'button', class: 'icon-btn tiny', title: 'Previous slide', 'aria-label': 'Previous slide', onClick: () => goToSlide(activeIdx - 1) }, ico('chevron-left', 13));
+  const nextBtn = h('button', { type: 'button', class: 'icon-btn tiny', title: 'Next slide', 'aria-label': 'Next slide', onClick: () => goToSlide(activeIdx + 1) }, ico('chevron-right', 13));
   const foot = h('div', { class: 'pptx-foot' }, h('div', { class: 'pptx-foot-nav' }, prevBtn, slideCounter, nextBtn), statusEl);
 
   // ----- Toolbar (seguindo o guia toolbar: role="toolbar", focusgroup, role="group", aria-pressed) -----
@@ -930,11 +930,11 @@ export async function pptxView(body, path, ctx) {
   };
   const sep = () => h('span', { class: 'docx-sep', role: 'separator', 'aria-orientation': 'vertical' });
 
-  const fontSel = h('select', { class: 'docx-select font', title: 'Fonte', 'aria-label': 'Fonte' },
+  const fontSel = h('select', { class: 'docx-select font', title: 'Font', 'aria-label': 'Font' },
     FONTS.map((f) => h('option', { value: f, style: { fontFamily: fontStack(f) } }, f)));
   fontSel.addEventListener('change', () => execFormat('fontName', fontSel.value));
 
-  const sizeIn = h('input', { type: 'text', class: 'docx-size', value: '18', title: 'Tamanho da fonte', 'aria-label': 'Tamanho da fonte' });
+  const sizeIn = h('input', { type: 'text', class: 'docx-size', value: '18', title: 'Font size', 'aria-label': 'Font size' });
   sizeIn.addEventListener('change', () => {
     const n = Number(sizeIn.value);
     if (n >= 6 && n <= 160) applyFontSize(n);
@@ -943,18 +943,18 @@ export async function pptxView(body, path, ctx) {
   const colorBar = h('span', { class: 'docx-colorbar', style: { background: '#000000' } });
   const hiBar = h('span', { class: 'docx-colorbar', style: { background: 'transparent' } });
 
-  const bBold = tbtn('bold', 'Negrito (⌘B)', () => execFormat('bold'), { toggle: true });
-  const bItalic = tbtn('italic', 'Itálico (⌘I)', () => execFormat('italic'), { toggle: true });
-  const bUnder = tbtn('underline', 'Sublinhado (⌘U)', () => execFormat('underline'), { toggle: true });
-  const bStrike = tbtn('strike', 'Tachado', () => execFormat('strikeThrough'), { toggle: true });
-  const bColor = tbtn(null, 'Cor do texto', () => {
+  const bBold = tbtn('bold', 'Bold (⌘B)', () => execFormat('bold'), { toggle: true });
+  const bItalic = tbtn('italic', 'Italic (⌘I)', () => execFormat('italic'), { toggle: true });
+  const bUnder = tbtn('underline', 'Underline (⌘U)', () => execFormat('underline'), { toggle: true });
+  const bStrike = tbtn('strike', 'Strikethrough', () => execFormat('strikeThrough'), { toggle: true });
+  const bColor = tbtn(null, 'Text color', () => {
     pop?.close?.();
     pop = openPopover(bColor, colorPalette((c) => {
       pop?.close?.();
       if (c) { colorBar.style.background = c; execFormat('foreColor', c); }
     }, false));
   }, { extra: h('span', { class: 'docx-a' }, 'A', colorBar) });
-  const bHi = tbtn(null, 'Cor de destaque', () => {
+  const bHi = tbtn(null, 'Highlight color', () => {
     pop?.close?.();
     pop = openPopover(bHi, colorPalette((c) => {
       pop?.close?.();
@@ -963,18 +963,18 @@ export async function pptxView(body, path, ctx) {
     }, true));
   }, { extra: h('span', { class: 'docx-a' }, ico('highlighter', 13), hiBar) });
 
-  const bAlignL = tbtn('align-left', 'Alinhar à esquerda', () => execFormat('justifyLeft'), { toggle: true });
-  const bAlignC = tbtn('align-center', 'Centralizar', () => execFormat('justifyCenter'), { toggle: true });
-  const bAlignR = tbtn('align-right', 'Alinhar à direita', () => execFormat('justifyRight'), { toggle: true });
-  const bAlignJ = tbtn('align-justify', 'Justificar', () => execFormat('justifyFull'), { toggle: true });
-  const bUl = tbtn('list', 'Lista com marcadores', () => execFormat('insertUnorderedList'), { toggle: true });
-  const bOl = tbtn('list-ordered', 'Lista numerada', () => execFormat('insertOrderedList'), { toggle: true });
-  const bLink = tbtn('link', 'Inserir link', insertLink);
+  const bAlignL = tbtn('align-left', 'Align left', () => execFormat('justifyLeft'), { toggle: true });
+  const bAlignC = tbtn('align-center', 'Align center', () => execFormat('justifyCenter'), { toggle: true });
+  const bAlignR = tbtn('align-right', 'Align right', () => execFormat('justifyRight'), { toggle: true });
+  const bAlignJ = tbtn('align-justify', 'Justify', () => execFormat('justifyFull'), { toggle: true });
+  const bUl = tbtn('list', 'Bulleted list', () => execFormat('insertUnorderedList'), { toggle: true });
+  const bOl = tbtn('list-ordered', 'Numbered list', () => execFormat('insertOrderedList'), { toggle: true });
+  const bLink = tbtn('link', 'Insert link', insertLink);
 
-  const bUndo = tbtn('undo', 'Desfazer (⌘Z)', doUndo);
-  const bRedo = tbtn('redo', 'Refazer (⇧⌘Z)', doRedo);
+  const bUndo = tbtn('undo', 'Undo (⌘Z)', doUndo);
+  const bRedo = tbtn('redo', 'Redo (⇧⌘Z)', doRedo);
 
-  const bBg = tbtn('sun', 'Cor de fundo do slide', () => {
+  const bBg = tbtn('sun', 'Slide background color', () => {
     pop?.close?.();
     pop = openPopover(bBg, colorPalette(async (c) => {
       pop?.close?.();
@@ -987,19 +987,19 @@ export async function pptxView(body, path, ctx) {
     }, false));
   });
 
-  const bShape = tbtn('layers', 'Inserir forma', () => {
+  const bShape = tbtn('layers', 'Insert shape', () => {
     pop?.close?.();
     const menu = h('div', { class: 'pptx-shape-menu' },
       [
-        ['rect', 'Retângulo'],
-        ['roundRect', 'Retângulo arredondado'],
-        ['ellipse', 'Elipse'],
-        ['triangle', 'Triângulo'],
-        ['diamond', 'Losango'],
-        ['rightArrow', 'Seta para a direita'],
-        ['star5', 'Estrela'],
-        ['hexagon', 'Hexágono'],
-        ['callout', 'Balão de chamada'],
+        ['rect', 'Rectangle'],
+        ['roundRect', 'Rounded rectangle'],
+        ['ellipse', 'Ellipse'],
+        ['triangle', 'Triangle'],
+        ['diamond', 'Diamond'],
+        ['rightArrow', 'Right arrow'],
+        ['star5', 'Star'],
+        ['hexagon', 'Hexagon'],
+        ['callout', 'Callout'],
       ].map(([shape, label]) => h('button', {
         type: 'button', class: 'docx-none',
         onClick: () => { pop?.close?.(); insertShape(shape); },
@@ -1007,12 +1007,12 @@ export async function pptxView(body, path, ctx) {
     pop = openPopover(bShape, menu);
   });
 
-  const bTable = tbtn('table', 'Inserir tabela', () => {
+  const bTable = tbtn('table', 'Insert table', () => {
     pop?.close?.();
     pop = openPopover(bTable, tablePicker((r, c) => { pop?.close?.(); insertTable(r, c); }));
   });
 
-  const bFill = tbtn('highlighter', 'Cor de preenchimento da forma', () => {
+  const bFill = tbtn('highlighter', 'Shape fill color', () => {
     if (!selectedEl() || selectedEl().type !== 'shape') return;
     pop?.close?.();
     pop = openPopover(bFill, colorPalette(async (c) => {
@@ -1026,44 +1026,44 @@ export async function pptxView(body, path, ctx) {
     }, true));
   });
 
-  const bDelEl = tbtn('trash', 'Excluir elemento selecionado', deleteSelectedElement);
-  const bThumbs = tbtn('sidebar', 'Mostrar/ocultar miniaturas (⌘⌥T)', () => toggleThumbs(), { toggle: true });
-  const bPresent = tbtn('play', 'Apresentar slides', startPresentation);
+  const bDelEl = tbtn('trash', 'Delete selected element', deleteSelectedElement);
+  const bThumbs = tbtn('sidebar', 'Show/hide thumbnails (⌘⌥T)', () => toggleThumbs(), { toggle: true });
+  const bPresent = tbtn('play', 'Present slides', startPresentation);
 
   const toolbar = h('div', {
     class: 'docx-toolbar pptx-toolbar',
     role: 'toolbar',
     focusgroup: 'toolbar wrap',
-    'aria-label': 'Ferramentas de apresentação',
+    'aria-label': 'Presentation tools',
   },
     h('div', { role: 'group', 'aria-label': 'Slides', class: 'pptx-tgroup' },
-      tbtn('plus', 'Novo slide', () => addSlide(activeIdx + 1)),
-      tbtn('copy', 'Duplicar slide', duplicateSlide),
-      tbtn('trash', 'Excluir slide', deleteCurrentSlide),
+      tbtn('plus', 'New slide', () => addSlide(activeIdx + 1)),
+      tbtn('copy', 'Duplicate slide', duplicateSlide),
+      tbtn('trash', 'Delete slide', deleteCurrentSlide),
       bBg),
     sep(),
-    h('div', { role: 'group', 'aria-label': 'Histórico', class: 'pptx-tgroup' }, bUndo, bRedo),
+    h('div', { role: 'group', 'aria-label': 'History', class: 'pptx-tgroup' }, bUndo, bRedo),
     sep(),
-    h('div', { role: 'group', 'aria-label': 'Inserir', class: 'pptx-tgroup' },
-      tbtn('edit', 'Inserir caixa de texto', insertTextBox),
+    h('div', { role: 'group', 'aria-label': 'Insert', class: 'pptx-tgroup' },
+      tbtn('edit', 'Insert text box', insertTextBox),
       bShape,
-      tbtn('file-image', 'Inserir imagem', insertImageDialog),
+      tbtn('file-image', 'Insert image', insertImageDialog),
       bTable),
     sep(),
-    h('div', { role: 'group', 'aria-label': 'Fonte', class: 'pptx-tgroup' },
+    h('div', { role: 'group', 'aria-label': 'Font', class: 'pptx-tgroup' },
       fontSel,
-      tbtn('minus', 'Diminuir fonte', () => bumpFontSize(-2)),
+      tbtn('minus', 'Decrease font size', () => bumpFontSize(-2)),
       sizeIn,
-      tbtn('plus', 'Aumentar fonte', () => bumpFontSize(2)),
+      tbtn('plus', 'Increase font size', () => bumpFontSize(2)),
       bBold, bItalic, bUnder, bStrike, bColor, bHi),
     sep(),
-    h('div', { role: 'group', 'aria-label': 'Parágrafo', class: 'pptx-tgroup' },
+    h('div', { role: 'group', 'aria-label': 'Paragraph', class: 'pptx-tgroup' },
       bAlignL, bAlignC, bAlignR, bAlignJ, bUl, bOl, bLink),
     sep(),
-    h('div', { role: 'group', 'aria-label': 'Elemento', class: 'pptx-tgroup' },
+    h('div', { role: 'group', 'aria-label': 'Element', class: 'pptx-tgroup' },
       bFill, bDelEl),
     sep(),
-    h('div', { role: 'group', 'aria-label': 'Visualização', class: 'pptx-tgroup' },
+    h('div', { role: 'group', 'aria-label': 'View', class: 'pptx-tgroup' },
       bThumbs, bPresent));
 
   wireToolbarKeyboard(toolbar);
@@ -1076,7 +1076,7 @@ export async function pptxView(body, path, ctx) {
   // ----- Notas do apresentador -----
   function paintNotesPanel() {
     notesPanel.classList.toggle('open', showNotes);
-    clear(notesToggleBtn).append(ico(showNotes ? 'chevron-down' : 'chevron-right', 12), 'Notas do apresentador');
+    clear(notesToggleBtn).append(ico(showNotes ? 'chevron-down' : 'chevron-right', 12), 'Speaker notes');
     const s = currentSlide();
     notesInput.value = s?.notes || '';
   }
@@ -1176,12 +1176,12 @@ export async function pptxView(body, path, ctx) {
       'data-slide-idx': String(idx),
       onClick: () => goToSlide(idx),
       onContextmenu: (e) => contextMenu(e, [
-        { label: 'Novo slide abaixo', run: () => addSlide(idx + 1) },
-        { label: 'Duplicar slide', run: () => { activeIdx = idx; duplicateSlide(); } },
-        idx > 0 && { label: 'Mover para cima', run: () => moveSlide(idx, idx - 1) },
-        idx < model.slides.length - 1 && { label: 'Mover para baixo', run: () => moveSlide(idx, idx + 1) },
+        { label: 'New slide below', run: () => addSlide(idx + 1) },
+        { label: 'Duplicate slide', run: () => { activeIdx = idx; duplicateSlide(); } },
+        idx > 0 && { label: 'Move up', run: () => moveSlide(idx, idx - 1) },
+        idx < model.slides.length - 1 && { label: 'Move down', run: () => moveSlide(idx, idx + 1) },
         model.slides.length > 1 && '-',
-        model.slides.length > 1 && { label: 'Excluir slide', danger: true, run: () => { activeIdx = idx; deleteCurrentSlide(); } },
+        model.slides.length > 1 && { label: 'Delete slide', danger: true, run: () => { activeIdx = idx; deleteCurrentSlide(); } },
       ].filter(Boolean)),
       onDragstart: (e) => { dragSlideIdx = idx; e.dataTransfer.effectAllowed = 'move'; card.classList.add('dragging'); },
       onDragend: () => { dragSlideIdx = -1; card.classList.remove('dragging'); thumbsEl.querySelectorAll('.drop-above, .drop-below').forEach((n) => n.classList.remove('drop-above', 'drop-below')); },
@@ -1447,8 +1447,8 @@ export async function pptxView(body, path, ctx) {
   async function insertLink() {
     if (!(await ensureApproval())) return;
     const host = activeEditableHost();
-    if (!host) { toast('Clique duas vezes em uma caixa de texto para inserir um link.'); return; }
-    const url = await promptDialog({ title: 'Inserir link', label: 'URL', placeholder: 'https://…' });
+    if (!host) { toast('Double-click a text box to insert a link.'); return; }
+    const url = await promptDialog({ title: 'Insert link', label: 'URL', placeholder: 'https://…' });
     if (!url || !/^(https?:|mailto:)/i.test(url)) return;
     restoreSel(host);
     document.execCommand('createLink', false, url);
@@ -1502,16 +1502,16 @@ export async function pptxView(body, path, ctx) {
       background: { type: 'solid', color: '#ffffff' },
       elements: [
         {
-          type: 'shape', shape: 'rect', name: 'Título',
+          type: 'shape', shape: 'rect', name: 'Title',
           x: Math.round(sw * 0.06), y: Math.round(sh * 0.08), w: Math.round(sw * 0.88), h: Math.round(sh * 0.16),
           valign: 'middle',
-          paragraphs: [{ runs: [{ text: 'Título do slide', size: 32, bold: true, color: '#1f2328', font: 'Arial' }] }],
+          paragraphs: [{ runs: [{ text: 'Slide title', size: 32, bold: true, color: '#1f2328', font: 'Arial' }] }],
         },
         {
-          type: 'shape', shape: 'rect', name: 'Conteúdo',
+          type: 'shape', shape: 'rect', name: 'Content',
           x: Math.round(sw * 0.06), y: Math.round(sh * 0.28), w: Math.round(sw * 0.88), h: Math.round(sh * 0.62),
           valign: 'top',
-          paragraphs: [{ bullet: { kind: 'bullet', char: '•', level: 0 }, runs: [{ text: 'Clique duas vezes para editar', size: 20, color: '#333333', font: 'Arial' }] }],
+          paragraphs: [{ bullet: { kind: 'bullet', char: '•', level: 0 }, runs: [{ text: 'Double-click to edit', size: 20, color: '#333333', font: 'Arial' }] }],
         },
       ],
       notes: '',
@@ -1541,7 +1541,7 @@ export async function pptxView(body, path, ctx) {
   }
 
   async function deleteCurrentSlide() {
-    if (model.slides.length <= 1) { toast('A apresentação precisa ter pelo menos um slide.'); return; }
+    if (model.slides.length <= 1) { toast('The presentation must have at least one slide.'); return; }
     if (!(await ensureApproval())) return;
     snapshot();
     model.slides.splice(activeIdx, 1);
@@ -1573,9 +1573,9 @@ export async function pptxView(body, path, ctx) {
     if (!s) return;
     snapshot();
     const el = {
-      type: 'shape', shape: 'rect', name: 'Caixa de texto',
+      type: 'shape', shape: 'rect', name: 'Text box',
       x: 100, y: 120, w: 360, h: 90, valign: 'top',
-      paragraphs: [{ runs: [{ text: 'Novo texto', size: 20, color: '#1f2328', font: 'Arial' }] }],
+      paragraphs: [{ runs: [{ text: 'New text', size: 20, color: '#1f2328', font: 'Arial' }] }],
     };
     s.elements.push(el);
     selectedIdx = s.elements.length - 1;
@@ -1592,7 +1592,7 @@ export async function pptxView(body, path, ctx) {
     if (!s) return;
     snapshot();
     const el = {
-      type: 'shape', shape, name: 'Forma',
+      type: 'shape', shape, name: 'Shape',
       x: 160, y: 140, w: 220, h: 120, valign: 'middle',
       fill: { type: 'solid', color: '#e8f0fe' },
       border: { width: 1.5, color: '#4a86e8', style: 'solid' },
@@ -1714,13 +1714,13 @@ export async function pptxView(body, path, ctx) {
     const presSlide = h('div', { class: 'pptx-slide' });
     const presFrame = h('div', { class: 'pptx-slide-frame' }, presSlide);
     const counter = h('span', { class: 'pptx-pres-count' });
-    const overlay = h('div', { class: 'pptx-present', role: 'dialog', 'aria-label': 'Modo apresentação' },
+    const overlay = h('div', { class: 'pptx-present', role: 'dialog', 'aria-label': 'Presentation mode' },
       presFrame,
       h('div', { class: 'pptx-pres-bar' },
-        h('button', { type: 'button', class: 'icon-btn', title: 'Anterior', onClick: (e) => { e.stopPropagation(); show(idx - 1); } }, ico('chevron-left', 16)),
+        h('button', { type: 'button', class: 'icon-btn', title: 'Previous', onClick: (e) => { e.stopPropagation(); show(idx - 1); } }, ico('chevron-left', 16)),
         counter,
-        h('button', { type: 'button', class: 'icon-btn', title: 'Próximo', onClick: (e) => { e.stopPropagation(); show(idx + 1); } }, ico('chevron-right', 16)),
-        h('button', { type: 'button', class: 'icon-btn', title: 'Sair (Esc)', onClick: (e) => { e.stopPropagation(); close(); } }, ico('x', 16))));
+        h('button', { type: 'button', class: 'icon-btn', title: 'Next', onClick: (e) => { e.stopPropagation(); show(idx + 1); } }, ico('chevron-right', 16)),
+        h('button', { type: 'button', class: 'icon-btn', title: 'Exit (Esc)', onClick: (e) => { e.stopPropagation(); close(); } }, ico('x', 16))));
 
     const resize = () => {
       const { width: sw, height: sh } = model.slideSize;
@@ -1922,7 +1922,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
           const txt = elementPlainText(el).replace(/\s+/g, ' ').trim();
           if (txt) out.push(`  ${txt}`);
         });
-        if (slide.notes?.trim()) out.push(`  Notas: ${slide.notes.trim()}`);
+        if (slide.notes?.trim()) out.push(`  Notes: ${slide.notes.trim()}`);
       });
       return out.join('\n');
     }
@@ -1945,7 +1945,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
             case 'replace_text': {
               const slide = targetModel.slides[sIdx];
               const el = slide?.elements?.[(Number(op.element) || 1) - 1];
-              if (!el || el.type !== 'shape') throw new Error(`Elemento ${op.slide}.${op.element} não encontrado.`);
+              if (!el || el.type !== 'shape') throw new Error(`Element ${op.slide}.${op.element} not found.`);
               const find = String(op.find ?? '');
               const repl = String(op.replace ?? '');
               let count = 0;
@@ -1959,7 +1959,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
                   }
                 }
               }
-              if (!count) throw new Error(`Trecho "${find.slice(0, 60)}" não encontrado no elemento ${op.slide}.${op.element}.`);
+              if (!count) throw new Error(`Snippet "${find.slice(0, 60)}" not found in element ${op.slide}.${op.element}.`);
               jumpSlide = sIdx;
               applied++;
               break;
@@ -1967,7 +1967,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
             case 'set_text': {
               const slide = targetModel.slides[sIdx];
               const el = slide?.elements?.[(Number(op.element) || 1) - 1];
-              if (!el || el.type !== 'shape') throw new Error(`Elemento ${op.slide}.${op.element} não encontrado.`);
+              if (!el || el.type !== 'shape') throw new Error(`Element ${op.slide}.${op.element} not found.`);
               const baseRun = el.paragraphs?.[0]?.runs?.find((r) => !r.type) || { size: 20, color: '#1f2328', font: 'Arial' };
               const baseStyle = { ...baseRun }; delete baseStyle.text;
               el.paragraphs = String(op.text ?? '').split('\n').map((line) => ({
@@ -1980,7 +1980,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
             }
             case 'set_notes': {
               const slide = targetModel.slides[sIdx];
-              if (!slide) throw new Error(`Slide ${op.slide} não existe.`);
+              if (!slide) throw new Error(`Slide ${op.slide} does not exist.`);
               slide.notes = String(op.notes ?? '');
               jumpSlide = sIdx;
               applied++;
@@ -1991,7 +1991,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
               const elements = [];
               if (op.title) {
                 elements.push({
-                  type: 'shape', shape: 'rect', name: 'Título', placeholder: 'title',
+                  type: 'shape', shape: 'rect', name: 'Title', placeholder: 'title',
                   x: Math.round(sw * 0.06), y: Math.round(sh * 0.08), w: Math.round(sw * 0.88), h: Math.round(sh * 0.16),
                   valign: 'middle',
                   paragraphs: [{ runs: [{ text: String(op.title), size: 32, bold: true, color: '#1f2328', font: 'Arial' }] }],
@@ -2000,7 +2000,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
               if (op.body) {
                 const lines = String(op.body).split('\n').filter((l) => l.trim());
                 elements.push({
-                  type: 'shape', shape: 'rect', name: 'Conteúdo', placeholder: 'body',
+                  type: 'shape', shape: 'rect', name: 'Content', placeholder: 'body',
                   x: Math.round(sw * 0.06), y: Math.round(sh * 0.28), w: Math.round(sw * 0.88), h: Math.round(sh * 0.62),
                   valign: 'top',
                   paragraphs: lines.map((l) => {
@@ -2023,8 +2023,8 @@ html, body { margin: 0; padding: 0; background: #fff; }
               break;
             }
             case 'delete_slide': {
-              if (targetModel.slides.length <= 1) throw new Error('Não é possível apagar o único slide.');
-              if (!targetModel.slides[sIdx]) throw new Error(`Slide ${op.slide} não existe.`);
+              if (targetModel.slides.length <= 1) throw new Error('Cannot delete the only slide.');
+              if (!targetModel.slides[sIdx]) throw new Error(`Slide ${op.slide} does not exist.`);
               targetModel.slides.splice(sIdx, 1);
               jumpSlide = Math.min(sIdx, targetModel.slides.length - 1);
               applied++;
@@ -2032,14 +2032,14 @@ html, body { margin: 0; padding: 0; background: #fff; }
             }
             case 'add_text_box': {
               const slide = targetModel.slides[sIdx];
-              if (!slide) throw new Error(`Slide ${op.slide} não existe.`);
+              if (!slide) throw new Error(`Slide ${op.slide} does not exist.`);
               const sr = zone?.restricted ? zoneInfo(targetModel, zone)?.slideRect : null;
               const defX = sr ? sr.x : 80;
               const defY = sr ? sr.y : 120;
               const defW = sr ? Math.max(80, Math.min(400, sr.w)) : 400;
               const defH = sr ? Math.max(40, Math.min(120, sr.h)) : 100;
               const created = {
-                type: 'shape', shape: 'rect', name: 'Caixa de texto',
+                type: 'shape', shape: 'rect', name: 'Text box',
                 x: op.x != null ? Number(op.x) : defX,
                 y: op.y != null ? Number(op.y) : defY,
                 w: op.w != null ? Number(op.w) : defW,
@@ -2058,7 +2058,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
             case 'delete_element': {
               const slide = targetModel.slides[sIdx];
               const eIdx = (Number(op.element) || 1) - 1;
-              if (!slide?.elements?.[eIdx]) throw new Error(`Elemento ${op.slide}.${op.element} não encontrado.`);
+              if (!slide?.elements?.[eIdx]) throw new Error(`Element ${op.slide}.${op.element} not found.`);
               const [removed] = slide.elements.splice(eIdx, 1);
               zone?.elementRefs?.delete(removed);
               jumpSlide = sIdx;
@@ -2066,7 +2066,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
               break;
             }
             default:
-              throw new Error(`Operação desconhecida: ${op.op}`);
+              throw new Error(`Unknown operation: ${op.op}`);
           }
         } catch (err) {
           errors.push(err.message);
@@ -2082,7 +2082,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
         const lz = liveZone();
         return {
           arquivo: path,
-          tipo: 'Apresentação do PowerPoint (.pptx)',
+          tipo: 'PowerPoint Presentation (.pptx)',
           editavel: true,
           slideAtual: activeIdx + 1,
           totalSlides: model.slides.length,
@@ -2099,50 +2099,50 @@ html, body { margin: 0; padding: 0; background: #fff; }
         if (activeArea?.restricted) {
           const lz = liveZone();
           if (!lz || !lz.slide) {
-            return `[MODO RESTRITO ATIVO — o slide selecionado não existe mais em ${path}.]`;
+            return `[RESTRICTED MODE ACTIVE — the selected slide no longer exists in ${path}.]`;
           }
           const slide = model.slides[lz.slide - 1];
-          const elList = lz.elements.size ? formatRangeLabel([...lz.elements], 'elemento', 'elementos') : 'nenhum elemento';
+          const elList = lz.elements.size ? formatRangeLabel([...lz.elements], 'element', 'elements') : 'no elements';
           const out = [
-            `[MODO RESTRITO ATIVO — atuação limitada exclusivamente ao Slide ${lz.slide} (${elList}${lz.inNotes ? ', notas' : ''}) de ${path}. O restante da apresentação está oculto e bloqueado para edição.]`,
+            `[RESTRICTED MODE ACTIVE — actions limited exclusively to Slide ${lz.slide} (${elList}${lz.inNotes ? ', notes' : ''}) of ${path}. The rest of the presentation is hidden and locked from editing.]`,
             `\n=== Slide ${lz.slide} ===`,
           ];
           if (lz.slideRect) {
-            out.push(`Região no slide: x=${lz.slideRect.x}, y=${lz.slideRect.y}, w=${lz.slideRect.w}, h=${lz.slideRect.h}`);
+            out.push(`Slide region: x=${lz.slideRect.x}, y=${lz.slideRect.y}, w=${lz.slideRect.w}, h=${lz.slideRect.h}`);
           }
           (slide.elements || []).forEach((el, i) => {
             if (!lz.elements.has(i + 1)) return;
-            const label = el.type === 'table' ? `tabela ${el.rows?.length || 0}×${el.columns?.length || 0}`
-              : el.type === 'image' ? 'imagem'
-              : el.placeholder === 'title' || el.placeholder === 'ctrTitle' ? 'título'
-              : 'texto';
+            const label = el.type === 'table' ? `table ${el.rows?.length || 0}×${el.columns?.length || 0}`
+              : el.type === 'image' ? 'image'
+              : el.placeholder === 'title' || el.placeholder === 'ctrTitle' ? 'title'
+              : 'text';
             out.push(`[${lz.slide}.${i + 1}] (${label}) ${elementPlainText(el).replace(/\s+/g, ' ').trim()}`);
           });
-          if (lz.inNotes) out.push(`Notas: ${slide.notes?.trim() || '(vazio)'}`);
+          if (lz.inNotes) out.push(`Notes: ${slide.notes?.trim() || '(empty)'}`);
           return out.join('\n');
         }
         const a = Math.max(1, Number(from) || 1);
         const b = Math.min(total, Number(to) || total);
-        const out = [`Apresentação: ${path} — ${total} slide(s)${a > 1 || b < total ? ` (mostrando ${a}–${b})` : ''}. Slide atual: ${activeIdx + 1}.`];
+        const out = [`Presentation: ${path} — ${total} slide(s)${a > 1 || b < total ? ` (showing ${a}–${b})` : ''}. Current slide: ${activeIdx + 1}.`];
         for (let s = a; s <= b; s++) {
           const slide = model.slides[s - 1];
           out.push(`\n=== Slide ${s} ===`);
           (slide.elements || []).forEach((el, i) => {
-            const label = el.type === 'table' ? `tabela ${el.rows?.length || 0}×${el.columns?.length || 0}`
-              : el.type === 'image' ? 'imagem'
-              : el.type === 'chart' ? 'gráfico'
+            const label = el.type === 'table' ? `table ${el.rows?.length || 0}×${el.columns?.length || 0}`
+              : el.type === 'image' ? 'image'
+              : el.type === 'chart' ? 'chart'
               : el.type === 'smartart' ? 'SmartArt'
-              : el.type === 'media' ? 'mídia'
-              : el.placeholder === 'title' || el.placeholder === 'ctrTitle' ? 'título'
-              : 'texto';
+              : el.type === 'media' ? 'media'
+              : el.placeholder === 'title' || el.placeholder === 'ctrTitle' ? 'title'
+              : 'text';
             out.push(`[${s}.${i + 1}] (${label}) ${elementPlainText(el).replace(/\s+/g, ' ').trim()}`);
           });
-          if (slide.notes?.trim()) out.push(`Notas: ${slide.notes.trim()}`);
+          if (slide.notes?.trim()) out.push(`Notes: ${slide.notes.trim()}`);
         }
         return out.join('\n');
       },
       preview({ operations, summary }) {
-        if (!Array.isArray(operations) || !operations.length) throw new Error('Nenhuma operação.');
+        if (!Array.isArray(operations) || !operations.length) throw new Error('No operations.');
         const before = slidesPlainText(model);
         const simModel = clone(model);
         // A zona é copiada para o slide e os elementos equivalentes da cópia (mesma ordem).
@@ -2165,12 +2165,12 @@ html, body { margin: 0; padding: 0; background: #fff; }
           applied,
           errors,
           summary: summary || '',
-          result: `${applied} de ${operations.length} operações aplicadas.${errors.length ? `\nErros:\n- ${errors.join('\n- ')}` : ''}\n\nApresentação agora:\n${this.read()}`,
+          result: `${applied} of ${operations.length} operations applied.${errors.length ? `\nErrors:\n- ${errors.join('\n- ')}` : ''}\n\nPresentation now:\n${this.read()}`,
         };
       },
       async edit({ operations, summary }) {
-        if (!Array.isArray(operations) || !operations.length) throw new Error('Nenhuma operação.');
-        if (!(await ensureApproval())) throw new Error('O usuário não autorizou editar esta apresentação.');
+        if (!Array.isArray(operations) || !operations.length) throw new Error('No operations.');
+        if (!(await ensureApproval())) throw new Error('The user did not approve editing this presentation.');
         const before = clone(model);
         const prevZoneSlideIdx = activeArea?.zone?.slideRef ? model.slides.indexOf(activeArea.zone.slideRef) : -1;
         const prevZoneElIndices = prevZoneSlideIdx >= 0 && activeArea?.zone?.elementRefs
@@ -2193,7 +2193,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
           errors,
           token: applied ? token : null,
           summary: summary || '',
-          result: `${applied} de ${operations.length} operações aplicadas.${errors.length ? `\nErros:\n- ${errors.join('\n- ')}` : ''}\n\nApresentação agora:\n${this.read()}`,
+          result: `${applied} of ${operations.length} operations applied.${errors.length ? `\nErrors:\n- ${errors.join('\n- ')}` : ''}\n\nPresentation now:\n${this.read()}`,
         };
       },
       undo(token) {
@@ -2238,9 +2238,9 @@ html, body { margin: 0; padding: 0; background: #fff; }
     editingIdx = -1;
     dirty = false;
     paintStatus(approved() ? '' : 'Original');
-    statusEl.title = approved() ? '' : 'Ao começar a editar, o Lumen pergunta se você quer editar o original ou uma cópia.';
+    statusEl.title = approved() ? '' : 'When you start editing, Lumen asks whether you want to edit the original or a copy.';
     if (res.warnings?.length) {
-      toast(`Esta apresentação tem ${res.warnings.join(', ')}. O editor não mostra esse conteúdo, que se perde ao salvar.`, { timeout: 6000 });
+      toast(`This presentation contains ${res.warnings.join(', ')}. The editor does not display this content, and it will be lost upon saving.`, { timeout: 6000 });
     }
     renderThumbs();
     renderStage();
@@ -2254,7 +2254,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
     try {
       const s = await api.vault.stat(path);
       if (s.mtime === mtime || saving) return;
-      if (dirty) { paintStatus('Alterado no disco (mantendo a sua versão)'); return; }
+      if (dirty) { paintStatus('Changed on disk (keeping your version)'); return; }
       await load();
     } catch {}
   };
@@ -2286,7 +2286,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
           if (t) textParts.push(`[${sIdx}.${idx + 1}] ${t}`);
         }
       }
-      if (hitNotes && slide.notes?.trim()) textParts.push(`Notas: ${slide.notes.trim()}`);
+      if (hitNotes && slide.notes?.trim()) textParts.push(`Notes: ${slide.notes.trim()}`);
       let slideRect = null;
       if (hitSlide && sr.width > 0 && sr.height > 0) {
         const cl = clampRect(rect, sr);
@@ -2298,10 +2298,10 @@ html, body { margin: 0; padding: 0; background: #fff; }
           h: Math.round(cl.height / sc),
         };
       }
-      const elLabel = formatRangeLabel(elIndices, 'elemento', 'elementos');
+      const elLabel = formatRangeLabel(elIndices, 'element', 'elements');
       const label = hitNotes && !elIndices.length
-        ? `Slide ${sIdx} · Notas`
-        : elLabel ? `Slide ${sIdx} · ${elLabel}` : `Slide ${sIdx} · Área`;
+        ? `Slide ${sIdx} · Notes`
+        : elLabel ? `Slide ${sIdx} · ${elLabel}` : `Slide ${sIdx} · Area`;
       return {
         label,
         scopeDetail: label,
@@ -2336,9 +2336,9 @@ html, body { margin: 0; padding: 0; background: #fff; }
         const t = elementPlainText(el).replace(/\s+/g, ' ').trim();
         if (t) textParts.push(`[${sIdx}.${idx + 1}] ${t}`);
       });
-      if (z.inNotes && z.slideRef.notes?.trim()) textParts.push(`Notas: ${z.slideRef.notes.trim()}`);
-      const elLabel = formatRangeLabel(elIndices, 'elemento', 'elementos');
-      const label = z.inNotes && !elIndices.length ? `Slide ${sIdx} · Notas` : elLabel ? `Slide ${sIdx} · ${elLabel}` : `Slide ${sIdx} · Área`;
+      if (z.inNotes && z.slideRef.notes?.trim()) textParts.push(`Notes: ${z.slideRef.notes.trim()}`);
+      const elLabel = formatRangeLabel(elIndices, 'element', 'elements');
+      const label = z.inNotes && !elIndices.length ? `Slide ${sIdx} · Notes` : elLabel ? `Slide ${sIdx} · ${elLabel}` : `Slide ${sIdx} · Area`;
       return { label, scopeDetail: label, text: textParts.join('\n') };
     },
   };
@@ -2348,7 +2348,7 @@ html, body { margin: 0; padding: 0; background: #fff; }
 
 // Cria uma apresentação vazia e a abre.
 export async function createPptxIn(dir) {
-  const name = await promptDialog({ title: 'Nova apresentação', label: `Em ${dir || 'pasta de estudo'}`, placeholder: 'Apresentação sem título' });
+  const name = await promptDialog({ title: 'New presentation', label: `In ${dir || 'study folder'}`, placeholder: 'Untitled presentation' });
   if (!name) return null;
   try {
     const rel = await api.pptx.create(dir, name);

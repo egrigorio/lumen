@@ -33,26 +33,26 @@ function renderWelcomeStep() {
   const points = [
     {
       icon: 'folder-open',
-      title: 'Suas pastas, no seu ritmo',
-      desc: 'Abra PDFs, notas Markdown, Word, slides e código direto do disco, sem nuvem obrigatória.',
+      title: 'Your folders, at your pace',
+      desc: 'Open PDFs, Markdown notes, Word docs, slides, and code straight from disk — no cloud required.',
     },
     {
       icon: 'cards',
-      title: 'Estudo ativo integrado',
-      desc: 'Flashcards com repetição espaçada, quizzes e acompanhamento diário ligados aos seus arquivos.',
+      title: 'Built-in active study',
+      desc: 'Spaced-repetition flashcards, quizzes, and daily tracking linked directly to your files.',
     },
     {
       icon: 'sparkles',
-      title: 'Assistente nos seus materiais',
-      desc: 'Peça resumos, explicações ou cartões de estudo a partir do documento que estiver lendo.',
+      title: 'Assistant for your materials',
+      desc: 'Ask for summaries, explanations, or study cards based on the document you are reading.',
     },
   ];
 
   return h('div', { class: 'onb-step' },
     h('div', { class: 'onb-hero' },
       h('span', { class: 'onb-hero-ico', 'aria-hidden': 'true' }, ico('sparkles', 22)),
-      h('h1', { id: 'onb-title' }, 'Bem-vindo ao Lumen'),
-      h('p', { class: 'onb-lead' }, 'Um espaço calmo para ler, anotar e revisar seus materiais em pastas locais.')),
+      h('h1', { id: 'onb-title' }, 'Welcome to Lumen'),
+      h('p', { class: 'onb-lead' }, 'A calm space to read, take notes, and review your materials in local folders.')),
     h('div', { class: 'onb-points' },
       points.map((pt) => h('div', { class: 'onb-point' },
         h('span', { class: 'onb-point-ico', 'aria-hidden': 'true' }, ico(pt.icon, 16)),
@@ -85,18 +85,18 @@ function renderSpaceStep({ selectedMode, createdSpace, onSelectMode, onPickFolde
       h('div', { class: 'onb-picked-info' },
         h('strong', null, createdSpace.name),
         h('span', null, shortenHomePath(createdSpace.path))),
-      h('button', { type: 'button', class: 'btn small', onClick: onPickFolder }, 'Trocar'))
+      h('button', { type: 'button', class: 'btn small', onClick: onPickFolder }, 'Change'))
     : h('div', { class: 'onb-pick-row' },
       h('button', { type: 'button', class: 'btn', onClick: onPickFolder },
-        ico('folder-open', 15), `Escolher pasta de ${activeModeObj.singular}…`),
-      h('span', { class: 'onb-pick-hint' }, 'Opcional. Você também pode adicionar depois na tela inicial.'));
+        ico('folder-open', 15), `Choose ${activeModeObj.singular} folder…`),
+      h('span', { class: 'onb-pick-hint' }, 'Optional. You can also add one later from the start screen.'));
 
   return h('div', { class: 'onb-step' },
     h('div', { class: 'onb-step-head' },
-      h('h1', { id: 'onb-title' }, MODE_LIST.length > 1 ? 'Escolha seu primeiro espaço' : 'Escolha a pasta do seu ambiente de estudo'),
+      h('h1', { id: 'onb-title' }, MODE_LIST.length > 1 ? 'Choose your first space' : 'Choose your study workspace folder'),
       h('p', { class: 'onb-lead' }, MODE_LIST.length > 1
-        ? 'Cada pasta adicionada funciona como um espaço separado por modo.'
-        : 'Selecione a pasta onde ficam suas cadeiras, PDFs e notas.')),
+        ? 'Each added folder works as a separate space by mode.'
+        : 'Select the folder containing your courses, PDFs, and notes.')),
     MODE_LIST.length > 1 ? h('div', { class: 'onb-modes' }, modeCards) : '',
     folderBox);
 }
@@ -131,40 +131,40 @@ function renderAgentStep({
     h('div', { class: `onb-simple-card ${claudeConnected ? 'is-connected' : ''}` },
       h('div', { class: 'onb-simple-card-head' },
         h('strong', null, 'Claude'),
-        claudeConnected ? badge('Conectado', true) : (claudeDetected ? badge('Detectado') : '')),
-      h('p', { class: 'onb-simple-card-desc' }, 'Usa sua conta Claude no app e conecta o Claude Desktop / Claude Code às suas pastas.'),
+        claudeConnected ? badge('Connected', true) : (claudeDetected ? badge('Detected') : '')),
+      h('p', { class: 'onb-simple-card-desc' }, 'Uses your Claude account in the app and connects Claude Desktop / Claude Code to your folders.'),
       h('div', { class: 'onb-simple-card-actions' },
         h('button', {
           type: 'button',
           class: 'btn primary small',
           disabled: Boolean(busyAction),
           onClick: onConnectClaude,
-        }, busyAction === 'claude' ? 'Conectando…' : (claudeConnected ? 'Atualizar conexão' : 'Conectar Claude')),
+        }, busyAction === 'claude' ? 'Connecting…' : (claudeConnected ? 'Update connection' : 'Connect Claude')),
         h('button', {
           type: 'button',
           class: 'btn small',
           disabled: Boolean(busyAction),
           onClick: onCopyContext,
-        }, ico('copy', 12), 'Copiar instruções'))),
+        }, ico('copy', 12), 'Copy instructions'))),
 
     h('div', { class: `onb-simple-card ${agyConnected ? 'is-connected' : ''}` },
       h('div', { class: 'onb-simple-card-head' },
         h('strong', null, 'Antigravity'),
-        agyConnected ? badge('Conectado', true) : (agyDetected ? badge('Detectado') : '')),
-      h('p', { class: 'onb-simple-card-desc' }, 'Usa sua conta Google ou chave de API do Gemini direto no Lumen.'),
+        agyConnected ? badge('Connected', true) : (agyDetected ? badge('Detected') : '')),
+      h('p', { class: 'onb-simple-card-desc' }, 'Uses your Google account or Gemini API key directly in Lumen.'),
       h('div', { class: 'onb-simple-card-actions' },
         h('button', {
           type: 'button',
           class: 'btn primary small',
           disabled: Boolean(busyAction),
           onClick: onConnectAntigravity,
-        }, busyAction === 'agy' ? 'Conectando…' : (agyConnected ? 'Trocar conta' : 'Conectar Antigravity')))),
+        }, busyAction === 'agy' ? 'Connecting…' : (agyConnected ? 'Switch account' : 'Connect Antigravity')))),
 
     h('div', { class: `onb-simple-card ${opencodeReady ? 'is-connected' : ''}` },
       h('div', { class: 'onb-simple-card-head' },
-        h('strong', null, 'Usar agente padrão (OpenCode)'),
-        opencodeReady ? badge('Pronto', true) : (opencodeInstalled ? badge('Instalado') : '')),
-      h('p', { class: 'onb-simple-card-desc' }, 'Instala o agente padrão gratuito no seu computador e deixa tudo pronto automaticamente.'),
+        h('strong', null, 'Use default agent (OpenCode)'),
+        opencodeReady ? badge('Ready', true) : (opencodeInstalled ? badge('Installed') : '')),
+      h('p', { class: 'onb-simple-card-desc' }, 'Installs the free default agent on your computer and sets everything up automatically.'),
       h('div', { class: 'onb-simple-card-actions' },
         h('button', {
           type: 'button',
@@ -172,41 +172,41 @@ function renderAgentStep({
           disabled: Boolean(busyAction),
           onClick: onSetupDefaultAgent,
         }, busyAction === 'opencode'
-          ? 'Instalando agente padrão…'
-          : (opencodeReady ? 'Agente padrão ativo' : (opencodeInstalled ? 'Ativar agente padrão' : 'Instalar agente padrão'))))),
+          ? 'Installing default agent…'
+          : (opencodeReady ? 'Default agent active' : (opencodeInstalled ? 'Enable default agent' : 'Install default agent'))))),
   ];
 
   return h('div', { class: 'onb-step' },
     h('div', { class: 'onb-step-head' },
-      h('h1', { id: 'onb-title' }, 'Escolha seu agente de IA'),
-      h('p', { class: 'onb-lead' }, 'Conecte o assistente que preferir para conversar sobre suas pastas e criar resumos, flashcards e quizzes.')),
+      h('h1', { id: 'onb-title' }, 'Choose your AI agent'),
+      h('p', { class: 'onb-lead' }, 'Connect your preferred assistant to chat about your folders and create summaries, flashcards, and quizzes.')),
     h('div', { class: 'onb-simple-agents' }, cards),
-    h('p', { class: 'onb-simple-note' }, 'A conexão externa (como no Claude Desktop) permite conversar sobre suas pastas no app do Claude; já o Claude Code, o Antigravity e o agente padrão também ativam o chat dentro do Lumen.'));
+    h('p', { class: 'onb-simple-note' }, 'External connections (like Claude Desktop) let you chat about your folders in the Claude app; Claude Code, Antigravity, and the default agent also enable built-in chat inside Lumen.'));
 }
 
 function renderShortcutsStep() {
   const tips = [
     {
       keys: '1× / 2×',
-      title: 'Abas temporárias na barra lateral',
-      desc: 'Um clique pré-visualiza o arquivo sem poluir as abas; dois cliques fixam a aba.',
+      title: 'Preview tabs in the sidebar',
+      desc: 'Single-click previews a file without cluttering your tabs; double-click pins the tab.',
     },
     {
       keys: fmtShortcut('⌘P'),
-      title: 'Abrir rapidamente',
-      desc: 'Busque qualquer arquivo, nota ou ação pelo nome sem tirar as mãos do teclado.',
+      title: 'Quick open',
+      desc: 'Search any file, note, or action by name without lifting your hands from the keyboard.',
     },
     {
       keys: fmtShortcut('⌘\\'),
-      title: 'Foco na leitura',
-      desc: 'Oculte a barra lateral a qualquer momento ou abra dois arquivos lado a lado.',
+      title: 'Reading focus',
+      desc: 'Hide the sidebar anytime or open two files side by side.',
     },
   ];
 
   return h('div', { class: 'onb-step' },
     h('div', { class: 'onb-step-head' },
-      h('h1', { id: 'onb-title' }, 'Três atalhos para navegar melhor'),
-      h('p', { class: 'onb-lead' }, 'Pequenos gestos que mantêm sua área de estudo limpa e rápida.')),
+      h('h1', { id: 'onb-title' }, 'Three shortcuts to navigate faster'),
+      h('p', { class: 'onb-lead' }, 'Small gestures that keep your study workspace clean and fast.')),
     h('div', { class: 'onb-shortcuts' },
       tips.map((tip) => h('div', { class: 'onb-shortcut-row' },
         h('kbd', { class: 'onb-kbd' }, tip.keys),
@@ -216,11 +216,11 @@ function renderShortcutsStep() {
     h('div', { class: 'onb-help-note' },
       ico('quiz', 15),
       h('span', null,
-        'Ficou com alguma dúvida sobre o app? Pressione ',
+        'Have a question about the app? Press ',
         h('kbd', { class: 'onb-kbd-inline' }, fmtShortcut('⌘,')),
-        ' para abrir as Configurações e acesse a aba ',
-        h('strong', null, 'Ajuda'),
-        ' para conversar com nosso assistente exclusivo.')));
+        ' to open Settings and visit the ',
+        h('strong', null, 'Help'),
+        ' tab to chat with our dedicated assistant.')));
 }
 
 export function openOnboarding({ onEnterSpace } = {}) {
@@ -243,10 +243,10 @@ export function openOnboarding({ onEnterSpace } = {}) {
   activeDialog = dialog;
 
   const content = h('div', { class: 'onb-body' });
-  const dots = h('div', { class: 'onb-dots', role: 'tablist', 'aria-label': 'Etapas do onboarding' });
-  const backBtn = h('button', { type: 'button', class: 'btn', onClick: () => { if (step > 0) { step -= 1; paint(); } } }, 'Voltar');
+  const dots = h('div', { class: 'onb-dots', role: 'tablist', 'aria-label': 'Onboarding steps' });
+  const backBtn = h('button', { type: 'button', class: 'btn', onClick: () => { if (step > 0) { step -= 1; paint(); } } }, 'Back');
   const nextBtn = h('button', { type: 'button', class: 'btn primary' });
-  const skipBtn = h('button', { type: 'button', class: 'btn ghost small onb-skip' }, 'Pular');
+  const skipBtn = h('button', { type: 'button', class: 'btn ghost small onb-skip' }, 'Skip');
 
   const closeAndPersist = ({ enterCreated = false } = {}) => {
     if (finished) return;
@@ -314,7 +314,7 @@ export function openOnboarding({ onEnterSpace } = {}) {
       const succeeded = results.filter((r) => r.status === 'fulfilled').length;
       if (!succeeded) {
         const firstErr = results.find((r) => r.status === 'rejected')?.reason;
-        throw firstErr || new Error('Não foi possível conectar o Claude.');
+        throw firstErr || new Error('Could not connect Claude.');
       }
       localStorage.setItem('lumen.agentClient', 'claude-desktop');
       claudeDone = true;
@@ -324,9 +324,9 @@ export function openOnboarding({ onEnterSpace } = {}) {
       } else {
         updateSettings({ aiProvider: 'auto' });
       }
-      toast('Claude conectado! Reinicie o Claude Desktop se ele já estiver aberto.', { kind: 'success' });
+      toast('Claude connected! Restart Claude Desktop if it is already open.', { kind: 'success' });
     } catch (err) {
-      toast(err.message || 'Não foi possível conectar o Claude.', { kind: 'error' });
+      toast(err.message || 'Could not connect Claude.', { kind: 'error' });
     } finally {
       busyAction = '';
       paint();
@@ -361,7 +361,7 @@ export function openOnboarding({ onEnterSpace } = {}) {
     try {
       if (!state.ai.providers?.opencode) {
         if (!api.ai?.installOpenCode) {
-          throw new Error('Instalador automático indisponível nesta versão.');
+          throw new Error('Automatic installer unavailable in this version.');
         }
         await api.ai.installOpenCode();
       } else {
@@ -371,9 +371,9 @@ export function openOnboarding({ onEnterSpace } = {}) {
       opencodeDone = true;
       await refreshClients();
       updateSettings({ aiProvider: 'opencode' });
-      toast('Agente padrão (OpenCode) instalado e pronto para uso!', { kind: 'success' });
+      toast('Default agent (OpenCode) installed and ready!', { kind: 'success' });
     } catch (err) {
-      toast(err.message || 'Não foi possível instalar o agente padrão.', { kind: 'error' });
+      toast(err.message || 'Could not install the default agent.', { kind: 'error' });
     } finally {
       busyAction = '';
       paint();
@@ -384,7 +384,7 @@ export function openOnboarding({ onEnterSpace } = {}) {
     const vaultPath = createdSpace?.path || spaces()[0]?.path || null;
     const subjects = getSubjectIds().map((id) => ({ id, name: subject(id).name }));
     const ok = await copyText(onboardingPrompt({ vaultPath, subjects }));
-    toast(ok ? 'Contexto do Lumen copiado! Cole no seu agente.' : 'Não foi possível copiar o contexto.', { kind: ok ? 'success' : 'error' });
+    toast(ok ? 'Lumen context copied! Paste it into your agent.' : 'Could not copy context.', { kind: ok ? 'success' : 'error' });
   };
 
   function paint() {
@@ -393,7 +393,7 @@ export function openOnboarding({ onEnterSpace } = {}) {
       dots.append(h('button', {
         type: 'button',
         class: `onb-dot ${i === step ? 'active' : i < step ? 'done' : ''}`,
-        'aria-label': `Etapa ${i + 1} de ${TOTAL_STEPS}`,
+        'aria-label': `Step ${i + 1} of ${TOTAL_STEPS}`,
         'aria-current': i === step ? 'step' : null,
         onClick: () => { step = i; paint(); },
       }));
@@ -427,9 +427,9 @@ export function openOnboarding({ onEnterSpace } = {}) {
     backBtn.tabIndex = step === 0 ? -1 : 0;
 
     if (step < TOTAL_STEPS - 1) {
-      nextBtn.textContent = 'Continuar';
+      nextBtn.textContent = 'Continue';
     } else {
-      nextBtn.textContent = createdSpace ? 'Abrir espaço' : 'Começar';
+      nextBtn.textContent = createdSpace ? 'Open space' : 'Get started';
     }
   }
 

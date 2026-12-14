@@ -84,7 +84,7 @@ function toVaultRel(abs) {
 function resolveFile(relOrAbs) {
   if (typeof relOrAbs === 'string' && path.isAbsolute(relOrAbs)) {
     const abs = path.resolve(relOrAbs);
-    if (!externalFiles.has(abs)) throw new Error('Arquivo não autorizado.');
+    if (!externalFiles.has(abs)) throw new Error('Unauthorized file.');
     return abs;
   }
   return vault.resolve(relOrAbs);
@@ -125,9 +125,9 @@ const rendererWaits = new Map();
 let rendererSeq = 0;
 function askRenderer(channel, payload, timeoutMs = 5 * 60 * 1000) {
   return new Promise((resolve, reject) => {
-    if (!win || win.isDestroyed()) { reject(new Error('A janela do Lumen está fechada.')); return; }
+    if (!win || win.isDestroyed()) { reject(new Error('Lumen window is closed.')); return; }
     const id = ++rendererSeq;
-    const timer = setTimeout(() => { rendererWaits.delete(id); reject(new Error('Sem resposta do Lumen.')); }, timeoutMs);
+    const timer = setTimeout(() => { rendererWaits.delete(id); reject(new Error('No response from Lumen.')); }, timeoutMs);
     rendererWaits.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v); }, reject: (e) => { clearTimeout(timer); reject(e); } });
     win.webContents.send(channel, { ...payload, requestId: id });
   });
@@ -155,8 +155,8 @@ function applyVaultConfig() {
 
 async function serveFile(abs, request) {
   let stat;
-  try { stat = await fsp.stat(abs); } catch { return new Response('Não encontrado', { status: 404 }); }
-  if (!stat.isFile()) return new Response('Não encontrado', { status: 404 });
+  try { stat = await fsp.stat(abs); } catch { return new Response('Not found', { status: 404 }); }
+  if (!stat.isFile()) return new Response('Not found', { status: 404 });
   const ext = path.extname(abs).slice(1).toLowerCase();
   const headers = {
     'content-type': MIME[ext] || 'application/octet-stream',
@@ -188,16 +188,16 @@ function registerProtocol() {
       const rel = decodeURIComponent(url.pathname).replace(/^\/+/, '');
       if (url.hostname === 'app') {
         const abs = path.resolve(APP_ROOT, rel);
-        if (!APP_ALLOWED.some((dir) => isInsideDir(abs, dir))) return new Response('Proibido', { status: 403 });
+        if (!APP_ALLOWED.some((dir) => isInsideDir(abs, dir))) return new Response('Forbidden', { status: 403 });
         return serveFile(abs, request);
       }
       if (url.hostname === 'vault') {
-        if (vault.isIgnored(rel)) return new Response('Proibido', { status: 403 });
+        if (vault.isIgnored(rel)) return new Response('Forbidden', { status: 403 });
         return serveFile(vault.resolve(rel), request);
       }
       if (url.hostname === 'ext') {
         const abs = fromExtRel(rel);
-        if (!externalFiles.has(abs)) return new Response('Proibido', { status: 403 });
+        if (!externalFiles.has(abs)) return new Response('Forbidden', { status: 403 });
         return serveFile(abs, request);
       }
       if (url.hostname === 'zip') {
@@ -206,9 +206,9 @@ function registerProtocol() {
         let zipAbs;
         if (isExt) {
           zipAbs = fromExtRel(rel);
-          if (!externalFiles.has(zipAbs)) return new Response('Proibido', { status: 403 });
+          if (!externalFiles.has(zipAbs)) return new Response('Forbidden', { status: 403 });
         } else {
-          if (vault.isIgnored(rel)) return new Response('Proibido', { status: 403 });
+          if (vault.isIgnored(rel)) return new Response('Forbidden', { status: 403 });
           zipAbs = vault.resolve(rel);
         }
         const entry = url.searchParams.get('entry') || '';
@@ -219,7 +219,7 @@ function registerProtocol() {
           headers: { 'content-type': MIME[ext] || 'application/octet-stream', 'content-length': String(size), 'cache-control': 'no-cache' },
         });
       }
-      return new Response('Não encontrado', { status: 404 });
+      return new Response('Not found', { status: 404 });
     } catch (err) {
       return new Response(String(err.message || err), { status: 400 });
     }
@@ -313,10 +313,10 @@ function buildMenu() {
     ...(IS_MAC ? [{
       label: app.name,
       submenu: [
-        { role: 'about', label: 'Sobre o Lumen' },
+        { role: 'about', label: 'About Lumen' },
         { type: 'separator' },
-        { label: 'Configurações…', accelerator: 'CmdOrCtrl+,', click: cmd('settings') },
-        { label: 'Procurar atualizações…', click: cmd('check-updates') },
+        { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: cmd('settings') },
+        { label: 'Check for Updates…', click: cmd('check-updates') },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
@@ -326,70 +326,70 @@ function buildMenu() {
       ],
     }] : []),
     {
-      label: 'Arquivo',
+      label: 'File',
       submenu: [
-        { label: 'Nova nota', accelerator: 'CmdOrCtrl+N', click: cmd('new-note') },
-        { label: 'Novo flashcard', accelerator: 'CmdOrCtrl+Shift+N', click: cmd('new-card') },
+        { label: 'New Note', accelerator: 'CmdOrCtrl+N', click: cmd('new-note') },
+        { label: 'New Flashcard', accelerator: 'CmdOrCtrl+Shift+N', click: cmd('new-card') },
         { type: 'separator' },
-        { label: 'Abrir rapidamente…', accelerator: 'CmdOrCtrl+P', click: cmd('quick-open') },
-        { label: 'Buscar texto nas notas…', accelerator: 'CmdOrCtrl+Shift+P', click: cmd('search') },
+        { label: 'Quick Open…', accelerator: 'CmdOrCtrl+P', click: cmd('quick-open') },
+        { label: 'Search in Notes…', accelerator: 'CmdOrCtrl+Shift+P', click: cmd('search') },
         { type: 'separator' },
-        { label: 'Abrir arquivo…', accelerator: 'CmdOrCtrl+O', click: cmd('open-file') },
-        { label: 'Adicionar conteúdo…', accelerator: 'CmdOrCtrl+Shift+O', click: cmd('import') },
-        { label: 'Alterar pasta do espaço…', click: cmd('choose-vault') },
-        { label: 'Todos os espaços…', accelerator: 'CmdOrCtrl+Shift+H', click: cmd('go-spaces') },
+        { label: 'Open File…', accelerator: 'CmdOrCtrl+O', click: cmd('open-file') },
+        { label: 'Add Content…', accelerator: 'CmdOrCtrl+Shift+O', click: cmd('import') },
+        { label: 'Change Space Folder…', click: cmd('choose-vault') },
+        { label: 'All Spaces…', accelerator: 'CmdOrCtrl+Shift+H', click: cmd('go-spaces') },
         { type: 'separator' },
-        { label: 'Fechar aba', accelerator: 'CmdOrCtrl+W', click: cmd('close-tab') },
+        { label: 'Close Tab', accelerator: 'CmdOrCtrl+W', click: cmd('close-tab') },
         ...(!IS_MAC ? [
           { type: 'separator' },
-          { label: 'Configurações…', accelerator: 'CmdOrCtrl+,', click: cmd('settings') },
-          { label: 'Procurar atualizações…', click: cmd('check-updates') },
+          { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: cmd('settings') },
+          { label: 'Check for Updates…', click: cmd('check-updates') },
           { type: 'separator' },
-          { role: 'quit', label: 'Sair' },
+          { role: 'quit', label: 'Quit' },
         ] : []),
       ],
     },
     {
-      label: 'Editar',
+      label: 'Edit',
       submenu: [
-        { role: 'undo', label: 'Desfazer' }, { role: 'redo', label: 'Refazer' },
+        { role: 'undo', label: 'Undo' }, { role: 'redo', label: 'Redo' },
         { type: 'separator' },
-        { role: 'cut', label: 'Recortar' }, { role: 'copy', label: 'Copiar' }, { role: 'paste', label: 'Colar' },
-        { role: 'pasteAndMatchStyle', label: 'Colar e manter estilo' }, { role: 'selectAll', label: 'Selecionar tudo' },
+        { role: 'cut', label: 'Cut' }, { role: 'copy', label: 'Copy' }, { role: 'paste', label: 'Paste' },
+        { role: 'pasteAndMatchStyle', label: 'Paste and Match Style' }, { role: 'selectAll', label: 'Select All' },
         { type: 'separator' },
-        { label: 'Buscar no documento…', accelerator: 'CmdOrCtrl+F', click: cmd('find') },
-        { label: 'Buscar próxima', accelerator: 'CmdOrCtrl+G', click: cmd('find-next') },
-        { label: 'Buscar anterior', accelerator: 'CmdOrCtrl+Shift+G', click: cmd('find-prev') },
+        { label: 'Find in Document…', accelerator: 'CmdOrCtrl+F', click: cmd('find') },
+        { label: 'Find Next', accelerator: 'CmdOrCtrl+G', click: cmd('find-next') },
+        { label: 'Find Previous', accelerator: 'CmdOrCtrl+Shift+G', click: cmd('find-prev') },
       ],
     },
     {
-      label: 'Visualizar',
+      label: 'View',
       submenu: [
-        { label: 'Início', accelerator: 'CmdOrCtrl+1', click: cmd('go-home') },
+        { label: 'Home', accelerator: 'CmdOrCtrl+1', click: cmd('go-home') },
         { label: 'Flashcards', accelerator: 'CmdOrCtrl+2', click: cmd('go-cards') },
         { label: 'Quizzes', accelerator: 'CmdOrCtrl+3', click: cmd('go-quiz') },
-        { label: 'Progresso', accelerator: 'CmdOrCtrl+4', click: cmd('go-stats') },
-        { label: 'Agente de IA', accelerator: 'CmdOrCtrl+5', click: cmd('go-agent') },
+        { label: 'Progress', accelerator: 'CmdOrCtrl+4', click: cmd('go-stats') },
+        { label: 'AI Agent', accelerator: 'CmdOrCtrl+5', click: cmd('go-agent') },
         { type: 'separator' },
-        { label: 'Mostrar/ocultar barra lateral', accelerator: 'CmdOrCtrl+\\', click: cmd('toggle-sidebar') },
-        { label: 'Mostrar/ocultar inspetor', accelerator: 'CmdOrCtrl+Alt+I', click: cmd('toggle-inspector') },
-        { label: 'Abrir assistente', accelerator: 'CmdOrCtrl+L', click: cmd('open-assistant') },
-        { label: 'Alternar edição/leitura', accelerator: 'CmdOrCtrl+E', click: cmd('toggle-edit') },
-        { label: 'Selecionar área para a IA', accelerator: 'CmdOrCtrl+Alt+S', click: cmd('toggle-area-select') },
-        { label: 'Abrir/fechar ao lado', accelerator: 'CmdOrCtrl+Shift+\\', click: cmd('toggle-split') },
-        { label: 'Mostrar/ocultar miniaturas do PDF', accelerator: 'CmdOrCtrl+Alt+T', click: cmd('toggle-thumbs') },
+        { label: 'Toggle Sidebar', accelerator: 'CmdOrCtrl+\\', click: cmd('toggle-sidebar') },
+        { label: 'Toggle Inspector', accelerator: 'CmdOrCtrl+Alt+I', click: cmd('toggle-inspector') },
+        { label: 'Open Assistant', accelerator: 'CmdOrCtrl+L', click: cmd('open-assistant') },
+        { label: 'Toggle Edit/Read', accelerator: 'CmdOrCtrl+E', click: cmd('toggle-edit') },
+        { label: 'Select Area for AI', accelerator: 'CmdOrCtrl+Alt+S', click: cmd('toggle-area-select') },
+        { label: 'Toggle Split View', accelerator: 'CmdOrCtrl+Shift+\\', click: cmd('toggle-split') },
+        { label: 'Toggle PDF Thumbnails', accelerator: 'CmdOrCtrl+Alt+T', click: cmd('toggle-thumbs') },
         { type: 'separator' },
-        { label: 'Revisar cartões de hoje', accelerator: 'CmdOrCtrl+R', click: cmd('review-due') },
+        { label: "Review Today's Cards", accelerator: 'CmdOrCtrl+R', click: cmd('review-due') },
         { type: 'separator' },
-        { label: 'Tamanho real', accelerator: 'CmdOrCtrl+0', click: cmd('zoom-reset') },
-        { label: 'Aumentar zoom', accelerator: 'CmdOrCtrl+Plus', click: cmd('zoom-in') },
-        { label: 'Diminuir zoom', accelerator: 'CmdOrCtrl+-', click: cmd('zoom-out') },
+        { label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: cmd('zoom-reset') },
+        { label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', click: cmd('zoom-in') },
+        { label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: cmd('zoom-out') },
         { type: 'separator' },
-        { role: 'togglefullscreen', label: 'Tela cheia' },
-        { role: 'toggleDevTools', label: 'Ferramentas do desenvolvedor', accelerator: 'CmdOrCtrl+Alt+J' },
+        { role: 'togglefullscreen', label: 'Full Screen' },
+        { role: 'toggleDevTools', label: 'Developer Tools', accelerator: 'CmdOrCtrl+Alt+J' },
       ],
     },
-    ...(IS_MAC ? [{ role: 'windowMenu', label: 'Janela' }] : []),
+    ...(IS_MAC ? [{ role: 'windowMenu', label: 'Window' }] : []),
   ];
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
@@ -426,18 +426,18 @@ function registerIpc() {
 
   handle('vault:choose', async (opts = {}) => {
     const res = await dialog.showOpenDialog(win, {
-      title: opts?.title || 'Escolher pasta de estudo',
-      message: opts?.message || 'Escolha a pasta onde estão as suas cadeiras (cada subpasta é uma cadeira).',
+      title: opts?.title || 'Choose study folder',
+      message: opts?.message || 'Choose the folder containing your courses (each subfolder is a course).',
       properties: ['openDirectory', 'createDirectory'],
       defaultPath: path.join(app.getPath('documents')),
     });
     return res.canceled ? null : res.filePaths[0];
   });
   handle('space:reveal', (spacePath) => {
-    if (typeof spacePath !== 'string' || !spacePath) throw new Error('Espaço inválido.');
+    if (typeof spacePath !== 'string' || !spacePath) throw new Error('Invalid space.');
     const resolved = path.resolve(spacePath);
     const ok = Array.isArray(store.data.spaces) && store.data.spaces.some((s) => s?.path && path.resolve(s.path) === resolved);
-    if (!ok) throw new Error('Espaço não encontrado.');
+    if (!ok) throw new Error('Space not found.');
     shell.showItemInFolder(resolved);
   });
   handle('vault:list', (rel) => vault.list(rel));
@@ -493,8 +493,8 @@ function registerIpc() {
     let files = sources;
     if (!files || !files.length) {
       const res = await dialog.showOpenDialog(win, {
-        title: 'Adicionar conteúdo',
-        buttonLabel: 'Adicionar',
+        title: 'Add content',
+        buttonLabel: 'Add',
         properties: ['openFile', 'multiSelections'],
       });
       if (res.canceled) return [];
@@ -516,18 +516,18 @@ function registerIpc() {
     sourcePath: opts?.sourcePath ? resolveFile(opts.sourcePath) : undefined,
   }));
   handle('pptx:create', (dir, name) => vault.createPptx(dir, name, (abs) => pptxFiles.writePptx(abs, pptxFiles.emptyModel())));
-  handle('pptx:copyName', (rel) => vault.freeName(rel, ' (editado)'));
+  handle('pptx:copyName', (rel) => vault.freeName(rel, ' (edited)'));
   handle('typst:compile', (rel) => {
     const abs = resolveFile(rel);
     return compileTypst(abs, path.isAbsolute(rel) ? path.dirname(abs) : vault.root);
   });
   handle('typst:upgrade', () => upgradeTypst());
   handle('ipynb:write', (rel, text) => vault.writeIpynb(rel, text, { backupDir: path.join(app.getPath('userData'), 'ipynb-backups') }));
-  handle('ipynb:copyName', (rel) => vault.freeName(rel, ' (editado)'));
-  handle('docx:copyName', (rel) => vault.freeName(rel, ' (editado)'));
+  handle('ipynb:copyName', (rel) => vault.freeName(rel, ' (edited)'));
+  handle('docx:copyName', (rel) => vault.freeName(rel, ' (edited)'));
 
   handle('doc:exportPdf', async (rel, html) => {
-    if (!/\.pdf$/i.test(rel)) throw new Error('Caminho de PDF inválido.');
+    if (!/\.pdf$/i.test(rel)) throw new Error('Invalid PDF path.');
     const target = await vault.freeName(rel, '');
     const data = await htmlToPdf(html);
     await fsp.writeFile(vault.resolve(target), data);
@@ -542,7 +542,7 @@ function registerIpc() {
   handle('agent:new', (opts) => agent.newChat({ ...opts, absPath: opts.path ? resolveFile(opts.path) : null }));
   handle('ui:zoom', (dir) => setZoom(dir === 'in' ? zoomFactor + ZOOM_STEP : dir === 'out' ? zoomFactor - ZOOM_STEP : 1));
   handle('ui:captureRegion', async (rect) => {
-    if (!win || win.isDestroyed()) throw new Error('Janela indisponível.');
+    if (!win || win.isDestroyed()) throw new Error('Window unavailable.');
     const zoom = win.webContents.getZoomFactor() || 1;
     const bounds = win.getContentBounds();
     const rx = Number(rect?.x);
@@ -550,7 +550,7 @@ function registerIpc() {
     const rw = Number(rect?.width);
     const rh = Number(rect?.height);
     if (![rx, ry, rw, rh].every(Number.isFinite) || rw < 4 || rh < 4) {
-      throw new Error('Região de seleção inválida.');
+      throw new Error('Invalid selection region.');
     }
     const x = Math.max(0, Math.floor(rx * zoom));
     const y = Math.max(0, Math.floor(ry * zoom));
@@ -580,7 +580,7 @@ function registerIpc() {
   });
   handle('app:openDialog', async () => {
     const res = await dialog.showOpenDialog(win, {
-      title: 'Abrir arquivo',
+      title: 'Open file',
       properties: ['openFile', 'multiSelections'],
     });
     if (res.canceled) return [];
@@ -624,7 +624,7 @@ function registerIpc() {
 
   handle('agent:installMcp', ({ clientId, customPath } = {}) => {
     const serverPath = app.isPackaged ? path.join(process.resourcesPath, 'mcp', 'server.js') : path.join(APP_ROOT, 'mcp', 'server.js');
-    if (!fs.existsSync(serverPath)) throw new Error('Servidor MCP não encontrado nesta instalação.');
+    if (!fs.existsSync(serverPath)) throw new Error('MCP server not found in this installation.');
     const entry = {
       command: process.execPath,
       args: [serverPath],
@@ -635,8 +635,8 @@ function registerIpc() {
 
   handle('agent:chooseMcpFile', async () => {
     const res = await dialog.showOpenDialog(win, {
-      title: 'Escolher arquivo de configuração MCP',
-      message: 'Selecione o arquivo JSON de configuração do seu agente.',
+      title: 'Choose MCP configuration file',
+      message: "Select your agent's JSON configuration file.",
       properties: ['openFile', 'createDirectory'],
       filters: [{ name: 'JSON', extensions: ['json'] }],
     });
@@ -682,7 +682,7 @@ function registerIpc() {
 
   handle('web:status', () => (webAuth ? webAuth.getPublicStatus() : []));
   handle('web:login', ({ url } = {}) => {
-    if (!webScraper) throw new Error('Web scraper indisponível.');
+    if (!webScraper) throw new Error('Web scraper unavailable.');
     return webScraper.login({ url });
   });
   handle('web:disconnect', async (origin) => {
@@ -830,7 +830,7 @@ async function loadWebPageInSession(url, { clickText = '', clickSteps = [], coll
           pushLink(href, a.innerText || a.textContent || a.getAttribute('title') || a.getAttribute('aria-label'));
         }
         for (const el of root.querySelectorAll('iframe[src], embed[src], object[data]')) {
-          pushLink(el.getAttribute('src') || el.getAttribute('data'), el.getAttribute('title') || 'Material incorporado');
+          pushLink(el.getAttribute('src') || el.getAttribute('data'), el.getAttribute('title') || 'Embedded material');
         }
         for (const b of root.querySelectorAll('button, [role="button"], [role="link"], a:not([href])')) {
           if (buttons.length >= 60) break;
@@ -897,7 +897,7 @@ async function loadWebPageInSession(url, { clickText = '', clickSteps = [], coll
     const sections = [];
     if (steps.length && collectSteps) {
       sections.push({
-        step: 'Inicial',
+        step: 'Initial',
         title: loader.webContents.getTitle() || url,
         text: data.text,
         links: data.links,
@@ -979,7 +979,7 @@ async function downloadViaBrowserInSession({ url = '', pageUrl = '', clickText =
     const dlResult = await new Promise((resolve, reject) => {
       let settled = false;
       const timer = setTimeout(() => {
-        if (!settled) { settled = true; reject(new Error('Tempo esgotado aguardando o início do download no portal.')); }
+        if (!settled) { settled = true; reject(new Error('Timed out waiting for the portal download to start.')); }
       }, 45000);
 
       onWillDownload = (_event, item, webContents) => {
@@ -1003,7 +1003,7 @@ async function downloadViaBrowserInSession({ url = '', pageUrl = '', clickText =
             }
           } else {
             try { fs.unlinkSync(tmpAbs); } catch {}
-            reject(new Error(`Download interrompido (${state}).`));
+            reject(new Error(`Download interrupted (${state}).`));
           }
         });
       };
@@ -1015,7 +1015,7 @@ async function downloadViaBrowserInSession({ url = '', pageUrl = '', clickText =
           if (!clicked && !settled) {
             clearTimeout(timer);
             settled = true;
-            reject(new Error(`Não foi possível encontrar o botão "${clickText}" na página para baixar.`));
+            reject(new Error(`Could not find the "${clickText}" button on the page to download.`));
           }
         }).catch((err) => {
           if (!settled) { clearTimeout(timer); settled = true; reject(err); }
@@ -1025,7 +1025,7 @@ async function downloadViaBrowserInSession({ url = '', pageUrl = '', clickText =
       } else {
         clearTimeout(timer);
         settled = true;
-        reject(new Error('Nenhuma URL ou botão informado para download.'));
+        reject(new Error('No URL or button provided for download.'));
       }
     });
 
@@ -1042,7 +1042,7 @@ function openWebLoginWindow(targetUrl) {
       width: 980,
       height: 740,
       parent: win && !win.isDestroyed() ? win : undefined,
-      title: 'Entrar no portal — Feche esta janela após concluir o login',
+      title: 'Sign in to portal — Close this window after signing in',
       autoHideMenuBar: true,
       webPreferences: {
         partition: WEB_PARTITION,

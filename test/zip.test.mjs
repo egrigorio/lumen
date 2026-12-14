@@ -90,30 +90,30 @@ test('readEntryText does not emit a broken UTF-8 character when truncated', asyn
 
 test('openEntry rejects a missing entry', async () => {
   await assert.rejects(zip.openEntry(fixture, 'nao-existe.txt'), {
-    message: 'Entrada não encontrada no zip.',
+    message: 'Entry not found in zip.',
   });
 });
 
 test('openEntry rejects a directory entry', async () => {
   await assert.rejects(zip.openEntry(fixture, 'sub/'), {
-    message: 'A entrada é uma pasta.',
+    message: 'The entry is a folder.',
   });
 });
 
 test('corrupt file rejects instead of hanging', async () => {
   await assert.rejects(zip.listEntries(corrupt), {
-    message: 'Não foi possível ler o arquivo zip.',
+    message: 'Could not read the zip file.',
   });
   await assert.rejects(zip.readEntryText(corrupt, 'a.txt'), {
-    message: 'Não foi possível ler o arquivo zip.',
+    message: 'Could not read the zip file.',
   });
 });
 
 test('names containing ".." are rejected by openEntry', async () => {
   await assert.rejects(zip.openEntry(fixture, '../etc/passwd'), {
-    message: 'Entrada inválida.',
+    message: 'Invalid entry.',
   });
   await assert.rejects(zip.openEntry(fixture, 'sub/../a.txt'), {
-    message: 'Entrada inválida.',
+    message: 'Invalid entry.',
   });
 });

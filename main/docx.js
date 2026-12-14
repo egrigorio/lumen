@@ -358,7 +358,7 @@ async function buildDocx(model, { fonts = [] } = {}) {
 // guarda uma cópia do original em `backupDir`.
 const backedUp = new Set();
 async function writeDocx(abs, model, { backupDir } = {}) {
-  if (!/\.docx$/i.test(abs)) throw new Error('Só é possível salvar arquivos .docx.');
+  if (!/\.docx$/i.test(abs)) throw new Error('Only .docx files can be saved.');
   const buffer = await buildDocx(model, { fonts: await embeddedFonts(abs) });
   if (backupDir && !backedUp.has(abs) && fs.existsSync(abs)) {
     await fsp.mkdir(backupDir, { recursive: true });

@@ -28,8 +28,8 @@ test('renomeia mantendo pasta e extensão', async () => {
 
 test('nunca sobrescreve (nem trocando maiúsculas de outro arquivo)', async () => {
   const { root, v } = setup();
-  await assert.rejects(v.renameFile('Cadeira/a.md', 'b'), /Já existe/);
-  await assert.rejects(v.renameFile('Cadeira/a.md', 'B'), /Já existe/);
+  await assert.rejects(v.renameFile('Cadeira/a.md', 'b'), /already exists/);
+  await assert.rejects(v.renameFile('Cadeira/a.md', 'B'), /already exists/);
   assert.equal(fs.readFileSync(path.join(root, 'Cadeira', 'b.md'), 'utf8'), 'conteudo-b');
 });
 
@@ -38,10 +38,10 @@ test('recusa nomes inválidos, caminhos fora do vault, ocultos e pastas', async 
   for (const bad of ['', '  ', 'a/b', '..', '../x', 'a:b', '.oculto', 'fim.', 'x\\y']) {
     await assert.rejects(v.renameFile('Cadeira/a.md', bad), undefined, `deveria recusar ${JSON.stringify(bad)}`);
   }
-  await assert.rejects(v.renameFile('../fora.md', 'x'), /fora da pasta/);
-  await assert.rejects(v.renameFile('Cadeira', 'x'), /arquivos/);
+  await assert.rejects(v.renameFile('../fora.md', 'x'), /outside the study folder/);
+  await assert.rejects(v.renameFile('Cadeira', 'x'), /Only files/);
   fs.writeFileSync(path.join(v.root, 'Cadeira', '.escondido'), '');
-  await assert.rejects(v.renameFile('Cadeira/.escondido', 'x'), /não pode/);
+  await assert.rejects(v.renameFile('Cadeira/.escondido', 'x'), /cannot be renamed/);
 });
 
 test('trocar só maiúsculas é permitido e nome igual não faz nada', async () => {

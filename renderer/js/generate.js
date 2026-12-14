@@ -22,7 +22,7 @@ export function openGenerate({ path = null, subjectId = null, kind = 'cards' }) 
   const footer = h('div', { class: 'row end' });
   let jobId = null;
   const m = modal({
-    title: { cards: 'Gerar flashcards', quiz: 'Gerar quiz', summary: 'Gerar resumo', ask: `Perguntar ao ${providerLabel}` }[kind],
+    title: { cards: 'Generate flashcards', quiz: 'Generate quiz', summary: 'Generate summary', ask: `Ask ${providerLabel}` }[kind],
     width: kind === 'summary' || kind === 'ask' ? 640 : 480,
     body,
     footer,
@@ -32,12 +32,12 @@ export function openGenerate({ path = null, subjectId = null, kind = 'cards' }) 
   const isSummary = kind === 'summary';
   const isAsk = kind === 'ask';
   const textual = isSummary || isAsk;
-  const ask = h('textarea', { class: 'textarea', rows: 5, placeholder: 'Ex.: "explique o slow start com um exemplo numérico", "faça uma tabela comparando TCP e UDP", "quais perguntas de prova podem cair sobre isto?"', 'aria-label': 'O que você quer pedir' });
+  const ask = h('textarea', { class: 'textarea', rows: 5, placeholder: 'e.g. "explain slow start with a numerical example", "make a table comparing TCP and UDP", "what exam questions could come up on this?"', 'aria-label': 'What you want to ask' });
   const count = h('select', { class: 'select' }, (kind === 'cards' ? [8, 12, 20, 30] : [5, 10, 15, 20]).map((n) =>
-    h('option', { value: n, selected: n === (kind === 'cards' ? 12 : 10) }, `${n} ${kind === 'cards' ? 'cartões' : 'perguntas'}`)));
+    h('option', { value: n, selected: n === (kind === 'cards' ? 12 : 10) }, `${n} ${kind === 'cards' ? 'cards' : 'questions'}`)));
   const language = h('select', { class: 'select' },
-    h('option', { value: '' }, 'Idioma do material'), h('option', { value: 'português' }, 'Português'), h('option', { value: 'inglês' }, 'Inglês'));
-  const focus = h('input', { class: 'input', placeholder: 'Opcional — ex.: "capítulo 3", "configurações", "perguntas de prova"' });
+    h('option', { value: '' }, 'Material language'), h('option', { value: 'português' }, 'Portuguese'), h('option', { value: 'inglês' }, 'English'));
+  const focus = h('input', { class: 'input', placeholder: 'Optional — e.g. "chapter 3", "settings", "exam questions"' });
   const remember = h('input', { type: 'checkbox' });
 
   // ⌘↩ / Ctrl+Enter no campo do pedido envia ao CLI.
@@ -47,39 +47,39 @@ export function openGenerate({ path = null, subjectId = null, kind = 'cards' }) 
     const hasCli = state.ai.available;
     clear(body).append(
       h('div', { class: 'gen-source' }, ico('file-text', 16), h('div', null, h('strong', null, name), h('div', { class: 'muted small' }, `${subject(sid).emoji} ${subject(sid).name}`))),
-      ...(isAsk ? [h('label', { class: 'field' }, h('span', null, 'O que você quer fazer ou perguntar?'), ask)] : []),
+      ...(isAsk ? [h('label', { class: 'field' }, h('span', null, 'What would you like to do or ask?'), ask)] : []),
       h('div', { class: 'row gap' },
-        !textual && h('label', { class: 'field grow' }, h('span', null, 'Quantidade'), count),
-        h('label', { class: 'field grow' }, h('span', null, 'Língua'), language)),
-      ...(isAsk ? [] : [h('label', { class: 'field' }, h('span', null, 'Foco (opcional)'), focus)]),
+        !textual && h('label', { class: 'field grow' }, h('span', null, 'Amount'), count),
+        h('label', { class: 'field grow' }, h('span', null, 'Language'), language)),
+      ...(isAsk ? [] : [h('label', { class: 'field' }, h('span', null, 'Focus (optional)'), focus)]),
       !hasCli && h('div', { class: 'notice' }, ico('info', 16),
         h('div', null,
-          h('p', null, 'Nenhum provedor de IA conectado. Configure Claude, Antigravity ou OpenCode nas Configurações.'),
-          h('button', { type: 'button', class: 'link-btn', onClick: () => { m.close(); openSettings('ai'); } }, 'Abrir Configurações'))),
+          h('p', null, 'No AI provider connected. Configure Claude, Antigravity, or OpenCode in Settings.'),
+          h('button', { type: 'button', class: 'link-btn', onClick: () => { m.close(); openSettings('ai'); } }, 'Open Settings'))),
     );
     clear(footer).append(
-      h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Cancelar'),
+      h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Cancel'),
       h('button', {
         type: 'button',
         class: 'btn primary',
         disabled: !hasCli,
         autofocus: !isAsk && hasCli,
-        title: `Usa o ${providerLabel} (⌘↩)`,
+        title: `Uses ${providerLabel} (⌘↩)`,
         onClick: confirmDirect,
-      }, ico('sparkles', 13), isAsk ? `Enviar ao ${providerLabel}` : `Gerar com ${providerLabel}`),
+      }, ico('sparkles', 13), isAsk ? `Send to ${providerLabel}` : `Generate with ${providerLabel}`),
     );
     if (isAsk) requestAnimationFrame(() => ask.focus());
   };
 
   // A geração pelo CLI envia o conteúdo do arquivo ao provedor do modelo: pede confirmação na primeira vez.
   const confirmDirect = () => {
-    if (isAsk && !ask.value.trim()) { ask.focus(); toast(`Escreva o que você quer pedir ao ${providerLabel}.`, { kind: 'error' }); return undefined; }
+    if (isAsk && !ask.value.trim()) { ask.focus(); toast(`Write what you want to ask ${providerLabel}.`, { kind: 'error' }); return undefined; }
     if (state.data.settings.aiConsent) return run();
     clear(body).append(h('div', { class: 'notice' }, ico('info', 16),
       h('div', null,
-        h('p', null, `O conteúdo deste arquivo será enviado ao provedor do modelo através do seu CLI local (${providerLabel}) para gerar o material. Evite arquivos com dados pessoais.`),
-        h('label', { class: 'check' }, remember, 'Não avisar de novo'))));
-    clear(footer).append(h('button', { class: 'btn', onClick: form }, 'Voltar'), h('button', { class: 'btn primary', onClick: run }, 'Continuar'));
+        h('p', null, `This file's contents will be sent to the model provider via your local CLI (${providerLabel}) to generate the material. Avoid files with personal data.`),
+        h('label', { class: 'check' }, remember, 'Don\'t ask again'))));
+    clear(footer).append(h('button', { class: 'btn', onClick: form }, 'Back'), h('button', { class: 'btn primary', onClick: run }, 'Continue'));
     return undefined;
   };
 
@@ -87,9 +87,9 @@ export function openGenerate({ path = null, subjectId = null, kind = 'cards' }) 
     if (remember.checked) updateSettings({ aiConsent: true });
     jobId = uid();
     clear(body).append(h('div', { class: 'gen-wait' }, h('div', { class: 'spinner' }),
-      h('p', null, { cards: `O ${providerLabel} está lendo o material e escrevendo os cartões…`, quiz: `O ${providerLabel} está lendo o material e preparando o quiz…`, summary: `O ${providerLabel} está lendo o material e escrevendo o resumo…`, ask: `O ${providerLabel} está lendo o material e preparando a resposta…` }[kind]),
-      h('p', { class: 'muted small' }, 'PDFs longos podem demorar um ou dois minutos.')));
-    clear(footer).append(h('button', { class: 'btn', onClick: () => m.close() }, 'Cancelar'));
+      h('p', null, { cards: `${providerLabel} is reading the material and writing cards…`, quiz: `${providerLabel} is reading the material and preparing the quiz…`, summary: `${providerLabel} is reading the material and writing the summary…`, ask: `${providerLabel} is reading the material and preparing the answer…` }[kind]),
+      h('p', { class: 'muted small' }, 'Long PDFs may take a minute or two.')));
+    clear(footer).append(h('button', { class: 'btn', onClick: () => m.close() }, 'Cancel'));
     try {
       const res = await api.ai.generate({ id: jobId, kind, path, count: Number(count.value), language: language.value, focus: focus.value.trim(), ask: ask.value.trim() });
       jobId = null;
@@ -103,15 +103,15 @@ export function openGenerate({ path = null, subjectId = null, kind = 'cards' }) 
       if (isAuthRequiredError(err) && state.ai.provider === 'agy') {
         const connect = () => openAgyAuthModal({ onSuccess: () => { if (m.el.isConnected) run(); } });
         clear(body).append(h('div', { class: 'notice' }, ico('lock', 16), h('div', null,
-          h('strong', null, 'Conecte o Antigravity para continuar'),
-          h('p', { class: 'muted small' }, 'Entre com sua conta Google ou insira uma chave de API para gerar o material.'))));
+          h('strong', null, 'Connect Antigravity to continue'),
+          h('p', { class: 'muted small' }, 'Sign in with your Google account or enter an API key to generate material.'))));
         clear(footer).append(
-          h('button', { class: 'btn', onClick: () => m.close() }, 'Fechar'),
-          h('button', { class: 'btn primary', onClick: connect }, 'Conectar Antigravity'));
+          h('button', { class: 'btn', onClick: () => m.close() }, 'Close'),
+          h('button', { class: 'btn primary', onClick: connect }, 'Connect Antigravity'));
         connect();
       } else {
         clear(body).append(h('div', { class: 'notice error' }, ico('alert', 16), h('p', null, err.message)));
-        clear(footer).append(h('button', { class: 'btn', onClick: () => m.close() }, 'Fechar'), h('button', { class: 'btn primary', onClick: form }, 'Tentar de novo'));
+        clear(footer).append(h('button', { class: 'btn', onClick: () => m.close() }, 'Close'), h('button', { class: 'btn primary', onClick: form }, 'Try again'));
       }
     }
   };
@@ -119,8 +119,8 @@ export function openGenerate({ path = null, subjectId = null, kind = 'cards' }) 
   const reviewCards = (cards) => {
     const checks = cards.map(() => true);
     const addBtn = h('button', { class: 'btn primary' });
-    const paint = () => { const n = checks.filter(Boolean).length; addBtn.textContent = `Adicionar ${n} ${n === 1 ? 'cartão' : 'cartões'}`; addBtn.disabled = n === 0; };
-    clear(body).append(h('p', { class: 'muted' }, 'Revise os cartões e desmarque os que não quiser.'),
+    const paint = () => { const n = checks.filter(Boolean).length; addBtn.textContent = `Add ${n} ${n === 1 ? 'card' : 'cards'}`; addBtn.disabled = n === 0; };
+    clear(body).append(h('p', { class: 'muted' }, 'Review the cards and uncheck any you don\'t want.'),
       h('div', { class: 'gen-list' }, cards.map((c, i) => {
         const cb = h('input', { type: 'checkbox', checked: true, onChange: () => { checks[i] = cb.checked; paint(); } });
         return h('label', { class: 'gen-card' }, cb, h('div', null,
@@ -130,46 +130,46 @@ export function openGenerate({ path = null, subjectId = null, kind = 'cards' }) 
       })));
     addBtn.addEventListener('click', () => {
       const added = addCards(cards.filter((_, i) => checks[i]), { subjectId: sid, source: path, origin: 'ai' });
-      toast(`${added} flashcards adicionados a ${subject(sid).name}`, { kind: 'success' });
+      toast(`${added} flashcards added to ${subject(sid).name}`, { kind: 'success' });
       m.close();
     });
     paint();
-    clear(footer).append(h('button', { class: 'btn', onClick: () => m.close() }, 'Descartar'), addBtn);
+    clear(footer).append(h('button', { class: 'btn', onClick: () => m.close() }, 'Discard'), addBtn);
   };
 
   const quizDone = (res) => {
     const quiz = addQuiz({ title: res.title || `Quiz · ${name}`, subjectId: sid, source: path, questions: res.questions });
     clear(body).append(h('div', { class: 'gen-wait' }, ico('check', 30, 'ok'),
-      h('p', null, h('strong', null, quiz.title)), h('p', { class: 'muted' }, `${quiz.questions.length} perguntas salvas em Quizzes.`)));
-    clear(footer).append(h('button', { class: 'btn', onClick: () => m.close() }, 'Mais tarde'),
-      h('button', { class: 'btn primary', onClick: () => { m.close(); openView('quiz-run', { id: quiz.id }); } }, 'Começar quiz'));
+      h('p', null, h('strong', null, quiz.title)), h('p', { class: 'muted' }, `${quiz.questions.length} questions saved to Quizzes.`)));
+    clear(footer).append(h('button', { class: 'btn', onClick: () => m.close() }, 'Later'),
+      h('button', { class: 'btn primary', onClick: () => { m.close(); openView('quiz-run', { id: quiz.id }); } }, 'Start quiz'));
   };
 
   const summaryDone = (res) => {
-    const title = res.title || (isAsk ? `Resposta · ${name}` : `Resumo · ${name}`);
+    const title = res.title || (isAsk ? `Answer · ${name}` : `Summary · ${name}`);
     const quote = ask.value.trim().split('\n').map((l) => `> ${l}`).join('\n');
     const text = isAsk
-      ? `# ${title}\n\n> **Pedido ao agy** sobre [[${path}]]:\n>\n${quote}\n\n${res.markdown}\n`
-      : `# ${title}\n\n> Resumo gerado com IA a partir de [[${path}]]. Confira com o material antes de confiar.\n\n${res.markdown}\n`;
+      ? `# ${title}\n\n> **Prompt to agy** about [[${path}]]:\n>\n${quote}\n\n${res.markdown}\n`
+      : `# ${title}\n\n> AI-generated summary from [[${path}]]. Check against the source material before relying on it.\n\n${res.markdown}\n`;
     clear(body).append(h('div', { class: 'gen-summary md', html: renderMarkdown(text) }));
     const save = h('button', { class: 'btn primary', onClick: async () => {
       save.disabled = true;
       try {
         const target = await freePath(isAsk ? askNotePath(path, title) : summaryNotePath(path));
         await api.vault.writeNote(target, text);
-        toast(isAsk ? 'Resposta salva como nota.' : 'Resumo salvo como nota.', { kind: 'success' });
+        toast(isAsk ? 'Answer saved as note.' : 'Summary saved as note.', { kind: 'success' });
         m.close();
         openFile(target);
       } catch (err) {
         save.disabled = false;
-        toast(`Não foi possível salvar: ${err.message}`, { kind: 'error' });
+        toast(`Could not save: ${err.message}`, { kind: 'error' });
       }
-    } }, ico('check', 13), 'Salvar como nota');
+    } }, ico('check', 13), 'Save as note');
     clear(footer).append(
-      h('button', { class: 'btn', onClick: async () => { if (await copyText(isAsk ? res.markdown : text)) toast(isAsk ? 'Resposta copiada.' : 'Resumo copiado.', { kind: 'success' }); } }, ico('copy', 13), 'Copiar'),
+      h('button', { class: 'btn', onClick: async () => { if (await copyText(isAsk ? res.markdown : text)) toast(isAsk ? 'Answer copied.' : 'Summary copied.', { kind: 'success' }); } }, ico('copy', 13), 'Copy'),
       h('span', { class: 'spacer' }),
-      isAsk ? h('button', { class: 'btn', onClick: form }, 'Pedir outra coisa') : '',
-      h('button', { class: 'btn', onClick: () => m.close() }, isAsk ? 'Fechar' : 'Descartar'), save);
+      isAsk ? h('button', { class: 'btn', onClick: form }, 'Ask something else') : '',
+      h('button', { class: 'btn', onClick: () => m.close() }, isAsk ? 'Close' : 'Discard'), save);
   };
 
   form();

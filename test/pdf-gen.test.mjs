@@ -5,18 +5,27 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const { PDF_TOOLS, PDF_CSP, buildPdfHtml, normalizePdfPath, createPdf } = require('../main/pdf-gen.js');
 const { AgentHost, DOC_TOOLS } = require('../main/agent.js');
 const { Vault } = require('../main/vault.js');
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 function rpc(child) {
   let id = 0;
   let buf = '';
   const pending = new Map();
+  const rejectAll = (err) => {
+    for (const p of pending.values()) p.reject(err);
+    pending.clear();
+  };
+  child.on('error', rejectAll);
+  child.on('exit', (code, signal) => {
+    rejectAll(new Error(`MCP bridge exited unexpectedly (code=${code}, signal=${signal})`));
+  });
   child.stdout.on('data', (chunk) => {
     buf += chunk;
     let n;

@@ -7,8 +7,11 @@ import { createRequire } from 'node:module';
 
 import {
   MAX_CHAT_IMAGES,
+  CHAT_IMAGE_ACCEPT,
   VIZ_CSP,
   isAcceptedImageMime,
+  isAcceptedImageFile,
+  isHeicImage,
   parseDataUrl,
   toAgentImagePayload,
   truncateHistoryAt,
@@ -21,6 +24,7 @@ import {
 
 const require = createRequire(import.meta.url);
 const { AgentHost } = require('../main/agent.js');
+const { convertHeicToJpeg } = require('../main/heic.js');
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
 test('chat-rich: sandbox classifica blocos SVG e HTML visualizáveis e injeta CSP estrita no srcdoc', () => {
@@ -68,8 +72,28 @@ test('chat-rich: valida MIMEs de imagem, limite de 4 imagens e extrai payload ba
   assert.equal(isAcceptedImageMime('image/jpeg'), true);
   assert.equal(isAcceptedImageMime('image/webp'), true);
   assert.equal(isAcceptedImageMime('image/gif'), true);
+  assert.equal(isAcceptedImageMime('image/heic'), true);
+  assert.equal(isAcceptedImageMime('image/heif'), true);
+  assert.equal(isAcceptedImageMime('image/heic-sequence'), true);
   assert.equal(isAcceptedImageMime('application/pdf'), false);
   assert.equal(isAcceptedImageMime('image/svg+xml'), false);
+
+  assert.ok(CHAT_IMAGE_ACCEPT.includes('image/heic'));
+  assert.ok(CHAT_IMAGE_ACCEPT.includes('.heic'));
+  assert.ok(CHAT_IMAGE_ACCEPT.includes('.heif'));
+
+  assert.equal(isHeicImage({ name: 'IMG_1234.HEIC', type: '' }), true);
+  assert.equal(isHeicImage({ name: 'foto.heif', type: 'application/octet-stream' }), true);
+  assert.equal(isHeicImage({ name: 'foto', type: 'image/heic' }), true);
+  assert.equal(isHeicImage({ name: 'foto.png', type: 'image/png' }), false);
+
+  assert.equal(isAcceptedImageFile({ name: 'IMG_1234.HEIC', type: '' }), true);
+  assert.equal(isAcceptedImageFile({ name: 'IMG_1234.heic', type: 'application/octet-stream' }), true);
+  assert.equal(isAcceptedImageFile({ name: 'IMG_1234.heif', type: 'image/heif' }), true);
+  assert.equal(isAcceptedImageFile({ name: 'diagrama.png', type: '' }), true);
+  assert.equal(isAcceptedImageFile({ name: 'doc.pdf', type: 'application/pdf' }), false);
+  assert.equal(isAcceptedImageFile({ name: 'vetor.svg', type: 'image/svg+xml' }), false);
+  assert.equal(isAcceptedImageFile({ name: 'notas.txt', type: '' }), false);
 
   const dataUrl = 'data:image/png;base64,iVBORw0KGgo=';
   assert.deepEqual(parseDataUrl(dataUrl), { mimeType: 'image/png', data: 'iVBORw0KGgo=' });
@@ -185,4 +209,65 @@ console.log(JSON.stringify({
     host.dispose();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('heic: usa sips no macOS, faz fallback para heic-convert em outras plataformas e valida erros', async () => {
+  const fakeHeic = Buffer.from('fake-heic-bytes');
+  const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+
+  let sipsCalled = null;
+  const macRes = await convertHeicToJpeg(fakeHeic, {
+    platform: 'darwin',
+    maxDim: 1600,
+    quality: 88,
+    execFile: async (bin, args) => {
+      sipsCalled = { bin, args };
+      const outIdx = args.indexOf('--out');
+      fs.writeFileSync(args[outIdx + 1], fakeJpeg);
+      return { stdout: '', stderr: '' };
+    },
+    heicConvert: async () => {
+      throw new Error('should not call fallback when sips succeeds');
+    },
+  });
+  assert.equal(sipsCalled.bin, '/usr/bin/sips');
+  assert.ok(sipsCalled.args.includes('jpeg'));
+  assert.ok(sipsCalled.args.includes('-Z'));
+  assert.equal(macRes.mimeType, 'image/jpeg');
+  assert.equal(macRes.data, fakeJpeg.toString('base64'));
+
+  let fallbackCalled = false;
+  const winRes = await convertHeicToJpeg(fakeHeic, {
+    platform: 'win32',
+    heicConvert: async ({ buffer, format }) => {
+      fallbackCalled = true;
+      assert.equal(Buffer.compare(buffer, fakeHeic), 0);
+      assert.equal(format, 'JPEG');
+      return fakeJpeg;
+    },
+  });
+  assert.equal(fallbackCalled, true);
+  assert.equal(winRes.mimeType, 'image/jpeg');
+  assert.equal(winRes.data, fakeJpeg.toString('base64'));
+
+  let macFallbackCalled = false;
+  const macFallbackRes = await convertHeicToJpeg(fakeHeic, {
+    platform: 'darwin',
+    execFile: async () => { throw new Error('sips failed'); },
+    heicConvert: async () => {
+      macFallbackCalled = true;
+      return fakeJpeg;
+    },
+  });
+  assert.equal(macFallbackCalled, true);
+  assert.equal(macFallbackRes.mimeType, 'image/jpeg');
+
+  await assert.rejects(() => convertHeicToJpeg(Buffer.alloc(0)), /Empty HEIC image/);
+  await assert.rejects(
+    () => convertHeicToJpeg(fakeHeic, {
+      platform: 'linux',
+      heicConvert: async () => { throw new Error('bad stream'); },
+    }),
+    /Could not convert HEIC image: bad stream/,
+  );
 });

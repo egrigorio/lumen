@@ -21,6 +21,7 @@ const { seedExampleSpaces } = require('./examples');
 const { indexSubjectIncremental } = require('./subject-index');
 const { askLumenHelp } = require('./help-agent');
 const { ChatStore } = require('./chats');
+const { convertHeicToJpeg } = require('./heic');
 const { Updater } = require('./updater');
 
 const APP_ROOT = path.join(__dirname, '..');
@@ -31,7 +32,7 @@ const APP_ALLOWED = ['renderer', 'node_modules/marked', 'node_modules/dompurify'
 const MIME = {
   html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
   css: 'text/css; charset=utf-8', json: 'application/json', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg',
-  jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', pdf: 'application/pdf',
+  jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', heic: 'image/heic', heif: 'image/heif', pdf: 'application/pdf',
   mp4: 'video/mp4', m4v: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm', mp3: 'audio/mpeg', wav: 'audio/wav',
   m4a: 'audio/mp4', ogg: 'audio/ogg', flac: 'audio/flac', woff2: 'font/woff2', woff: 'font/woff', ttf: 'font/ttf',
   wasm: 'application/wasm', map: 'application/json',
@@ -593,6 +594,10 @@ function registerIpc() {
   handle('chats:get', (id) => chats.get(id));
   handle('chats:save', (chat) => chats.save(chat));
   handle('chats:delete', (id) => chats.delete(id));
+  handle('chats:convertHeic', async ({ data } = {}) => {
+    if (typeof data !== 'string' || !data) throw new Error('Invalid HEIC image.');
+    return convertHeicToJpeg(Buffer.from(data, 'base64'));
+  });
   handle('agent:prompt', (opts) => agent.prompt(opts));
   handle('agent:cancel', (chatId) => agent.cancel(chatId));
   handle('agent:config', (opts) => agent.setConfig(opts));

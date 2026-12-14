@@ -10,7 +10,9 @@ import { openAgyAuthModal, isAuthRequiredError } from './views/agy-auth-modal.js
 import { isNearBottom, makeQuote, addQuote, buildPrefix, formatReplay, MAX_AREA_TEXT_CHARS } from './lib/chat-context.js';
 import {
   MAX_CHAT_IMAGES,
-  isAcceptedImageMime,
+  CHAT_IMAGE_ACCEPT,
+  isAcceptedImageFile,
+  isHeicImage,
   parseDataUrl,
   toAgentImagePayload,
   truncateHistoryAt,
@@ -208,7 +210,7 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
   const attachBtn = h('button', { class: 'icon-btn tiny', title: vault ? 'Add context or image' : 'Attach folder or image', 'aria-label': vault ? 'Add context or image' : 'Attach folder or image' }, ico('plus', 14));
   const chips = h('div', { class: 'chat-chips', hidden: true });
   const imgStrip = h('div', { class: 'chat-img-strip', hidden: true });
-  const imgFileInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', multiple: true, hidden: true });
+  const imgFileInput = h('input', { type: 'file', accept: CHAT_IMAGE_ACCEPT, multiple: true, hidden: true });
   const cancelEditBtn = h('button', { type: 'button', class: 'link-btn small', onClick: () => cancelEdit() }, 'Cancel');
   const editBanner = h('div', { class: 'chat-edit-banner', hidden: true },
     ico('edit', 12),
@@ -428,45 +430,71 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
       }, ico('x', 10)))));
   }
 
-  function readImageFile(file) {
+  function resizeImageDataUrl(rawUrl, parsed, name) {
+    return new Promise((resolve) => {
+      // Redimensiona imagens grandes (exceto GIF) para manter histórico e envio leves.
+      if (parsed.mimeType !== 'image/gif' && typeof Image === 'function') {
+        const im = new Image();
+        im.onload = () => {
+          const maxDim = 1600;
+          if (im.naturalWidth > maxDim || im.naturalHeight > maxDim) {
+            const scale = maxDim / Math.max(im.naturalWidth, im.naturalHeight);
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(im.naturalWidth * scale);
+            canvas.height = Math.round(im.naturalHeight * scale);
+            canvas.getContext('2d')?.drawImage(im, 0, 0, canvas.width, canvas.height);
+            const outMime = parsed.mimeType === 'image/png' ? 'image/png' : 'image/jpeg';
+            const outUrl = canvas.toDataURL(outMime, 0.88);
+            const outParsed = parseDataUrl(outUrl) || parsed;
+            resolve({ id: uid(), name, mimeType: outParsed.mimeType, data: outParsed.data, dataUrl: outUrl });
+            return;
+          }
+          resolve({ id: uid(), name, mimeType: parsed.mimeType, data: parsed.data, dataUrl: rawUrl });
+        };
+        im.onerror = () => resolve({ id: uid(), name, mimeType: parsed.mimeType, data: parsed.data, dataUrl: rawUrl });
+        im.src = rawUrl;
+        return;
+      }
+      resolve({ id: uid(), name, mimeType: parsed.mimeType, data: parsed.data, dataUrl: rawUrl });
+    });
+  }
+
+  function readFileAsDataUrl(file) {
     return new Promise((resolve) => {
       const reader = new FileReader();
-      reader.onload = () => {
-        const rawUrl = String(reader.result || '');
-        const parsed = parseDataUrl(rawUrl);
-        if (!parsed) { resolve(null); return; }
-        // Redimensiona imagens grandes (exceto GIF) para manter histórico e envio leves.
-        if (parsed.mimeType !== 'image/gif' && typeof Image === 'function') {
-          const im = new Image();
-          im.onload = () => {
-            const maxDim = 1600;
-            if (im.naturalWidth > maxDim || im.naturalHeight > maxDim) {
-              const scale = maxDim / Math.max(im.naturalWidth, im.naturalHeight);
-              const canvas = document.createElement('canvas');
-              canvas.width = Math.round(im.naturalWidth * scale);
-              canvas.height = Math.round(im.naturalHeight * scale);
-              canvas.getContext('2d')?.drawImage(im, 0, 0, canvas.width, canvas.height);
-              const outMime = parsed.mimeType === 'image/png' ? 'image/png' : 'image/jpeg';
-              const outUrl = canvas.toDataURL(outMime, 0.88);
-              const outParsed = parseDataUrl(outUrl) || parsed;
-              resolve({ id: uid(), name: file.name || 'image.png', mimeType: outParsed.mimeType, data: outParsed.data, dataUrl: outUrl });
-              return;
-            }
-            resolve({ id: uid(), name: file.name || 'image.png', mimeType: parsed.mimeType, data: parsed.data, dataUrl: rawUrl });
-          };
-          im.onerror = () => resolve({ id: uid(), name: file.name || 'image.png', mimeType: parsed.mimeType, data: parsed.data, dataUrl: rawUrl });
-          im.src = rawUrl;
-          return;
-        }
-        resolve({ id: uid(), name: file.name || 'image.png', mimeType: parsed.mimeType, data: parsed.data, dataUrl: rawUrl });
-      };
-      reader.onerror = () => resolve(null);
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => resolve('');
       reader.readAsDataURL(file);
     });
   }
 
+  async function readImageFile(file) {
+    const rawUrl = await readFileAsDataUrl(file);
+    if (!rawUrl) return null;
+    const name = file.name || 'image.png';
+    if (isHeicImage(file)) {
+      const comma = rawUrl.indexOf(',');
+      const base64 = comma >= 0 ? rawUrl.slice(comma + 1).trim() : '';
+      if (!base64 || !api.chats?.convertHeic) {
+        return { error: `Could not convert ${name}.` };
+      }
+      try {
+        const converted = await api.chats.convertHeic({ data: base64, name });
+        if (!converted?.data) return { error: `Could not convert ${name}.` };
+        const mimeType = converted.mimeType || 'image/jpeg';
+        const dataUrl = `data:${mimeType};base64,${converted.data}`;
+        return resizeImageDataUrl(dataUrl, { mimeType, data: converted.data }, name);
+      } catch (err) {
+        return { error: err?.message || `Could not convert ${name}.` };
+      }
+    }
+    const parsed = parseDataUrl(rawUrl);
+    if (!parsed) return null;
+    return resizeImageDataUrl(rawUrl, parsed, name);
+  }
+
   async function addImageFiles(fileList) {
-    const imgs = [...(fileList || [])].filter((f) => f && isAcceptedImageMime(f.type));
+    const imgs = [...(fileList || [])].filter((f) => isAcceptedImageFile(f));
     if (!imgs.length) return;
     const room = MAX_CHAT_IMAGES - pendingImages.length;
     if (room <= 0) {
@@ -479,7 +507,11 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
     const chosen = imgs.slice(0, room);
     for (const file of chosen) {
       const item = await readImageFile(file);
-      if (item) pendingImages.push(item);
+      if (item?.error) {
+        toast(item.error, { kind: 'error' });
+      } else if (item) {
+        pendingImages.push(item);
+      }
     }
     paintImgStrip();
   }
@@ -657,7 +689,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     const p = vault && e.dataTransfer.getData('text/lumen-path');
     if (p) { e.preventDefault(); attachFile(p); return; }
     if (e.dataTransfer.files?.length) {
-      const imgFiles = [...e.dataTransfer.files].filter((file) => isAcceptedImageMime(file.type));
+      const imgFiles = [...e.dataTransfer.files].filter((file) => isAcceptedImageFile(file));
       if (imgFiles.length) { e.preventDefault(); addImageFiles(imgFiles); }
     }
   });
@@ -1390,9 +1422,9 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
   input.addEventListener('paste', (e) => {
     const items = [...(e.clipboardData?.items || [])];
     const imageFiles = items
-      .filter((it) => it.kind === 'file' && isAcceptedImageMime(it.type))
+      .filter((it) => it.kind === 'file')
       .map((it) => it.getAsFile())
-      .filter(Boolean);
+      .filter((file) => isAcceptedImageFile(file));
     if (!imageFiles.length) return;
     const plain = e.clipboardData?.getData('text/plain') || '';
     if (!plain) e.preventDefault();

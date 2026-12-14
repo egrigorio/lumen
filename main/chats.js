@@ -15,6 +15,8 @@ const EXT_BY_MIME = {
   'image/jpg': 'jpg',
   'image/webp': 'webp',
   'image/gif': 'gif',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
 };
 
 function parseImageDataUrl(dataUrl) {

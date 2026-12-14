@@ -67,6 +67,7 @@ contextBridge.exposeInMainWorld('lumen', {
     get: (id) => invoke('chats:get', id),
     save: (chat) => invoke('chats:save', chat),
     delete: (id) => invoke('chats:delete', id),
+    convertHeic: (payload) => invoke('chats:convertHeic', payload),
   },
   agent: {
     status: () => invoke('agent:status'),

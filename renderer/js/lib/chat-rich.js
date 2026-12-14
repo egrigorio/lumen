@@ -2,12 +2,58 @@
 // logo do provedor/modelo, seletor de esforço dinâmico e visualização rica em sandbox (SVG / HTML+JS).
 
 export const MAX_CHAT_IMAGES = 4;
-export const ACCEPTED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+export const ACCEPTED_IMAGE_MIMES = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'image/heic',
+  'image/heif',
+  'image/heic-sequence',
+  'image/heif-sequence',
+]);
+export const HEIC_IMAGE_MIMES = new Set([
+  'image/heic',
+  'image/heif',
+  'image/heic-sequence',
+  'image/heif-sequence',
+]);
+const ACCEPTED_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'heic', 'heif']);
+const HEIC_IMAGE_EXTS = new Set(['heic', 'heif']);
+export const CHAT_IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif,.heic,.heif';
 
 export const VIZ_CSP = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;";
 
+function fileExt(name) {
+  const s = String(name || '').trim().toLowerCase();
+  const idx = s.lastIndexOf('.');
+  return idx >= 0 ? s.slice(idx + 1) : '';
+}
+
 export function isAcceptedImageMime(mime) {
   return ACCEPTED_IMAGE_MIMES.has(String(mime || '').toLowerCase());
+}
+
+export function isHeicImage(fileOrMime) {
+  if (!fileOrMime) return false;
+  if (typeof fileOrMime === 'string') {
+    const low = fileOrMime.toLowerCase();
+    return HEIC_IMAGE_MIMES.has(low) || HEIC_IMAGE_EXTS.has(fileExt(low));
+  }
+  const mime = String(fileOrMime.type || fileOrMime.mimeType || '').toLowerCase();
+  if (HEIC_IMAGE_MIMES.has(mime)) return true;
+  return HEIC_IMAGE_EXTS.has(fileExt(fileOrMime.name));
+}
+
+export function isAcceptedImageFile(file) {
+  if (!file) return false;
+  const mime = String(file.type || '').toLowerCase();
+  if (ACCEPTED_IMAGE_MIMES.has(mime)) return true;
+  if (isHeicImage(file)) return true;
+  if (!mime || mime === 'application/octet-stream') {
+    return ACCEPTED_IMAGE_EXTS.has(fileExt(file.name));
+  }
+  return false;
 }
 
 export function parseDataUrl(dataUrl) {

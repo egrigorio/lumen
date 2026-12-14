@@ -40,7 +40,7 @@ jobs:
           hdiutil detach "$MOUNT_DIR"
 
       - name: Upload macOS artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lumen-macos
           path: dist/Lumen-macOS.dmg
@@ -68,7 +68,7 @@ jobs:
         run: npm run dist:win -- --publish never
 
       - name: Upload Windows artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: lumen-windows
           path: |

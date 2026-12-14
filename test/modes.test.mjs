@@ -14,9 +14,9 @@ const { Store } = require('../main/store.js');
 
 test('MODES mantém Estudo ativo e Trabalho desativado em MODE_LIST', () => {
   assert.deepEqual(MODE_LIST.map((m) => m.id), ['study']);
-  assert.equal(getMode('study').label, 'Estudo');
+  assert.equal(getMode('study').label, 'Study');
   assert.equal(getMode('study').enabled, true);
-  assert.equal(getMode('work').label, 'Trabalho');
+  assert.equal(getMode('work').label, 'Work');
   assert.equal(getMode('work').enabled, false);
   assert.equal(getMode('desconhecido').id, 'study');
 
@@ -31,7 +31,7 @@ test('MODES mantém Estudo ativo e Trabalho desativado em MODE_LIST', () => {
   assert.equal(modeHasFeature('work', 'studyTimer'), false);
   assert.equal(modeHasFeature('work', 'studyFiles'), false);
   assert.equal(modeHasFeature('work', 'aiGenerateStudy'), false);
-  assert.equal(MODES.work.folderLabel, 'Projetos');
+  assert.equal(MODES.work.folderLabel, 'Projects');
 });
 
 test('normalizeSpacesData migra settings.vaultPath legado para espaço Estudo padrão', () => {

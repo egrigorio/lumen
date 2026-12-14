@@ -129,7 +129,7 @@ test('WebTabManager: open abre na mesma aba após SSO, snapshot atribui refs e a
     assert.equal(actClick.snapshot.title, 'Seção 2');
 
     // Referência antiga inválida após nova revisão
-    await assert.rejects(() => tabs.act({ tabId: 'tab-1', action: 'click', ref: 'e99' }), /Referência "e99" não encontrada/);
+    await assert.rejects(() => tabs.act({ tabId: 'tab-1', action: 'click', ref: 'e99' }), /Reference "e99" not found/);
 
     // Clique que dispara download via will-download
     const actDl = await tabs.act({ tabId: 'tab-1', action: 'click', ref: 'e2', targetDir: 'Internet Networks' });
@@ -184,7 +184,7 @@ test('WebTabManager: runScript declarativo coleta múltiplas seções com repeat
         steps: [{ action: 'snapshot' }, { action: 'snapshot' }],
         maxSteps: 1,
       }),
-      /Limite de 1 passos/,
+      /limit of 1 steps/,
     );
 
     await assert.rejects(
@@ -192,7 +192,7 @@ test('WebTabManager: runScript declarativo coleta múltiplas seções com repeat
         tabId: open.tabId,
         steps: [{ action: 'eval_js' }],
       }),
-      /não permitida/,
+      /not allowed/,
     );
     tabs.dispose();
   } finally {
@@ -248,7 +248,7 @@ test('AgentHost expõe web_open/web_snapshot/web_act/web_run_script/web_close vi
 
     const blocked = await callR('tools/call', { name: 'web_open', arguments: { url: 'https://www.netacad.com/launch' } });
     assert.equal(blocked.result.isError, true);
-    assert.match(blocked.result.content[0].text, /restrição de zona/);
+    assert.match(blocked.result.content[0].text, /zone restriction/);
   } finally {
     childV.kill();
     childR.kill();

@@ -69,7 +69,7 @@ export function kindOf(name) {
   return { kind: 'other', icon: 'file', lang: '' };
 }
 
-// pt-BR style: decimal comma, one decimal place, none for plain bytes.
+// en-US style: decimal point, one decimal place, none for plain bytes.
 export function formatBytes(n) {
   const v = Number(n);
   if (!Number.isFinite(v) || v < 0) return '0 B';
@@ -86,5 +86,5 @@ export function formatBytes(n) {
     x /= 1024;
     i++;
   }
-  return `${x.toFixed(1).replace('.', ',')} ${units[i]}`;
+  return `${x.toFixed(1)} ${units[i]}`;
 }

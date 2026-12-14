@@ -133,13 +133,13 @@ function paragraphXml(para, addRel) {
     if (r.type === 'break') return '<a:br/>';
     if (r.type === 'math') {
       if (r.omml) {
-        return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice Requires="a14" xmlns:a14="${NS_A14}"><a14:m>${r.omml}</a14:m></mc:Choice><mc:Fallback><a:r><a:rPr lang="pt-BR"/><a:t>${esc(r.latex || '')}</a:t></a:r></mc:Fallback></mc:AlternateContent>`;
+        return `<mc:AlternateContent xmlns:mc="${NS_MC}"><mc:Choice Requires="a14" xmlns:a14="${NS_A14}"><a14:m>${r.omml}</a14:m></mc:Choice><mc:Fallback><a:r><a:rPr lang="en-US"/><a:t>${esc(r.latex || '')}</a:t></a:r></mc:Fallback></mc:AlternateContent>`;
       }
-      return r.latex ? `<a:r><a:rPr lang="pt-BR"/><a:t>${esc(r.latex)}</a:t></a:r>` : '';
+      return r.latex ? `<a:r><a:rPr lang="en-US"/><a:t>${esc(r.latex)}</a:t></a:r>` : '';
     }
     const text = String(r.text ?? '');
     if (!text) return '';
-    const attrs = ['lang="pt-BR"'];
+    const attrs = ['lang="en-US"'];
     if (r.size) attrs.push(`sz="${Math.max(100, Math.round(Number(r.size) * 100))}"`);
     if (r.bold === true) attrs.push('b="1"');
     else if (r.bold === false) attrs.push('b="0"');
@@ -171,7 +171,7 @@ function paragraphXml(para, addRel) {
     return `<a:r><a:rPr ${attrs.join(' ')}>${inner}</a:rPr><a:t>${esc(text)}</a:t></a:r>`;
   }).join('');
 
-  return `<a:p>${pPr}${runsXml}<a:endParaRPr lang="pt-BR"/></a:p>`;
+  return `<a:p>${pPr}${runsXml}<a:endParaRPr lang="en-US"/></a:p>`;
 }
 
 function shapeXml(el, id, addRel) {
@@ -182,7 +182,7 @@ function shapeXml(el, id, addRel) {
   const paras = (el.paragraphs?.length ? el.paragraphs : [{ runs: [] }]).map((p) => paragraphXml(p, addRel)).join('');
   return `<p:sp>
     <p:nvSpPr>
-      <p:cNvPr id="${id}" name="${esc(el.name || `Forma ${id}`)}"/>
+      <p:cNvPr id="${id}" name="${esc(el.name || `Shape ${id}`)}"/>
       <p:cNvSpPr${el.shape === 'rect' && !el.fill && !el.border ? ' txBox="1"' : ''}/>
       <p:nvPr/>
     </p:nvSpPr>
@@ -209,7 +209,7 @@ function imageXml(el, id, addMedia, addRel) {
   const rot = el.rot ? ` rot="${degAng(el.rot)}"` : '';
   return `<p:pic>
     <p:nvPicPr>
-      <p:cNvPr id="${id}" name="${esc(el.alt || `Imagem ${id}`)}" descr="${esc(el.alt || '')}"/>
+      <p:cNvPr id="${id}" name="${esc(el.alt || `Image ${id}`)}" descr="${esc(el.alt || '')}"/>
       <p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr>
       <p:nvPr/>
     </p:nvPicPr>
@@ -279,7 +279,7 @@ function tableXml(el, id, addRel) {
 
   return `<p:graphicFrame>
     <p:nvGraphicFramePr>
-      <p:cNvPr id="${id}" name="Tabela ${id}"/>
+      <p:cNvPr id="${id}" name="Table ${id}"/>
       <p:cNvGraphicFramePr><a:graphicFrameLocks noGrp="1"/></p:cNvGraphicFramePr>
       <p:nvPr/>
     </p:nvGraphicFramePr>
@@ -314,7 +314,7 @@ function slideBgXml(bg, addMedia, addRel) {
 
 function notesSlideXml(notes) {
   const paras = String(notes || '').split(/\r?\n/).map((line) =>
-    `<a:p><a:r><a:rPr lang="pt-BR"/><a:t>${esc(line)}</a:t></a:r></a:p>`).join('');
+    `<a:p><a:r><a:rPr lang="en-US"/><a:t>${esc(line)}</a:t></a:r></a:p>`).join('');
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:notes xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}">
   <p:cSld>
@@ -322,7 +322,7 @@ function notesSlideXml(notes) {
       <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
       <p:grpSpPr/>
       <p:sp>
-        <p:nvSpPr><p:cNvPr id="2" name="Notas"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
+        <p:nvSpPr><p:cNvPr id="2" name="Notes"/><p:cNvSpPr/><p:nvPr><p:ph type="body" idx="1"/></p:nvPr></p:nvSpPr>
         <p:spPr/>
         <p:txBody><a:bodyPr/><a:lstStyle/>${paras}</p:txBody>
       </p:sp>
@@ -417,7 +417,7 @@ const SLIDE_MASTER_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?
 
 const SLIDE_LAYOUT_XML = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <p:sldLayout xmlns:a="${NS_A}" xmlns:r="${NS_R}" xmlns:p="${NS_P}" type="blank" preserve="1">
-  <p:cSld name="Em branco">
+  <p:cSld name="Blank">
     <p:spTree>
       <p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>
       <p:grpSpPr/>
@@ -433,14 +433,14 @@ function emptyModel() {
       background: { type: 'solid', color: '#ffffff' },
       elements: [
         {
-          type: 'shape', shape: 'rect', name: 'Título', placeholder: 'ctrTitle',
+          type: 'shape', shape: 'rect', name: 'Title', placeholder: 'ctrTitle',
           x: 80, y: 150, w: 800, h: 90, valign: 'bottom',
-          paragraphs: [{ align: 'center', runs: [{ text: 'Clique para adicionar título', size: 40, bold: true, color: '#1f2328', font: 'Arial' }] }],
+          paragraphs: [{ align: 'center', runs: [{ text: 'Click to add title', size: 40, bold: true, color: '#1f2328', font: 'Arial' }] }],
         },
         {
-          type: 'shape', shape: 'rect', name: 'Subtítulo', placeholder: 'subTitle',
+          type: 'shape', shape: 'rect', name: 'Subtitle', placeholder: 'subTitle',
           x: 120, y: 260, w: 720, h: 60, valign: 'top',
-          paragraphs: [{ align: 'center', runs: [{ text: 'Clique para adicionar subtítulo', size: 20, color: '#59636e', font: 'Arial' }] }],
+          paragraphs: [{ align: 'center', runs: [{ text: 'Click to add subtitle', size: 20, color: '#59636e', font: 'Arial' }] }],
         },
       ],
       notes: '',
@@ -701,7 +701,7 @@ async function buildPptx(model, { origZip = null } = {}) {
 // guarda uma cópia do original em `backupDir`.
 const backedUp = new Set();
 async function writePptx(abs, model, { backupDir, sourcePath } = {}) {
-  if (!/\.pptx$/i.test(abs)) throw new Error('Só é possível salvar arquivos .pptx.');
+  if (!/\.pptx$/i.test(abs)) throw new Error('Only .pptx files can be saved.');
   let origZip = null;
   const srcFile = sourcePath && fs.existsSync(sourcePath) ? sourcePath : fs.existsSync(abs) ? abs : null;
   if (srcFile) {
@@ -780,7 +780,7 @@ async function extractText(abs) {
       }
     }
     const block = [`--- Slide ${i + 1} ---`, ...lines];
-    if (notes) block.push(`Notas: ${notes}`);
+    if (notes) block.push(`Notes: ${notes}`);
     out.push(block.join('\n'));
   }
   return out.join('\n\n');

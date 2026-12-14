@@ -19,8 +19,8 @@ test('seedExampleSpaces cria pastas de exemplo na primeira vez e não recria dep
     assert.equal(data.spaces.length, 1);
     assert.equal(data.spaces[0].mode, 'study');
     assert.equal(data.spaces[0].isExample, true);
-    assert.equal(fs.existsSync(path.join(data.spaces[0].path, 'Algoritmos', 'Guia de Complexidade.md')), true);
-    assert.equal(fs.existsSync(path.join(data.spaces[0].path, 'Algoritmos', 'lumen', 'revisao-algoritmos.flashcards.json')), true);
+    assert.equal(fs.existsSync(path.join(data.spaces[0].path, 'Algorithms', 'Complexity Guide.md')), true);
+    assert.equal(fs.existsSync(path.join(data.spaces[0].path, 'Algorithms', 'lumen', 'algorithms-review.flashcards.json')), true);
 
     // Usuário apaga as pastas de exemplo: não devem ser recriadas.
     data.spaces = [];
@@ -33,12 +33,12 @@ test('seedExampleSpaces cria pastas de exemplo na primeira vez e não recria dep
 });
 
 test('answerOfflineHelp responde dúvidas sobre o Lumen e recusa pedidos fora do escopo', () => {
-  const ansTabs = answerOfflineHelp('Como faço para fixar uma aba temporária?');
-  assert.match(ansTabs, /duplo clique/i);
+  const ansTabs = answerOfflineHelp('How do I pin a temporary tab?');
+  assert.match(ansTabs, /double-click/i);
 
-  const ansExample = answerOfflineHelp('Posso apagar a pasta de exemplo?');
-  assert.match(ansExample, /Remover do Lumen/i);
+  const ansExample = answerOfflineHelp('Can I delete the example folder?');
+  assert.match(ansExample, /Remove from Lumen/i);
 
-  const offTopic = answerOfflineHelp('Escreva um script Python para ordenar números.');
-  assert.match(offTopic, /exclusivo para tirar dúvidas/i);
+  const offTopic = answerOfflineHelp('Write a Python script to sort numbers.');
+  assert.match(offTopic, /exclusively for questions about/i);
 });

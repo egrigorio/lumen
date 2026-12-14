@@ -4,7 +4,18 @@
 [![CI](https://github.com/egrigorio/lumen/actions/workflows/ci.yml/badge.svg)](https://github.com/egrigorio/lumen/actions/workflows/ci.yml)
 [![Latest Release](https://img.shields.io/github/v/release/egrigorio/lumen?label=Download)](https://github.com/egrigorio/lumen/releases/latest)
 
-All-in-one study desktop app for **macOS** and **Windows**: organize your course materials, write linked notes, review spaced-repetition flashcards, take quizzes, and track your study progress in one place.
+**Your local-first study workspace for macOS and Windows.** Keep course materials, linked Markdown/LaTeX notes, spaced-repetition flashcards, quizzes, progress tracking, and an AI MCP server together in one fast desktop app.
+
+## Screenshots
+
+### Courses, Linked Notes & LaTeX
+![Lumen main workspace showing courses, Markdown note with wikilinks and KaTeX math, and study inspector](screenshots/main.png)
+
+### Spaced-Repetition Flashcard Review
+![Lumen flashcard review screen with KaTeX rendering and 4-level spaced-repetition rating](screenshots/flashcards.png)
+
+### Progress, XP & Study Analytics
+![Lumen progress dashboard showing streak, XP level, retention rate, weak topics, course mastery, and 14-day study time chart](screenshots/progress.png)
 
 ## Download
 

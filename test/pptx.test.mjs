@@ -138,7 +138,7 @@ test('extractText devolve o texto dos slides e notas na ordem', async () => {
   const text = await extractText(file);
   assert.match(text, /--- Slide 1 ---/);
   assert.match(text, /Primeiro slide/);
-  assert.match(text, /Notas: Nota um/);
+  assert.match(text, /Notes: Nota um/);
   assert.match(text, /--- Slide 2 ---/);
   assert.match(text, /Segundo slide/);
 });

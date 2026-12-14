@@ -55,7 +55,7 @@ test('claude: parseClaudeOutput lê structured_output, fallback JSON e erro de a
     is_error: true,
     result: 'Invalid API key · Please run /login',
   });
-  assert.throws(() => parseClaudeOutput(authErr), /rode "claude" para entrar na sua conta/);
+  assert.throws(() => parseClaudeOutput(authErr), /run "claude" to sign in/);
 });
 
 test('claude: AI.generate executa claude -p com --output-format json e --json-schema', async () => {
@@ -221,6 +221,6 @@ test('installOpenCode: pula se já instalado, tenta fallback e falha com mensage
   };
   await assert.rejects(
     () => installOpenCode({ platform: 'linux', findOpenCodeFn: () => null, spawnFn: failingSpawn }),
-    /Não foi possível instalar o OpenCode automaticamente/,
+    /Could not install OpenCode automatically/,
   );
 });

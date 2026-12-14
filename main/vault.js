@@ -31,12 +31,12 @@ class Vault {
   }
 
   resolve(rel = '') {
-    if (!this.root) throw new Error('Nenhuma pasta de estudo configurada.');
+    if (!this.root) throw new Error('No study folder configured.');
     const normalized = String(rel || '').replace(/\\/g, '/');
     const abs = path.resolve(this.root, normalized);
     const relative = path.relative(this.root, abs);
     if (relative.startsWith('..') || path.isAbsolute(relative)) {
-      throw new Error('Caminho fora da pasta de estudo.');
+      throw new Error('Path is outside the study folder.');
     }
     return abs;
   }
@@ -98,7 +98,7 @@ class Vault {
 
   // Só escreve Markdown: o app cria/edita notas, nunca altera os materiais originais.
   async writeNote(rel, text) {
-    if (!/\.(md|markdown)$/i.test(rel)) throw new Error('Só é possível salvar notas Markdown.');
+    if (!/\.(md|markdown)$/i.test(rel)) throw new Error('Only Markdown notes can be saved.');
     const abs = this.resolve(rel);
     await fsp.mkdir(path.dirname(abs), { recursive: true });
     const tmp = `${abs}.lumen-tmp`;
@@ -111,8 +111,8 @@ class Vault {
   // Grava o JSON de um notebook. Só aceita .ipynb e só JSON válido (nunca grava um notebook quebrado).
   // Antes da primeira gravação sobre um arquivo existente nesta execução, o original vai para `backupDir`.
   async writeIpynb(rel, text, { backupDir } = {}) {
-    if (!/\.ipynb$/i.test(rel)) throw new Error('Só é possível salvar notebooks .ipynb.');
-    try { JSON.parse(text); } catch (err) { throw new Error(`JSON inválido: ${err.message}`); }
+    if (!/\.ipynb$/i.test(rel)) throw new Error('Only .ipynb notebooks can be saved.');
+    try { JSON.parse(text); } catch (err) { throw new Error(`Invalid JSON: ${err.message}`); }
     const abs = this.resolve(rel);
     if (backupDir && !backedUpIpynb.has(abs)) {
       try {
@@ -132,7 +132,7 @@ class Vault {
   }
 
   async createNote(dirRel, name) {
-    const base = name.replace(/[\\/:*?"<>|]/g, '-').replace(/\.md$/i, '').trim() || 'Nova nota';
+    const base = name.replace(/[\\/:*?"<>|]/g, '-').replace(/\.md$/i, '').trim() || 'New note';
     let candidate = `${base}.md`;
     for (let i = 2; ; i++) {
       const rel = dirRel ? `${dirRel}/${candidate}` : candidate;
@@ -151,37 +151,37 @@ class Vault {
 
   // Valida o nome (sem extensão) digitado pelo usuário; devolve a mensagem de erro ou null.
   static checkBaseName(base) {
-    if (!base || !base.trim()) return 'O nome não pode ficar vazio.';
-    if (/[\\/:*?"<>|\u0000-\u001f]/.test(base)) return 'O nome não pode ter / \\ : * ? " < > |';
-    if (base.startsWith('.')) return 'O nome não pode começar com ponto.';
-    if (/[. ]$/.test(base) || /^\s/.test(base)) return 'O nome não pode começar com espaço nem terminar com espaço ou ponto.';
-    if (Buffer.byteLength(base) > 200) return 'O nome é longo demais.';
+    if (!base || !base.trim()) return 'Name cannot be empty.';
+    if (/[\\/:*?"<>|\u0000-\u001f]/.test(base)) return 'Name cannot contain / \\ : * ? " < > |';
+    if (base.startsWith('.')) return 'Name cannot start with a dot.';
+    if (/[. ]$/.test(base) || /^\s/.test(base)) return 'Name cannot start with a space or end with a space or dot.';
+    if (Buffer.byteLength(base) > 200) return 'Name is too long.';
     return null;
   }
 
   // Renomeia um arquivo (nunca pasta) mantendo a pasta e a extensão. Nunca sobrescreve: se já existe um
   // arquivo com o nome (sem distinguir maiúsculas), falha. Devolve o novo caminho relativo.
   async renameFile(rel, newBase) {
-    if (typeof rel !== 'string' || typeof newBase !== 'string') throw new Error('Pedido inválido.');
+    if (typeof rel !== 'string' || typeof newBase !== 'string') throw new Error('Invalid request.');
     const from = this.resolve(rel);
-    if (this.isIgnored(this.rel(from))) throw new Error('Esse arquivo não pode ser renomeado.');
+    if (this.isIgnored(this.rel(from))) throw new Error('This file cannot be renamed.');
     const base = newBase.trim();
     const bad = Vault.checkBaseName(base);
     if (bad) throw new Error(bad);
     const s = await fsp.stat(from);
-    if (s.isDirectory()) throw new Error('Só arquivos podem ser renomeados.');
+    if (s.isDirectory()) throw new Error('Only files can be renamed.');
     const name = path.posix.basename(rel);
     const toName = base + Vault.fixedSuffix(name);
     if (toName === name) return rel;
     const dir = path.posix.dirname(rel);
     const toRel = dir === '.' ? toName : `${dir}/${toName}`;
-    if (this.isIgnored(toRel)) throw new Error('Esse nome está reservado.');
+    if (this.isIgnored(toRel)) throw new Error('This name is reserved.');
     const to = this.resolve(toRel);
-    if (path.dirname(to) !== path.dirname(from)) throw new Error('Nome inválido.');
+    if (path.dirname(to) !== path.dirname(from)) throw new Error('Invalid name.');
     // Trocar só maiúsculas/minúsculas é o mesmo arquivo; fora isso, nada pode existir no destino.
     if (toName.toLowerCase() !== name.toLowerCase()) {
       const siblings = await fsp.readdir(path.dirname(from));
-      if (siblings.some((n) => n.toLowerCase() === toName.toLowerCase())) throw new Error(`Já existe um arquivo chamado "${toName}".`);
+      if (siblings.some((n) => n.toLowerCase() === toName.toLowerCase())) throw new Error(`A file named "${toName}" already exists.`);
     }
     await fsp.rename(from, to);
     this.index = null;
@@ -200,7 +200,7 @@ class Vault {
 
   // Novo documento do Word vazio; `write(abs)` grava o arquivo (main/docx.js).
   async createDocx(dirRel, name, write) {
-    const base = name.replace(/[\\/:*?"<>|]/g, '-').replace(/\.docx$/i, '').trim() || 'Documento sem título';
+    const base = name.replace(/[\\/:*?"<>|]/g, '-').replace(/\.docx$/i, '').trim() || 'Untitled document';
     const rel = await this.freeName(dirRel ? `${dirRel}/${base}.docx` : `${base}.docx`, '');
     await write(this.resolve(rel));
     return rel;
@@ -208,7 +208,7 @@ class Vault {
 
   // Nova apresentação vazia; `write(abs)` grava o arquivo (main/pptx.js).
   async createPptx(dirRel, name, write) {
-    const base = name.replace(/[\\/:*?"<>|]/g, '-').replace(/\.pptx$/i, '').trim() || 'Apresentação sem título';
+    const base = name.replace(/[\\/:*?"<>|]/g, '-').replace(/\.pptx$/i, '').trim() || 'Untitled presentation';
     const rel = await this.freeName(dirRel ? `${dirRel}/${base}.pptx` : `${base}.pptx`, '');
     await write(this.resolve(rel));
     return rel;
@@ -216,7 +216,7 @@ class Vault {
 
   async createFolder(dirRel, name) {
     const clean = name.replace(/[\\/:*?"<>|]/g, '-').trim();
-    if (!clean) throw new Error('Nome inválido.');
+    if (!clean) throw new Error('Invalid name.');
     const rel = dirRel ? `${dirRel}/${clean}` : clean;
     await fsp.mkdir(this.resolve(rel), { recursive: true });
     return rel;
@@ -342,7 +342,7 @@ class Vault {
       });
       this.watcher.on('error', (err) => console.error('[vault] watcher', err));
     } catch (err) {
-      console.error('[vault] não foi possível observar a pasta', err);
+      console.error('[vault] could not watch folder', err);
     }
   }
 }

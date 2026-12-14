@@ -51,8 +51,8 @@ test('Vault.resolve aceita separadores \\ ou / e bloqueia saída do vault', () =
     assert.equal(v.resolve('Cadeira/nota.md'), expected);
     assert.equal(v.resolve('Cadeira\\nota.md'), expected);
     assert.equal(v.rel(expected), 'Cadeira/nota.md');
-    assert.throws(() => v.resolve('../fora.md'), /fora da pasta/);
-    assert.throws(() => v.resolve('..\\fora.md'), /fora da pasta/);
+    assert.throws(() => v.resolve('../fora.md'), /outside the study folder/);
+    assert.throws(() => v.resolve('..\\fora.md'), /outside the study folder/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

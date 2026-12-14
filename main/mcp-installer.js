@@ -28,7 +28,7 @@ function getClientSpecs(opts = {}) {
     {
       id: 'claude-code',
       name: 'Claude Code',
-      hint: 'CLI no terminal',
+      hint: 'Terminal CLI',
       serversKey: 'mcpServers',
       configPath: path.join(homeDir, '.claude.json'),
       probePaths: [path.join(homeDir, '.claude.json'), path.join(homeDir, '.claude')],
@@ -36,7 +36,7 @@ function getClientSpecs(opts = {}) {
     {
       id: 'claude-desktop',
       name: 'Claude Desktop',
-      hint: 'App desktop da Anthropic',
+      hint: 'Anthropic desktop app',
       serversKey: 'mcpServers',
       configPath: claudeDesktopConfig,
       probePaths: [path.dirname(claudeDesktopConfig)],
@@ -44,7 +44,7 @@ function getClientSpecs(opts = {}) {
     {
       id: 'cursor',
       name: 'Cursor',
-      hint: 'Editor com IA',
+      hint: 'AI code editor',
       serversKey: 'mcpServers',
       configPath: path.join(homeDir, '.cursor', 'mcp.json'),
       probePaths: [path.join(homeDir, '.cursor')],
@@ -52,7 +52,7 @@ function getClientSpecs(opts = {}) {
     {
       id: 'windsurf',
       name: 'Windsurf',
-      hint: 'Editor Codeium',
+      hint: 'Codeium editor',
       serversKey: 'mcpServers',
       configPath: path.join(homeDir, '.codeium', 'windsurf', 'mcp_config.json'),
       probePaths: [path.join(homeDir, '.codeium', 'windsurf')],
@@ -60,7 +60,7 @@ function getClientSpecs(opts = {}) {
     {
       id: 'antigravity',
       name: 'Antigravity',
-      hint: 'Agente Google Antigravity',
+      hint: 'Google Antigravity agent',
       serversKey: 'mcpServers',
       configPath: path.join(homeDir, '.gemini', 'antigravity', 'mcp_config.json'),
       probePaths: [path.join(homeDir, '.gemini', 'antigravity')],
@@ -77,7 +77,7 @@ function getClientSpecs(opts = {}) {
     {
       id: 'opencode',
       name: 'OpenCode',
-      hint: 'CLI no terminal',
+      hint: 'Terminal CLI',
       serversKey: 'mcp',
       configPath: path.join(homeDir, '.config', 'opencode', 'opencode.json'),
       probePaths: [
@@ -130,7 +130,7 @@ function detectAgentClients(opts = {}) {
 async function installMcpForClient(clientId, mcpEntry, opts = {}) {
   const spec = getClientSpecs(opts).find((c) => c.id === clientId);
   if (!spec && !opts.customPath) {
-    throw new Error(`Agente desconhecido: ${clientId}`);
+    throw new Error(`Unknown agent: ${clientId}`);
   }
   const targetPath = opts.customPath ? path.resolve(opts.customPath) : spec.configPath;
   const serversKey = spec ? spec.serversKey : 'mcpServers';
@@ -140,7 +140,7 @@ async function installMcpForClient(clientId, mcpEntry, opts = {}) {
 
   const read = safeReadJson(targetPath);
   if (read.exists && !read.valid) {
-    throw new Error(`O arquivo ${targetPath} não é um JSON válido; corrija-o antes de instalar automaticamente.`);
+    throw new Error(`The file ${targetPath} is not valid JSON; please fix it before installing automatically.`);
   }
 
   const next = read.data ? { ...read.data } : {};

@@ -762,7 +762,7 @@ async function readChart(io, chartPart, theme, clrMap) {
   const serEls = kids(chartEl, 'ser');
   serEls.forEach((ser, i) => {
     const tx = kid(ser, 'tx');
-    const name = tx ? (kid(tx, 'v')?.textContent || descendants(tx, 'v')[0]?.textContent || `Série ${i + 1}`) : `Série ${i + 1}`;
+    const name = tx ? (kid(tx, 'v')?.textContent || descendants(tx, 'v')[0]?.textContent || `Series ${i + 1}`) : `Series ${i + 1}`;
     const catEl = kid(ser, 'cat');
     if (catEl && !categories.length) categories = readCachePts(catEl, false);
     const valEl = kid(ser, 'val');
@@ -980,7 +980,7 @@ async function readTree(container, ctx, groupMap = null) {
             origRels: collectRels(node, rels),
           });
         } else {
-          warnings.add('vídeo ou áudio embutido');
+          warnings.add('embedded video or audio');
         }
         continue;
       }
@@ -1023,7 +1023,7 @@ async function readTree(container, ctx, groupMap = null) {
             origRels: collectRels(node, rels),
           });
         } else {
-          warnings.add('gráficos');
+          warnings.add('charts');
         }
       } else if (descendants(node, 'relIds').length) {
         const smart = await readSmartArt(node, box, ctx);
@@ -1095,7 +1095,7 @@ function parseTransition(transEl) {
 // ---------- Entrada ----------
 export async function pptxToModel(io) {
   const presText = await io.readText('ppt/presentation.xml');
-  if (!presText) throw new Error('Arquivo .pptx inválido (ppt/presentation.xml ausente).');
+  if (!presText) throw new Error('Invalid .pptx file (missing ppt/presentation.xml).');
   const presRoot = io.parseXml(presText).documentElement;
   const presRels = await readRels(io, 'ppt/presentation.xml');
 

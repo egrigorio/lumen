@@ -94,7 +94,7 @@ test('Updater no Windows mapeia ciclo de eventos do electron-updater e aplica co
       onStatus: (st) => seen.push(st),
     });
 
-    await assert.rejects(() => up.apply(), /Nenhuma atualização pronta/);
+    await assert.rejects(() => up.apply(), /No update ready/);
 
     const final = await up.check({ manual: true });
     assert.equal(au.checkCalls, 1);
@@ -145,7 +145,7 @@ test('formatUpdaterError produz mensagens amigáveis para rede, GitHub Releases 
   assert.match(formatUpdaterError(enoent), /github\.com\/egrigorio\/lumen\/releases/);
 
   const netErr = Object.assign(new Error('getaddrinfo ENOTFOUND github.com'), { code: 'ENOTFOUND' });
-  assert.match(formatUpdaterError(netErr), /Sem conexão/);
+  assert.match(formatUpdaterError(netErr), /No internet connection/);
 
   assert.match(formatUpdaterError(new Error('HttpError: 404 Not Found')), /GitHub Releases/);
 });

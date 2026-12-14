@@ -6,7 +6,7 @@
 
 const yauzl = require('yauzl');
 
-const OPEN_ERROR = 'Não foi possível ler o arquivo zip.';
+const OPEN_ERROR = 'Could not read the zip file.';
 
 function isJunk(name) {
   if (name.startsWith('__MACOSX/')) return true;
@@ -112,7 +112,7 @@ async function listEntries(zipPath, { limit = 5000 } = {}) {
 
 // Opens ONE entry for reading. The zip is closed when the stream ends, errors or is destroyed.
 async function openEntry(zipPath, entryName) {
-  if (isUnsafeName(entryName)) throw new Error('Entrada inválida.');
+  if (isUnsafeName(entryName)) throw new Error('Invalid entry.');
 
   const zipfile = await openZip(zipPath);
   const close = makeCloser(zipfile);
@@ -127,11 +127,11 @@ async function openEntry(zipPath, entryName) {
     };
 
     zipfile.on('error', () => fail(new Error(OPEN_ERROR)));
-    zipfile.on('end', () => fail(new Error('Entrada não encontrada no zip.')));
+    zipfile.on('end', () => fail(new Error('Entry not found in zip.')));
     zipfile.on('entry', (entry) => {
       if (entry.fileName !== entryName) return zipfile.readEntry();
-      if (entry.fileName.endsWith('/')) return fail(new Error('A entrada é uma pasta.'));
-      if (entry.isEncrypted()) return fail(new Error('Entrada protegida por senha.'));
+      if (entry.fileName.endsWith('/')) return fail(new Error('The entry is a folder.'));
+      if (entry.isEncrypted()) return fail(new Error('Entry is password-protected.'));
 
       zipfile.openReadStream(entry, (err, stream) => {
         if (err || !stream) return fail(new Error(OPEN_ERROR));

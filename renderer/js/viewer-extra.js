@@ -14,7 +14,7 @@ export async function zipView(body, path) {
   body.classList.add('flush');
   const { entries, truncated } = await api.zip.list(path);
   const files = entries.filter((e) => !e.dir);
-  const list = h('div', { class: 'zip-list', role: 'tree', 'aria-label': 'Conteúdo do zip' });
+  const list = h('div', { class: 'zip-list', role: 'tree', 'aria-label': 'Zip contents' });
   const preview = h('div', { class: 'zip-preview' });
   const total = files.reduce((n, e) => n + e.size, 0);
   let selected = null;
@@ -38,7 +38,7 @@ export async function zipView(body, path) {
         if (selected !== entry.name) return;
         // Conteúdo binário pequeno não é útil como texto.
         if (!['markdown', 'code', 'text', 'notebook'].includes(kind) && /[\u0000-\u0008]/.test(res.text.slice(0, 2000))) {
-          content.append(emptyState(kindOf(name).icon, name, 'Este tipo de arquivo não tem pré-visualização. Extraia o zip para abri-lo.'));
+          content.append(emptyState(kindOf(name).icon, name, 'This file type has no preview. Extract the zip to open it.'));
         } else if (kind === 'markdown') content.append(h('article', { class: 'md preview', html: renderMarkdown(res.text) }));
         else if (kind === 'notebook') {
           let nb = null;
@@ -46,11 +46,11 @@ export async function zipView(body, path) {
           content.append(h('article', { class: 'md notebook', html: renderNotebook(nb, { renderMarkdown: (src) => renderMarkdown(src), highlight, sanitizeHtml: sanitize }) }));
         } else {
           content.append(h('pre', { class: 'code-view' }, h('code', { class: 'hljs', html: lang || kind === 'code' ? highlight(res.text, lang) : esc(res.text) })),
-            res.truncated && h('p', { class: 'muted center pad' }, 'Arquivo grande: mostrando apenas o início.'));
+            res.truncated && h('p', { class: 'muted center pad' }, 'Large file: showing only the beginning.'));
         }
-      } else content.append(emptyState(kindOf(name).icon, name, 'Este tipo de arquivo não tem pré-visualização. Extraia o zip para abri-lo.'));
+      } else content.append(emptyState(kindOf(name).icon, name, 'This file type has no preview. Extract the zip to open it.'));
     } catch (err) {
-      clear(content).append(emptyState('alert', 'Não foi possível abrir', err.message));
+      clear(content).append(emptyState('alert', 'Could not open', err.message));
     }
   };
 
@@ -72,13 +72,13 @@ export async function zipView(body, path) {
 
   if (!files.length) {
     body.classList.remove('flush');
-    body.append(emptyState('file-archive', 'Zip vazio', 'Este arquivo não contém nenhum arquivo.'));
+    body.append(emptyState('file-archive', 'Empty zip', 'This archive contains no files.'));
     return;
   }
-  preview.append(emptyState('file-archive', baseName(path), `${files.length} ${files.length === 1 ? 'arquivo' : 'arquivos'} · ${formatBytes(total)} descompactado. Escolha um arquivo à esquerda para visualizar.`,
-    h('button', { class: 'btn', onClick: () => api.shell.open(path) }, 'Extrair com o Utilitário de Compactação')));
+  preview.append(emptyState('file-archive', baseName(path), `${files.length} ${files.length === 1 ? 'file' : 'files'} · ${formatBytes(total)} uncompressed. Choose a file on the left to preview.`,
+    h('button', { class: 'btn', onClick: () => api.shell.open(path) }, 'Extract with Archive Utility')));
   body.append(h('div', { class: 'zip-view' },
-    h('div', { class: 'zip-side' }, list, truncated && h('p', { class: 'muted small pad' }, 'Zip muito grande: lista parcial.')), preview));
+    h('div', { class: 'zip-side' }, list, truncated && h('p', { class: 'muted small pad' }, 'Zip too large: partial list.')), preview));
   const first = files.find((e) => /readme/i.test(baseName(e.name)));
   if (first) show(first);
 }
@@ -92,7 +92,7 @@ export async function studySetView(body, path, kind) {
   body.append(page);
   if (!set.ok) {
     page.append(h('div', { class: 'notice error' }, ico('alert', 16), h('div', null,
-      h('strong', null, 'Este conjunto não pôde ser importado.'), set.errors.slice(0, 6).map((e) => h('p', null, e)))),
+      h('strong', null, 'This set could not be imported.'), set.errors.slice(0, 6).map((e) => h('p', null, e)))),
     h('pre', { class: 'code-view' }, h('code', { class: 'hljs', html: highlight(text.slice(0, 20000), 'json') })));
     return;
   }
@@ -103,13 +103,13 @@ export async function studySetView(body, path, kind) {
   page.append(h('header', { class: 'set-head card', style: { '--subject': sid ? subject(sid).color : 'var(--accent)' } },
     h('span', { class: 'deck-emoji' }, ico(isCards ? 'cards' : 'quiz', 20)),
     h('div', { class: 'grow' }, h('h1', null, set.title),
-      h('p', { class: 'muted' }, [`${count} ${isCards ? (count === 1 ? 'flashcard' : 'flashcards') : (count === 1 ? 'pergunta' : 'perguntas')}`, sid && subject(sid).name].filter(Boolean).join(' · ')),
-      set.source && state.index.includes(set.source) && h('button', { class: 'link-row', onClick: () => openFile(set.source) }, ico('file-text', 13), h('span', null, `Baseado em ${set.source}`))),
+      h('p', { class: 'muted' }, [`${count} ${isCards ? (count === 1 ? 'flashcard' : 'flashcards') : (count === 1 ? 'question' : 'questions')}`, sid && subject(sid).name].filter(Boolean).join(' · ')),
+      set.source && state.index.includes(set.source) && h('button', { class: 'link-row', onClick: () => openFile(set.source) }, ico('file-text', 13), h('span', null, `Based on ${set.source}`))),
     isCards
-      ? h('button', { class: 'btn primary', disabled: !imported, onClick: () => openView('review', { file: path, cram: true }) }, ico('play', 13), 'Praticar')
-      : h('button', { class: 'btn primary', disabled: !quiz, onClick: () => openView('quiz-run', { id: quiz.id }) }, ico('play', 13), 'Começar quiz')));
-  if (!sid) page.append(h('div', { class: 'notice' }, ico('info', 16), h('p', null, 'Este arquivo está fora de uma cadeira; mova-o para a pasta de uma cadeira para ser importado.')));
-  if (set.errors.length) page.append(h('div', { class: 'notice' }, ico('alert', 16), h('div', null, h('strong', null, `${set.errors.length} ${set.errors.length === 1 ? 'item ignorado' : 'itens ignorados'}`), set.errors.slice(0, 4).map((e) => h('p', { class: 'small' }, e)))));
+      ? h('button', { class: 'btn primary', disabled: !imported, onClick: () => openView('review', { file: path, cram: true }) }, ico('play', 13), 'Practice')
+      : h('button', { class: 'btn primary', disabled: !quiz, onClick: () => openView('quiz-run', { id: quiz.id }) }, ico('play', 13), 'Start quiz')));
+  if (!sid) page.append(h('div', { class: 'notice' }, ico('info', 16), h('p', null, 'This file is outside a course; move it into a course folder to import it.')));
+  if (set.errors.length) page.append(h('div', { class: 'notice' }, ico('alert', 16), h('div', null, h('strong', null, `${set.errors.length} ${set.errors.length === 1 ? 'item skipped' : 'items skipped'}`), set.errors.slice(0, 4).map((e) => h('p', { class: 'small' }, e)))));
 
   if (isCards) {
     page.append(h('div', { class: 'gen-list tall' }, set.cards.map((c) => h('div', { class: 'gen-card' }, h('div', { class: 'grow' },
@@ -121,6 +121,6 @@ export async function studySetView(body, path, kind) {
       h('summary', null, h('span', { class: 'muted' }, `${i + 1}.`), h('span', { class: 'md grow', html: renderMarkdown(q.q, { inline: true }) }), q.topic && h('span', { class: 'pill' }, q.topic)),
       h('ol', { class: 'set-options' }, q.options.map((o, j) => h('li', { class: j === q.answer ? 'ok' : '' }, h('span', { class: 'md', html: renderMarkdown(o, { inline: true }) })))),
       q.explain && h('p', { class: 'muted small' }, q.explain)))),
-    h('p', { class: 'muted small center' }, 'Clique numa pergunta para ver as opções e a resposta.'));
+    h('p', { class: 'muted small center' }, 'Click a question to view the options and answer.'));
   }
 }

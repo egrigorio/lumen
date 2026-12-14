@@ -17,7 +17,7 @@ import { openCreateQuizModal } from './views/quiz.js';
 const api = window.lumen;
 // Progresso e Agente de IA saíram da navegação: ficam no rodapé (sequência) e em Configurações.
 const NAV = [
-  { name: 'home', label: 'Início', icon: 'home' },
+  { name: 'home', label: 'Home', icon: 'home' },
 ];
 const REVIEW_MAX = 8; // itens por linha da seção Revisão antes de "Ver todos"
 const SUBJECT_ROW_H = 34;
@@ -51,7 +51,7 @@ async function load(dir) {
 }
 
 export async function createNoteIn(dir) {
-  const name = await promptDialog({ title: 'Nova nota', label: `Em ${dir || activeMode().rootLabel}`, placeholder: 'Título da nota' });
+  const name = await promptDialog({ title: 'New note', label: `In ${dir || activeMode().rootLabel}`, placeholder: 'Note title' });
   if (!name) return;
   try {
     const rel = await api.vault.createNote(dir, name);
@@ -64,7 +64,7 @@ export async function importInto(dir, sources) {
   try {
     const added = await api.vault.importFiles(dir, sources);
     if (added.length) {
-      toast(added.length === 1 ? `"${baseName(added[0])}" adicionado` : `${added.length} arquivos adicionados`, { kind: 'success' });
+      toast(added.length === 1 ? `"${baseName(added[0])}" added` : `${added.length} files added`, { kind: 'success' });
       expanded.add(dir);
       await load(dir);
       renderTree();
@@ -76,28 +76,28 @@ function rowMenu(event, entry) {
   const dir = entry.dir ? entry.path : dirName(entry.path);
   const kind = entry.dir ? null : kindOf(entry.name).kind;
   contextMenu(event, [
-    !entry.dir && { label: 'Abrir', icon: 'file', run: () => openFile(entry.path) },
-    !entry.dir && { label: 'Abrir ao lado', icon: 'columns', run: () => openFile(entry.path, { side: true }) },
-    !entry.dir && { label: 'Abrir no app padrão', icon: 'external', run: () => api.shell.open(entry.path) },
-    { label: 'Mostrar no Finder', icon: 'folder-open', run: () => api.shell.reveal(entry.path) },
-    entry.dir && { label: 'Perguntar ao assistente sobre esta pasta', icon: 'brain', run: () => {
+    !entry.dir && { label: 'Open', icon: 'file', run: () => openFile(entry.path) },
+    !entry.dir && { label: 'Open to the side', icon: 'columns', run: () => openFile(entry.path, { side: true }) },
+    !entry.dir && { label: 'Open in default app', icon: 'external', run: () => api.shell.open(entry.path) },
+    { label: 'Reveal in Finder', icon: 'folder-open', run: () => api.shell.reveal(entry.path) },
+    entry.dir && { label: 'Ask assistant about this folder', icon: 'brain', run: () => {
       if (!attachFolderToChat(entry.path)) askInHome('', { context: { folder: entry.path } });
     } },
     '-',
-    { label: 'Nova nota aqui', icon: 'edit', run: () => createNoteIn(dir) },
-    { label: 'Novo documento do Word aqui', icon: 'file-doc', run: () => createDocxIn(dir) },
-    { label: 'Nova apresentação aqui', icon: 'file-slides', run: () => createPptxIn(dir) },
-    { label: 'Nova pasta…', icon: 'folder', run: async () => {
-      const name = await promptDialog({ title: 'Nova pasta', label: `Em ${dir || activeMode().rootLabel}`, placeholder: 'Nome da pasta' });
+    { label: 'New note here', icon: 'edit', run: () => createNoteIn(dir) },
+    { label: 'New Word document here', icon: 'file-doc', run: () => createDocxIn(dir) },
+    { label: 'New presentation here', icon: 'file-slides', run: () => createPptxIn(dir) },
+    { label: 'New folder…', icon: 'folder', run: async () => {
+      const name = await promptDialog({ title: 'New folder', label: `In ${dir || activeMode().rootLabel}`, placeholder: 'Folder name' });
       if (!name) return;
       try { await api.vault.createFolder(dir, name); expanded.add(dir); await load(dir); renderTree(); } catch (err) { toast(err.message, { kind: 'error' }); }
     } },
-    { label: 'Adicionar conteúdo…', icon: 'plus', run: () => importInto(dir) },
+    { label: 'Add content…', icon: 'plus', run: () => importInto(dir) },
     !entry.dir && GEN_KINDS.includes(kind) && '-',
-    !entry.dir && GEN_KINDS.includes(kind) && hasFeature('aiGenerateStudy') && { label: 'Gerar flashcards…', icon: 'sparkles', run: () => openGenerate({ path: entry.path, kind: 'cards' }) },
-    !entry.dir && GEN_KINDS.includes(kind) && hasFeature('aiGenerateStudy') && { label: 'Gerar quiz…', icon: 'quiz', run: () => openGenerate({ path: entry.path, kind: 'quiz' }) },
-    !entry.dir && GEN_KINDS.includes(kind) && { label: 'Gerar resumo…', icon: 'file-text', run: () => openGenerate({ path: entry.path, kind: 'summary' }) },
-    !entry.dir && GEN_KINDS.includes(kind) && { label: 'Perguntar ao agy…', icon: 'brain', run: () => openGenerate({ path: entry.path, kind: 'ask' }) },
+    !entry.dir && GEN_KINDS.includes(kind) && hasFeature('aiGenerateStudy') && { label: 'Generate flashcards…', icon: 'sparkles', run: () => openGenerate({ path: entry.path, kind: 'cards' }) },
+    !entry.dir && GEN_KINDS.includes(kind) && hasFeature('aiGenerateStudy') && { label: 'Generate quiz…', icon: 'quiz', run: () => openGenerate({ path: entry.path, kind: 'quiz' }) },
+    !entry.dir && GEN_KINDS.includes(kind) && { label: 'Generate summary…', icon: 'file-text', run: () => openGenerate({ path: entry.path, kind: 'summary' }) },
+    !entry.dir && GEN_KINDS.includes(kind) && { label: 'Ask agy…', icon: 'brain', run: () => openGenerate({ path: entry.path, kind: 'ask' }) },
   ]);
 }
 
@@ -194,7 +194,7 @@ function renderTree() {
   clear(treeEl);
   if (!state.data.settings.vaultPath) return;
   renderLevel('', 0, treeEl);
-  if (!(children.get('') || []).length) treeEl.append(h('div', { class: 'tree-empty muted' }, 'Pasta vazia'));
+  if (!(children.get('') || []).length) treeEl.append(h('div', { class: 'tree-empty muted' }, 'Empty folder'));
   treeEl.scrollTop = scroll;
 }
 
@@ -218,7 +218,7 @@ function flashcardSets() {
     let key; let label; let params;
     if (c.file) { key = `f:${c.file}`; label = baseName(c.file).replace(/\.flashcards\.json$/i, ''); params = { file: c.file }; }
     else if (c.source) { key = `s:${c.source}`; label = baseName(c.source).replace(/\.[^.]+$/, ''); params = { source: c.source }; }
-    else { key = `m:${c.subject}`; label = `${subject(c.subject).name} · avulsos`; params = { subject: c.subject, loose: true }; }
+    else { key = `m:${c.subject}`; label = `${subject(c.subject).name} · loose`; params = { subject: c.subject, loose: true }; }
     let set = sets.get(key);
     if (!set) { set = { key, label, params, subject: c.subject, total: 0, due: 0, last: 0 }; sets.set(key, set); }
     set.total += 1;
@@ -235,8 +235,8 @@ function createMenu(event, kind) {
     return;
   }
   contextMenu(event, [
-    { label: 'Gerar com o assistente…', icon: 'sparkles', run: () => askInHome('Crie flashcards sobre ') },
-    { label: 'Escrever um cartão', icon: 'edit', run: () => openCardEditor({ subjectId: sid }) },
+    { label: 'Generate with assistant…', icon: 'sparkles', run: () => askInHome('Create flashcards about ') },
+    { label: 'Write a card', icon: 'edit', run: () => openCardEditor({ subjectId: sid }) },
   ]);
 }
 
@@ -248,14 +248,14 @@ function reviewRow({ key, label, icon, badge, items, empty, view }) {
     onKeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } } },
   ico(open ? 'chevron-down' : 'chevron-right', 12, 'twisty'), ico(icon, 16), h('span', null, label),
   badge ? h('span', { class: 'badge accent' }, badge) : '',
-  h('button', { class: 'icon-btn tiny review-add', title: `Criar ${key === 'cards' ? 'flashcards' : 'quiz'}`, 'aria-label': `Criar ${key === 'cards' ? 'flashcards' : 'quiz'}`,
+  h('button', { class: 'icon-btn tiny review-add', title: `Create ${key === 'cards' ? 'flashcards' : 'quiz'}`, 'aria-label': `Create ${key === 'cards' ? 'flashcards' : 'quiz'}`,
     onClick: (e) => { e.stopPropagation(); createMenu(e, key); } }, ico('plus', 13)));
   const box = h('div', { class: 'review-items', hidden: !open });
   if (!items.length) {
     box.append(h('button', { class: 'tree-row review-item review-create', onClick: (e) => createMenu(e, key) }, ico('plus', 13, 'tree-ico'), h('span', { class: 'tree-name' }, empty)));
   } else {
     for (const it of items.slice(0, REVIEW_MAX)) box.append(it);
-    box.append(h('button', { class: 'tree-row review-item review-all', onClick: () => openView(view) }, h('span', { class: 'tree-name muted' }, items.length > REVIEW_MAX ? `Ver todos (${items.length})` : 'Ver todos')));
+    box.append(h('button', { class: 'tree-row review-item review-all', onClick: () => openView(view) }, h('span', { class: 'tree-name muted' }, items.length > REVIEW_MAX ? `View all (${items.length})` : 'View all')));
   }
   return [head, box];
 }
@@ -269,7 +269,7 @@ function renderSpaceHeader() {
     h('span', { class: 'side-space-name' }, sp ? sp.name : mode.label),
     ico('grid', 13, 'side-space-switch'),
   );
-  spaceBtnEl.title = `${sp ? `${sp.name} · ` : ''}${mode.label} (clique para ver todos os espaços)`;
+  spaceBtnEl.title = `${sp ? `${sp.name} · ` : ''}${mode.label} (click to view all spaces)`;
 }
 
 function renderReview() {
@@ -281,18 +281,18 @@ function renderReview() {
   if (!show) return;
   const sets = flashcardSets();
   const cardItems = sets.map((set) => h('button', {
-    class: 'tree-row review-item', title: set.due ? `${set.label}: ${set.due} para revisar` : `${set.label}: ${set.total} cartões em dia (praticar)`,
+    class: 'tree-row review-item', title: set.due ? `${set.label}: ${set.due} to review` : `${set.label}: ${set.total} cards up to date (practice)`,
     onClick: () => openView('review', set.due ? set.params : { ...set.params, cram: true }),
   }, h('span', { class: 'dot', style: { background: subject(set.subject).color } }), h('span', { class: 'tree-name' }, set.label),
   set.due ? h('span', { class: 'badge' }, set.due) : h('span', { class: 'review-count muted' }, set.total)));
   const quizItems = spaceQuizzes().map((q) => h('button', {
-    class: 'tree-row review-item', title: `${q.title} · ${q.questions.length} perguntas`,
+    class: 'tree-row review-item', title: `${q.title} · ${q.questions.length} questions`,
     onClick: () => openView('quiz-run', { id: q.id }),
   }, h('span', { class: 'dot', style: { background: subject(q.subject).color } }), h('span', { class: 'tree-name' }, q.title),
   h('span', { class: 'review-count muted' }, q.questions.length)));
   reviewEl.append(
-    ...reviewRow({ key: 'cards', label: 'Flashcards', icon: 'cards', badge: cardCounts().due, items: cardItems, empty: 'Criar flashcards…', view: 'cards' }),
-    ...reviewRow({ key: 'quiz', label: 'Quizzes', icon: 'quiz', badge: 0, items: quizItems, empty: 'Criar quiz…', view: 'quiz' }),
+    ...reviewRow({ key: 'cards', label: 'Flashcards', icon: 'cards', badge: cardCounts().due, items: cardItems, empty: 'Create flashcards…', view: 'cards' }),
+    ...reviewRow({ key: 'quiz', label: 'Quizzes', icon: 'quiz', badge: 0, items: quizItems, empty: 'Create quiz…', view: 'quiz' }),
   );
 }
 
@@ -300,8 +300,8 @@ function renderFooter() {
   clear(footerEl);
   if (!hasFeature('gamification') || !isViewEnabled('streak')) {
     footerEl.append(
-      h('button', { class: 'side-footer-simple', title: 'Configurações (⌘,)', onClick: () => openSettings() },
-        ico('settings', 15), h('span', null, 'Configurações')),
+      h('button', { class: 'side-footer-simple', title: 'Settings (⌘,)', onClick: () => openSettings() },
+        ico('settings', 15), h('span', null, 'Settings')),
     );
     return;
   }
@@ -310,12 +310,12 @@ function renderFooter() {
   const goal = state.data.settings.dailyGoalXp;
   const pct = Math.min(1, today().xp / goal);
   footerEl.append(
-    h('button', { class: 'side-stat', title: 'Ver progresso', onClick: () => openView('stats') },
+    h('button', { class: 'side-stat', title: 'View progress', onClick: () => openView('stats') },
       h('span', { class: `streak-chip ${s.todayActive ? 'on' : ''}` }, ico('flame', 14), String(s.count)),
       h('span', { class: 'side-level' },
-        h('span', { class: 'side-level-row' }, h('strong', null, `Nível ${lvl.level}`), h('span', { class: 'muted' }, `${today().xp}/${goal} XP hoje`)),
+        h('span', { class: 'side-level-row' }, h('strong', null, `Level ${lvl.level}`), h('span', { class: 'muted' }, `${today().xp}/${goal} XP today`)),
         h('span', { class: 'progress thin' }, h('span', { style: { width: `${pct * 100}%` } })))),
-    h('button', { class: 'icon-btn', title: 'Configurações (⌘,)', 'aria-label': 'Configurações', onClick: () => openSettings() }, ico('settings', 16)),
+    h('button', { class: 'icon-btn', title: 'Settings (⌘,)', 'aria-label': 'Settings', onClick: () => openSettings() }, ico('settings', 16)),
   );
 }
 
@@ -366,7 +366,7 @@ export async function initSidebar(root, { onOpenHub, onSwitchSpace } = {}) {
       contextMenu(e, [
         ...others.map((s) => ({ label: `${s.name} (${getMode(s.mode).label})`, icon: getMode(s.mode).icon, run: () => switchSpaceCb(s.id) })),
         others.length && '-',
-        { label: 'Todos os espaços…', icon: 'grid', run: () => openHubCb() },
+        { label: 'All spaces…', icon: 'grid', run: () => openHubCb() },
       ]);
     },
   });
@@ -376,9 +376,9 @@ export async function initSidebar(root, { onOpenHub, onSwitchSpace } = {}) {
   treeHeadLabelEl = h('span', null, activeMode().folderLabel);
   const head = h('div', { class: 'section-label' }, treeHeadLabelEl,
     h('span', { class: 'section-actions' },
-      h('button', { class: 'icon-btn tiny', title: 'Nova nota (⌘N)', 'aria-label': 'Nova nota', onClick: () => createNoteIn(currentDir()) }, ico('edit', 13)),
-      h('button', { class: 'icon-btn tiny', title: 'Adicionar conteúdo', 'aria-label': 'Adicionar conteúdo', onClick: () => importInto(currentDir()) }, ico('plus', 14))));
-  reviewLabelEl = h('div', { class: 'section-label' }, h('span', null, 'Revisão'));
+      h('button', { class: 'icon-btn tiny', title: 'New note (⌘N)', 'aria-label': 'New note', onClick: () => createNoteIn(currentDir()) }, ico('edit', 13)),
+      h('button', { class: 'icon-btn tiny', title: 'Add content', 'aria-label': 'Add content', onClick: () => importInto(currentDir()) }, ico('plus', 14))));
+  reviewLabelEl = h('div', { class: 'section-label' }, h('span', null, 'Review'));
   reviewEl = h('div', { class: 'review-section' });
   root.append(h('div', { class: 'side-drag' }), h('div', { class: 'side-space-wrap' }, spaceBtnEl), navEl, reviewLabelEl, reviewEl, head, treeEl, footerEl);
 

@@ -25,7 +25,7 @@ test('SiteHintsStore: persiste por domínio normalizado, limita a 800 chars, blo
     assert.equal(containsSecret('api_key: sk-1234567890abcdef123456'), true);
 
     const store = new SiteHintsStore({ userData: dir });
-    assert.throws(() => store.save('netacad.com', 'Use senha: minhaSenha123'), /Dica recusada/);
+    assert.throws(() => store.save('netacad.com', 'Use senha: minhaSenha123'), /Hint rejected/);
 
     const longHint = 'A'.repeat(1200);
     const saved = store.save('https://www.netacad.com/course/1', longHint);

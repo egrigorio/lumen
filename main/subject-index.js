@@ -74,8 +74,8 @@ function parseAgentsMd(text) {
     const head = line.match(/^##\s+(.+?)\s*$/);
     if (head) {
       const h = head[1].toLowerCase();
-      if (/t[oó]picos/.test(h)) section = 'topics';
-      else if (/exames|provas/.test(h)) section = 'exams';
+      if (/topics|t[oó]picos/.test(h)) section = 'topics';
+      else if (/past exams|exams|exames|provas/.test(h)) section = 'exams';
       else section = '';
       continue;
     }
@@ -99,7 +99,7 @@ function formatAgentsMd({ subjectName, topics, examFiles, existingText = '' }) {
     let skipping = false;
     for (const line of lines) {
       if (/^##\s+/.test(line)) {
-        skipping = /^##\s+(T[oó]picos|Exames anteriores)\s*$/i.test(line);
+        skipping = /^##\s+(Topics|Past Exams|T[oó]picos|Exames anteriores)\s*$/i.test(line);
       }
       if (!skipping) kept.push(line);
     }
@@ -110,14 +110,14 @@ function formatAgentsMd({ subjectName, topics, examFiles, existingText = '' }) {
   if (preserved) {
     parts.push(preserved);
   } else {
-    parts.push(`# ${subjectName}\n\nContexto da cadeira gerado para consulta de estudo e agentes.`);
+    parts.push(`# ${subjectName}\n\nCourse context generated for study reference and agents.`);
   }
 
   if (topics.length) {
-    parts.push(`## Tópicos\n${topics.map((t) => `- ${t}`).join('\n')}`);
+    parts.push(`## Topics\n${topics.map((t) => `- ${t}`).join('\n')}`);
   }
   if (examFiles.length) {
-    parts.push(`## Exames anteriores\n${examFiles.map((f) => `- \`${f}\``).join('\n')}`);
+    parts.push(`## Past Exams\n${examFiles.map((f) => `- \`${f}\``).join('\n')}`);
   }
   return `${parts.join('\n\n')}\n`;
 }

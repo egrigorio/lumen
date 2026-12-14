@@ -12,7 +12,7 @@ let activeDialog = null;
 export function isAuthRequiredError(err) {
   if (!err) return false;
   if (err.code === 'AUTH_REQUIRED') return true;
-  return /AUTH_REQUIRED|conecte o antigravity/i.test(String(err.message || ''));
+  return /AUTH_REQUIRED|conecte o antigravity|connect antigravity/i.test(String(err.message || ''));
 }
 
 function attachLightDismiss(dialog, onDismiss) {
@@ -49,21 +49,21 @@ export function openAgyAuthModal({ focusKey = false, onSuccess = null, onCancel 
   const keyInput = h('input', {
     type: 'password',
     class: 'input agy-key-input',
-    placeholder: 'AIza… ou código de acesso',
+    placeholder: 'AIza… or access code',
     autocomplete: 'off',
     spellcheck: false,
-    'aria-label': 'Chave de API ou código de acesso',
+    'aria-label': 'API key or access code',
   });
   const toggleBtn = h('button', {
     type: 'button',
     class: 'icon-btn tiny agy-key-toggle',
-    title: 'Mostrar chave',
-    'aria-label': 'Mostrar chave',
+    title: 'Show key',
+    'aria-label': 'Show key',
     onClick: () => {
       revealed = !revealed;
       keyInput.type = revealed ? 'text' : 'password';
-      toggleBtn.title = revealed ? 'Ocultar chave' : 'Mostrar chave';
-      toggleBtn.setAttribute('aria-label', revealed ? 'Ocultar chave' : 'Mostrar chave');
+      toggleBtn.title = revealed ? 'Hide key' : 'Show key';
+      toggleBtn.setAttribute('aria-label', revealed ? 'Hide key' : 'Show key');
       toggleBtn.classList.toggle('on', revealed);
     },
   }, ico('eye', 14));
@@ -72,7 +72,7 @@ export function openAgyAuthModal({ focusKey = false, onSuccess = null, onCancel 
     class: 'btn agy-key-submit',
     disabled: true,
     onClick: () => submitApiKey(),
-  }, 'Conectar');
+  }, 'Connect');
   const errorEl = h('p', { class: 'agy-auth-error', role: 'alert', hidden: true });
 
   const setError = (msg) => {
@@ -82,7 +82,7 @@ export function openAgyAuthModal({ focusKey = false, onSuccess = null, onCancel 
 
   const syncKeyBtn = () => {
     keySubmitBtn.disabled = keyBusy || oauthPending || !keyInput.value.trim();
-    keySubmitBtn.textContent = keyBusy ? 'Conectando…' : 'Conectar';
+    keySubmitBtn.textContent = keyBusy ? 'Connecting…' : 'Connect';
     keyInput.disabled = keyBusy || oauthPending;
   };
 
@@ -101,7 +101,7 @@ export function openAgyAuthModal({ focusKey = false, onSuccess = null, onCancel 
     completed = true;
     dialog.close();
     await refreshAiStatus().catch(() => {});
-    toast('Antigravity conectado!', { kind: 'success' });
+    toast('Antigravity connected!', { kind: 'success' });
     onSuccess?.();
   };
 
@@ -133,7 +133,7 @@ export function openAgyAuthModal({ focusKey = false, onSuccess = null, onCancel 
       if (!dialog.isConnected) return;
       paintOAuth();
       syncKeyBtn();
-      setError(err?.message || 'Não foi possível concluir o login com o Google.');
+      setError(err?.message || 'Could not complete Google sign-in.');
     }
   };
 
@@ -152,7 +152,7 @@ export function openAgyAuthModal({ focusKey = false, onSuccess = null, onCancel 
       keyBusy = false;
       if (!dialog.isConnected) return;
       syncKeyBtn();
-      setError(err?.message || 'Chave inválida ou expirada. Confira o código e tente novamente.');
+      setError(err?.message || 'Invalid or expired key. Check the code and try again.');
       keyInput.focus();
       keyInput.select();
     }
@@ -165,9 +165,9 @@ export function openAgyAuthModal({ focusKey = false, onSuccess = null, onCancel 
         h('div', { class: 'agy-auth-waiting' },
           h('div', { class: 'agy-auth-waiting-row' },
             h('span', { class: 'spinner', 'aria-hidden': 'true' }),
-            h('strong', null, 'Aguardando confirmação no navegador…')),
-          h('p', { class: 'muted small' }, 'Conclua o login na janela que abriu no seu navegador.'),
-          h('button', { type: 'button', class: 'btn small', onClick: () => cancelOAuth() }, 'Cancelar')),
+            h('strong', null, 'Waiting for confirmation in your browser…')),
+          h('p', { class: 'muted small' }, 'Finish signing in using the window that opened in your browser.'),
+          h('button', { type: 'button', class: 'btn small', onClick: () => cancelOAuth() }, 'Cancel')),
       );
       return;
     }
@@ -176,12 +176,12 @@ export function openAgyAuthModal({ focusKey = false, onSuccess = null, onCancel 
         type: 'button',
         class: 'btn primary large agy-oauth-btn',
         onClick: () => startOAuth('oauth-personal'),
-      }, ico('sparkles', 15), 'Entrar com Google'),
+      }, ico('sparkles', 15), 'Sign in with Google'),
       h('button', {
         type: 'button',
         class: 'btn ghost small agy-enterprise-btn',
         onClick: () => startOAuth('oauth-business'),
-      }, 'Usar conta corporativa (Gemini Enterprise)'),
+      }, 'Use work account (Gemini Enterprise)'),
     );
   };
 
@@ -196,28 +196,28 @@ export function openAgyAuthModal({ focusKey = false, onSuccess = null, onCancel 
       h('button', {
         type: 'button',
         class: 'icon-btn agy-auth-close',
-        title: 'Fechar',
-        'aria-label': 'Fechar',
+        title: 'Close',
+        'aria-label': 'Close',
         onClick: closeDialog,
       }, ico('x', 15))),
-    h('h2', { id: 'agy-auth-title', class: 'agy-auth-title' }, 'Conectar o Antigravity'),
-    h('p', { class: 'agy-auth-sub' }, 'Entre com sua conta Google ou cole uma chave de API para usar o assistente e gerar resumos, flashcards e quizzes.'),
+    h('h2', { id: 'agy-auth-title', class: 'agy-auth-title' }, 'Connect Antigravity'),
+    h('p', { class: 'agy-auth-sub' }, 'Sign in with your Google account or paste an API key to use the assistant and generate summaries, flashcards, and quizzes.'),
     oauthSlot,
-    h('div', { class: 'agy-auth-sep', role: 'separator' }, h('span', null, 'ou cole seu código / chave de API')),
+    h('div', { class: 'agy-auth-sep', role: 'separator' }, h('span', null, 'or paste your access code / API key')),
     h('div', { class: 'agy-key-group' },
       h('div', { class: 'agy-key-wrap' }, keyInput, toggleBtn),
       keySubmitBtn),
     errorEl,
     h('div', { class: 'agy-auth-foot' },
-      h('span', null, 'Prefere o terminal? '),
+      h('span', null, 'Prefer the terminal? '),
       h('button', {
         type: 'button',
         class: 'link-btn',
         onClick: async () => {
-          if (await copyText('agy')) toast('Comando copiado', { kind: 'success' });
-          else toast('Não foi possível copiar.', { kind: 'error' });
+          if (await copyText('agy')) toast('Command copied', { kind: 'success' });
+          else toast('Could not copy.', { kind: 'error' });
         },
-      }, 'Copiar comando ', h('code', null, 'agy'))));
+      }, 'Copy command ', h('code', null, 'agy'))));
 
   dialog.append(body);
   paintOAuth();

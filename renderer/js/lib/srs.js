@@ -36,8 +36,8 @@ export function formatInterval(ms) {
   if (v < DAY) return `${Math.round(v / HOUR)} h`;
   const days = v / DAY;
   if (days < 30) return `${Math.round(days)} d`;
-  if (days < MAX_INTERVAL) return `${formatDecimal(days / 30)} m`;
-  return `${formatDecimal(days / MAX_INTERVAL)} a`;
+  if (days < MAX_INTERVAL) return `${formatDecimal(days / 30)} mo`;
+  return `${formatDecimal(days / MAX_INTERVAL)} y`;
 }
 
 export function previewIntervals(srs, now = Date.now()) {
@@ -71,7 +71,7 @@ function num(v, fallback) {
 
 function formatDecimal(n) {
   const r = Math.round(n * 10) / 10;
-  return Number.isInteger(r) ? String(r) : String(r).replace('.', ',');
+  return String(r);
 }
 
 function scheduleLearning(s, grade, now) {

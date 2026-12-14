@@ -8,125 +8,125 @@ function writeIfMissing(filePath, content) {
 }
 
 function createStudyExample(rootDir) {
-  writeIfMissing(path.join(rootDir, 'Algoritmos', 'Guia de Complexidade.md'), [
-    '# Guia de Complexidade',
+  writeIfMissing(path.join(rootDir, 'Algorithms', 'Complexity Guide.md'), [
+    '# Complexity Guide',
     '',
-    'A análise assintótica mede como o tempo de execução cresce com o tamanho da entrada $n$.',
+    'Asymptotic analysis measures how runtime grows with input size $n$.',
     '',
-    '## Notações principais',
+    '## Main notations',
     '',
-    '- **$O(1)$**: tempo constante (ex.: acesso em array por índice).',
-    '- **$O(\\log n)$**: busca binária em vetor ordenado.',
-    '- **$O(n \\log n)$**: ordenação eficiente como Merge Sort.',
+    '- **$O(1)$**: constant time (e.g., array access by index).',
+    '- **$O(\\log n)$**: binary search in a sorted array.',
+    '- **$O(n \\log n)$**: efficient sorting like Merge Sort.',
     '',
-    'Veja também as estruturas usadas nesses algoritmos em [[Estruturas de Dados]].',
+    'Also see the structures used in these algorithms in [[Data Structures]].',
     '',
     '```js',
-    'function buscaBinaria(lista, alvo) {',
-    '  let ini = 0, fim = lista.length - 1;',
-    '  while (ini <= fim) {',
-    '    const meio = (ini + fim) >> 1;',
-    '    if (lista[meio] === alvo) return meio;',
-    '    if (lista[meio] < alvo) ini = meio + 1;',
-    '    else fim = meio - 1;',
+    'function binarySearch(list, target) {',
+    '  let low = 0, high = list.length - 1;',
+    '  while (low <= high) {',
+    '    const mid = (low + high) >> 1;',
+    '    if (list[mid] === target) return mid;',
+    '    if (list[mid] < target) low = mid + 1;',
+    '    else high = mid - 1;',
     '  }',
     '  return -1;',
     '}',
     '```',
     '',
-    '## Flashcards rápidos na nota',
+    '## Quick flashcards in note',
     '',
-    '- Qual a complexidade da busca binária? :: $O(\\log n)$ no pior caso.',
-    '- A ==tabela hash== oferece acesso médio em $O(1)$.',
+    '- What is the complexity of binary search? :: $O(\\log n)$ in the worst case.',
+    '- A ==hash table== offers average $O(1)$ lookup.',
   ].join('\n'));
 
-  writeIfMissing(path.join(rootDir, 'Algoritmos', 'Estruturas de Dados.md'), [
-    '# Estruturas de Dados',
+  writeIfMissing(path.join(rootDir, 'Algorithms', 'Data Structures.md'), [
+    '# Data Structures',
     '',
-    'Complemento do [[Guia de Complexidade]].',
+    'Companion to [[Complexity Guide]].',
     '',
-    '| Estrutura | Acesso | Inserção | Uso comum |',
+    '| Structure | Access | Insertion | Common use |',
     '| :--- | :--- | :--- | :--- |',
-    '| Array | $O(1)$ | $O(n)$ | Listas indexadas |',
-    '| Pilha (Stack) | $O(n)$ | $O(1)$ | Chamadas e desfazer |',
-    '| Tabela Hash | $O(1)$ médio | $O(1)$ médio | Dicionários e cache |',
+    '| Array | $O(1)$ | $O(n)$ | Indexed lists |',
+    '| Stack | $O(n)$ | $O(1)$ | Call stacks and undo |',
+    '| Hash Table | $O(1)$ avg | $O(1)$ avg | Dictionaries and caches |',
   ].join('\n'));
 
-  writeIfMissing(path.join(rootDir, 'Algoritmos', 'lumen', 'revisao-algoritmos.flashcards.json'), JSON.stringify({
+  writeIfMissing(path.join(rootDir, 'Algorithms', 'lumen', 'algorithms-review.flashcards.json'), JSON.stringify({
     lumen: 'flashcards',
     version: 1,
-    title: 'Revisão de Algoritmos (Exemplo)',
-    source: 'Algoritmos/Guia de Complexidade.md',
+    title: 'Algorithms Review (Example)',
+    source: 'Algorithms/Complexity Guide.md',
     cards: [
       {
-        front: 'Qual é a complexidade de tempo da busca binária no pior caso?',
-        back: '$O(\\log n)$, pois o intervalo de busca cai pela metade a cada passo.',
-        topic: 'Complexidade',
+        front: 'What is the worst-case time complexity of binary search?',
+        back: '$O(\\log n)$, because the search interval is halved at each step.',
+        topic: 'Complexity',
       },
       {
-        front: 'Qual é a complexidade média de acesso em uma Tabela Hash?',
-        back: '$O(1)$ no caso médio.',
-        topic: 'Estruturas de Dados',
+        front: 'What is the average lookup complexity of a Hash Table?',
+        back: '$O(1)$ on average.',
+        topic: 'Data Structures',
       },
       {
-        front: 'Qual estrutura segue a ordem LIFO (último a entrar, primeiro a sair)?',
-        back: 'Pilha (Stack).',
-        topic: 'Estruturas de Dados',
+        front: 'Which structure follows LIFO order (last in, first out)?',
+        back: 'Stack.',
+        topic: 'Data Structures',
       },
     ],
   }, null, 2));
 
-  writeIfMissing(path.join(rootDir, 'Algoritmos', 'lumen', 'simulado-algoritmos.quiz.json'), JSON.stringify({
+  writeIfMissing(path.join(rootDir, 'Algorithms', 'lumen', 'algorithms-quiz.quiz.json'), JSON.stringify({
     lumen: 'quiz',
     version: 1,
-    title: 'Simulado Rápido (Exemplo)',
-    source: 'Algoritmos/Guia de Complexidade.md',
+    title: 'Quick Quiz (Example)',
+    source: 'Algorithms/Complexity Guide.md',
     questions: [
       {
-        q: 'Qual algoritmo ordena em $O(n \\log n)$ no pior caso?',
+        q: 'Which algorithm sorts in $O(n \\log n)$ in the worst case?',
         options: ['Bubble Sort', 'Merge Sort', 'Insertion Sort', 'Selection Sort'],
         answer: 1,
-        explain: 'O Merge Sort divide o vetor ao meio recursivamente e intercala em $O(n)$, garantindo $O(n \\log n)$ mesmo no pior caso.',
-        topic: 'Ordenação',
+        explain: 'Merge Sort recursively splits the array in half and merges in $O(n)$, guaranteeing $O(n \\log n)$ even in the worst case.',
+        topic: 'Sorting',
       },
       {
-        q: 'Qual operação em um Array tem custo $O(1)$?',
-        options: ['Acesso por índice', 'Inserção no início', 'Busca linear', 'Remoção no meio'],
+        q: 'Which operation on an Array has $O(1)$ cost?',
+        options: ['Access by index', 'Insertion at the beginning', 'Linear search', 'Deletion in the middle'],
         answer: 0,
-        explain: 'Arrays armazenam elementos contiguamente na memória, permitindo acesso direto pelo índice.',
-        topic: 'Estruturas de Dados',
+        explain: 'Arrays store elements contiguously in memory, allowing direct access by index.',
+        topic: 'Data Structures',
       },
     ],
   }, null, 2));
 
-  writeIfMissing(path.join(rootDir, 'Física', 'Cinemática e Ondas.md'), [
-    '# Cinemática e Ondas',
+  writeIfMissing(path.join(rootDir, 'Physics', 'Kinematics and Waves.md'), [
+    '# Kinematics and Waves',
     '',
-    'Equações fundamentais renderizadas com KaTeX:',
+    'Fundamental equations rendered with KaTeX:',
     '',
     '$$v = v_0 + a \\cdot t$$',
     '',
     '$$\\lambda = \\frac{v}{f}$$',
     '',
-    '- $v$: velocidade de propagação',
-    '- $f$: frequência em Hertz ($\\text{Hz}$)',
+    '- $v$: propagation velocity',
+    '- $f$: frequency in Hertz ($\\text{Hz}$)',
   ].join('\n'));
 
-  writeIfMissing(path.join(rootDir, 'Física', 'analise-experimental.ipynb'), JSON.stringify({
+  writeIfMissing(path.join(rootDir, 'Physics', 'experimental-analysis.ipynb'), JSON.stringify({
     cells: [
       {
         cell_type: 'markdown',
         metadata: {},
-        source: ['# Análise Experimental (Notebook de Exemplo)\n', 'O Lumen renderiza células Markdown, código e saídas de `.ipynb`.'],
+        source: ['# Experimental Analysis (Example Notebook)\n', 'Lumen renders Markdown cells, code, and outputs from `.ipynb` files.'],
       },
       {
         cell_type: 'code',
         execution_count: 1,
         metadata: {},
         outputs: [
-          { name: 'stdout', output_type: 'stream', text: ['Velocidade média: 12.5 m/s\n'] },
+          { name: 'stdout', output_type: 'stream', text: ['Average speed: 12.5 m/s\n'] },
         ],
-        source: ['distancia = 100\n', 'tempo = 8\n', 'print(f"Velocidade média: {distancia / tempo} m/s")'],
+        source: ['distance = 100\n', 'time = 8\n', 'print(f"Average speed: {distance / time} m/s")'],
       },
     ],
     metadata: { kernelspec: { display_name: 'Python 3', language: 'python', name: 'python3' } },
@@ -136,35 +136,35 @@ function createStudyExample(rootDir) {
 }
 
 function createWorkExample(rootDir) {
-  writeIfMissing(path.join(rootDir, 'Produto', 'Roadmap Q4.md'), [
-    '# Roadmap Q4 (Exemplo)',
+  writeIfMissing(path.join(rootDir, 'Product', 'Q4 Roadmap.md'), [
+    '# Q4 Roadmap (Example)',
     '',
-    'Resumo das entregas planejadas. Veja os detalhes em [[Notas de Reunião]].',
+    'Summary of planned deliverables. See details in [[Meeting Notes]].',
     '',
-    '| Iniciativa | Responsável | Estado |',
+    '| Initiative | Owner | Status |',
     '| :--- | :--- | :--- |',
-    '| Novo onboarding | Design & Produto | Em revisão |',
-    '| Suporte a múltiplos espaços | Engenharia | Concluído |',
+    '| New onboarding | Design & Product | In review |',
+    '| Multi-space support | Engineering | Completed |',
     '',
-    '## Próximos passos',
-    '- [x] Definir fluxo inicial de pastas',
-    '- [ ] Validar métricas da primeira semana',
+    '## Next steps',
+    '- [x] Define initial folder flow',
+    '- [ ] Validate first-week metrics',
   ].join('\n'));
 
-  writeIfMissing(path.join(rootDir, 'Produto', 'Notas de Reunião.md'), [
-    '# Notas de Reunião',
+  writeIfMissing(path.join(rootDir, 'Product', 'Meeting Notes.md'), [
+    '# Meeting Notes',
     '',
-    'Alinhamento semanal conectado ao [[Roadmap Q4]].',
+    'Weekly sync linked to [[Q4 Roadmap]].',
     '',
-    '- Focar em velocidade de leitura e interface limpa.',
-    '- No modo **Trabalho**, recursos de estudo (XP, sequência e flashcards) ficam ocultos automaticamente.',
+    '- Focus on reading speed and clean UI.',
+    '- In **Work** mode, study features (XP, streak, and flashcards) are automatically hidden.',
   ].join('\n'));
 
-  writeIfMissing(path.join(rootDir, 'Dados', 'metricas-exemplo.json'), JSON.stringify({
-    periodo: 'Q4',
-    ativosDiarios: 1280,
-    retencao7d: '68%',
-    observacao: 'Arquivo de exemplo para testar o leitor de código com numeração de linhas.',
+  writeIfMissing(path.join(rootDir, 'Data', 'sample-metrics.json'), JSON.stringify({
+    period: 'Q4',
+    dailyActive: 1280,
+    retention7d: '68%',
+    note: 'Sample file to test the code viewer with line numbers.',
   }, null, 2));
 }
 
@@ -177,7 +177,7 @@ function seedExampleSpaces({ userDataDir, data }) {
   }
 
   const examplesRoot = path.join(userDataDir, 'examples');
-  const studyPath = path.join(examplesRoot, 'estudo');
+  const studyPath = path.join(examplesRoot, 'study');
 
   createStudyExample(studyPath);
 
@@ -186,7 +186,7 @@ function seedExampleSpaces({ userDataDir, data }) {
     {
       id: 'example-study',
       mode: 'study',
-      name: 'Estudos (Exemplo)',
+      name: 'Studies (Example)',
       path: studyPath,
       isExample: true,
       createdAt: now,

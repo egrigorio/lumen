@@ -46,7 +46,7 @@ test('agy: modelos antigos são mapeados', () => {
 test('agy: pedido livre devolve título e Markdown', () => {
   const r = parseResult('ask', env({ structured_output: { title: 'TCP x UDP', markdown: '| a | b |' } }));
   assert.deepStrictEqual(r, { title: 'TCP x UDP', markdown: '| a | b |' });
-  assert.throws(() => parseResult('ask', env({ structured_output: { title: 'x', markdown: '' }, response: '' })), /resposta/);
+  assert.throws(() => parseResult('ask', env({ structured_output: { title: 'x', markdown: '' }, response: '' })), /answer/);
 });
 
 test('resolveProvider: seleciona agy/claude/opencode conforme preferência e disponibilidade', () => {

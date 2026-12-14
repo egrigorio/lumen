@@ -54,9 +54,9 @@ test('subject-index: extrai tópicos, detecta exames, grava AGENTS.md limpo e us
     const agentsText = fs.readFileSync(path.join(subj, 'AGENTS.md'), 'utf8');
     assert.match(agentsText, /## Notas do professor/);
     assert.match(agentsText, /Focar em RFCs\./);
-    assert.match(agentsText, /## Tópicos/);
+    assert.match(agentsText, /## Topics/);
     assert.match(agentsText, /- TCP e Controle de Fluxo/);
-    assert.match(agentsText, /## Exames anteriores/);
+    assert.match(agentsText, /## Past Exams/);
     assert.match(agentsText, /`Redes\/Exames\/exame_2024\.pdf`/);
     // AGENTS.md nunca deve conter métricas numéricas ou timestamps internos
     assert.doesNotMatch(agentsText, /mtimeMs|updatedAt|\d+%/);
@@ -106,8 +106,8 @@ test('subject-index: isExamPath e formatAgentsMd tratam variações comuns', () 
     existingText: '',
   });
   assert.match(md, /^# SO/);
-  assert.match(md, /## Tópicos\n- Escalonamento\n- Memória Virtual/);
-  assert.doesNotMatch(md, /## Exames anteriores/);
+  assert.match(md, /## Topics\n- Escalonamento\n- Memória Virtual/);
+  assert.doesNotMatch(md, /## Past Exams/);
 });
 
 test('quiz-metrics: agrega estatísticas por tópico, recomenda fracos (<75%, max 3) e ordena mapa', () => {
@@ -222,8 +222,8 @@ console.log(JSON.stringify({ type: 'text', part: { type: 'text', text: JSON.stri
     assert.strictEqual(res.questions[0].topic, 'TCP');
 
     const logged = JSON.parse(fs.readFileSync(promptsLog, 'utf8').trim());
-    assert.match(logged, /Tópicos prioritários escolhidos pelo estudante: TCP, Handshake/);
-    assert.match(logged, /Modo de exames anteriores: priorize e inclua questões exatamente como escritas/);
+    assert.match(logged, /Priority topics chosen by the student: TCP, Handshake/);
+    assert.match(logged, /Past exams mode: prioritize and include questions exactly as written/);
     assert.match(logged, /Handshake de 3 vias/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });

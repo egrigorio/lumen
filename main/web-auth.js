@@ -102,10 +102,10 @@ class WebAuthStore {
 
   setCredentials(rawUrl, { username = '', password = '' } = {}) {
     const origin = normalizeOrigin(rawUrl);
-    if (!origin) throw new Error('URL do portal inválida.');
+    if (!origin) throw new Error('Invalid portal URL.');
     const cleanUser = String(username || '').trim();
     const cleanPass = String(password || '');
-    if (!cleanUser || !cleanPass) throw new Error('Informe usuário e senha válidos.');
+    if (!cleanUser || !cleanPass) throw new Error('Please enter a valid username and password.');
 
     this.memoryCreds.set(origin, { username: cleanUser, password: cleanPass });
     let encryptedCreds = null;

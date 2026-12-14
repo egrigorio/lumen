@@ -11,34 +11,34 @@ async function pickNewSpace(mode) {
   if (!dir) return null;
   const dup = spaces(mode.id).find((s) => s.path === dir);
   if (dup) {
-    toast(`"${dup.name}" já está em ${mode.label}.`, { kind: 'info' });
+    toast(`"${dup.name}" is already in ${mode.label}.`, { kind: 'info' });
     return dup;
   }
   const space = addSpace({ mode: mode.id, name: baseName(dir) || mode.label, path: dir });
-  toast(`Espaço "${space.name}" adicionado em ${mode.label}.`, { kind: 'success' });
+  toast(`Space "${space.name}" added to ${mode.label}.`, { kind: 'success' });
   return space;
 }
 
 function spaceMenu(event, space, mode, onEnterSpace) {
   contextMenu(event, [
-    { label: 'Abrir espaço', icon: mode.icon, run: () => onEnterSpace(space.id) },
+    { label: 'Open space', icon: mode.icon, run: () => onEnterSpace(space.id) },
     '-',
     {
-      label: 'Renomear…',
+      label: 'Rename…',
       icon: 'edit',
       run: async () => {
         const next = await promptDialog({
-          title: 'Renomear espaço',
-          label: `Nome em ${mode.label}`,
+          title: 'Rename space',
+          label: `Name in ${mode.label}`,
           value: space.name,
-          placeholder: 'Nome do espaço',
-          confirmLabel: 'Salvar',
+          placeholder: 'Space name',
+          confirmLabel: 'Save',
         });
         if (next && next !== space.name) updateSpace(space.id, { name: next });
       },
     },
     {
-      label: 'Alterar pasta…',
+      label: 'Change folder…',
       icon: 'folder-open',
       run: async () => {
         const dir = await api.vault.choose({ title: mode.chooseTitle, message: mode.chooseMessage });
@@ -46,20 +46,20 @@ function spaceMenu(event, space, mode, onEnterSpace) {
       },
     },
     {
-      label: 'Mostrar no Finder',
+      label: 'Reveal in Finder',
       icon: 'external',
       run: () => api.spaces.reveal(space.path).catch((err) => toast(err.message, { kind: 'error' })),
     },
     '-',
     {
-      label: 'Remover do Lumen',
+      label: 'Remove from Lumen',
       icon: 'trash',
       danger: true,
       run: async () => {
         const ok = await confirmDialog({
-          title: `Remover "${space.name}"?`,
-          message: 'O espaço sai da lista do Lumen, mas os arquivos na sua pasta continuam intactos.',
-          confirmLabel: 'Remover',
+          title: `Remove "${space.name}"?`,
+          message: 'The space will be removed from Lumen, but the files in your folder will remain untouched.',
+          confirmLabel: 'Remove',
           danger: true,
         });
         if (ok) removeSpace(space.id);
@@ -71,8 +71,8 @@ function spaceMenu(event, space, mode, onEnterSpace) {
 function spaceCard(space, mode, onEnterSpace) {
   const moreBtn = h('button', {
     class: 'icon-btn tiny space-card-more',
-    title: 'Opções do espaço',
-    'aria-label': `Opções de ${space.name}`,
+    title: 'Space options',
+    'aria-label': `Options for ${space.name}`,
     onClick: (e) => { e.stopPropagation(); spaceMenu(e, space, mode, onEnterSpace); },
   }, ico('more', 14));
 
@@ -88,7 +88,7 @@ function spaceCard(space, mode, onEnterSpace) {
   h('div', { class: 'space-card-top' },
     h('span', { class: 'space-card-ico' }, ico(mode.icon, 18)),
     h('div', { class: 'space-card-actions' },
-      space.isExample && h('span', { class: 'space-example-badge', title: 'Pasta de exemplo (pode ser removida)' }, 'Exemplo'),
+      space.isExample && h('span', { class: 'space-example-badge', title: 'Example folder (can be removed)' }, 'Example'),
       moreBtn)),
   h('div', { class: 'space-card-body' },
     h('strong', { class: 'space-card-name' }, space.name),
@@ -99,11 +99,11 @@ function addCard(mode) {
   return h('button', {
     class: 'space-card space-add',
     type: 'button',
-    title: `Adicionar pasta em ${mode.label}`,
+    title: `Add folder to ${mode.label}`,
     onClick: () => { pickNewSpace(mode).catch((err) => toast(err.message, { kind: 'error' })); },
   },
   h('span', { class: 'space-add-ico' }, ico('plus', 20)),
-  h('span', { class: 'space-add-label' }, 'Adicionar'));
+  h('span', { class: 'space-add-label' }, 'Add'));
 }
 
 export function renderSpacesHub(container, { onEnterSpace }) {
@@ -121,21 +121,21 @@ export function renderSpacesHub(container, { onEnterSpace }) {
         h('div', { class: 'hub-brand' },
           h('h1', null, 'Lumen'),
           h('p', { class: 'muted' }, studyList.length
-            ? 'Escolha um ambiente de estudo para abrir ou adicione uma nova pasta.'
-            : 'Nenhum ambiente de estudo configurado. Escolha a pasta do seu ambiente para começar.')),
+            ? 'Choose a study space to open or add a new folder.'
+            : 'No study space configured. Choose your study folder to get started.')),
         h('button', {
           type: 'button',
           class: 'btn',
-          title: 'Configurações (⌘,)',
+          title: 'Settings (⌘,)',
           onClick: () => openSettings(),
-        }, ico('settings', 15), 'Configurações')),
+        }, ico('settings', 15), 'Settings')),
     );
 
     if (!studyList.length) {
       page.append(h('div', { class: 'empty' },
         ico('folder-open', 28),
-        h('h3', null, 'Escolha a pasta do ambiente de estudo'),
-        h('p', { class: 'muted' }, 'Selecione a pasta onde ficam suas cadeiras, PDFs e notas.'),
+        h('h3', null, 'Choose your study workspace folder'),
+        h('p', { class: 'muted' }, 'Select the folder containing your courses, PDFs, and notes.'),
         h('button', {
           type: 'button',
           class: 'btn primary',
@@ -147,7 +147,7 @@ export function renderSpacesHub(container, { onEnterSpace }) {
               toast(err.message, { kind: 'error' });
             }
           },
-        }, ico('folder-open', 15), 'Escolher pasta do ambiente…')));
+        }, ico('folder-open', 15), 'Choose workspace folder…')));
       return;
     }
 

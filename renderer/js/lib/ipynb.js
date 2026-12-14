@@ -1,8 +1,8 @@
 // Jupyter notebook (.ipynb) -> HTML. Pure functions; sanitising of text/html outputs is the caller's job.
 
-const EMPTY = '<div class="nb"><p class="nb-empty">Notebook vazio ou inválido.</p></div>';
+const EMPTY = '<div class="nb"><p class="nb-empty">Empty or invalid notebook.</p></div>';
 const MAX_TEXT = 20000;
-const TRUNC_SUFFIX = '\n… (saída truncada)';
+const TRUNC_SUFFIX = '\n… (output truncated)';
 const ANSI_RE = /\x1b\[[0-?]*[ -/]*[@-~]/g;
 const ESC_MAP = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 

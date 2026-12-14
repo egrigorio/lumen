@@ -89,14 +89,14 @@ export function formatDuration(seconds) {
 export function relativeTime(t) {
   const diff = Date.now() - t;
   const min = Math.round(diff / 60000);
-  if (min < 1) return 'agora';
-  if (min < 60) return `há ${min} min`;
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} min ago`;
   const hrs = Math.round(min / 60);
-  if (hrs < 24) return `há ${hrs} h`;
+  if (hrs < 24) return `${hrs} h ago`;
   const days = Math.round(hrs / 24);
-  if (days === 1) return 'ontem';
-  if (days < 30) return `há ${days} dias`;
-  return new Date(t).toLocaleDateString('pt-BR', { day: 'numeric', month: 'short' });
+  if (days === 1) return 'yesterday';
+  if (days < 30) return `${days} days ago`;
+  return new Date(t).toLocaleDateString('en-US', { day: 'numeric', month: 'short' });
 }
 
 const normPath = (p) => String(p || '').replace(/\\/g, '/');
@@ -148,7 +148,7 @@ export function modal({ title, body, footer, width = 480, onClose, dismissable =
   return { close, el: box };
 }
 
-export function confirmDialog({ title, message, confirmLabel = 'Confirmar', danger = false }) {
+export function confirmDialog({ title, message, confirmLabel = 'Confirm', danger = false }) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (v) => { if (!done) { done = true; resolve(v); } };
@@ -157,7 +157,7 @@ export function confirmDialog({ title, message, confirmLabel = 'Confirmar', dang
       width: 400,
       body: h('p', { class: 'muted' }, message),
       footer: [
-        h('button', { class: 'btn', onClick: () => { finish(false); m.close(); } }, 'Cancelar'),
+        h('button', { class: 'btn', onClick: () => { finish(false); m.close(); } }, 'Cancel'),
         h('button', { class: `btn primary ${danger ? 'danger' : ''}`, onClick: () => { finish(true); m.close(); } }, confirmLabel),
       ],
       onClose: () => finish(false),
@@ -165,7 +165,7 @@ export function confirmDialog({ title, message, confirmLabel = 'Confirmar', dang
   });
 }
 
-export function promptDialog({ title, label, value = '', placeholder = '', confirmLabel = 'Criar' }) {
+export function promptDialog({ title, label, value = '', placeholder = '', confirmLabel = 'Create' }) {
   return new Promise((resolve) => {
     let done = false;
     const finish = (v) => { if (!done) { done = true; resolve(v); } };
@@ -177,7 +177,7 @@ export function promptDialog({ title, label, value = '', placeholder = '', confi
       width: 400,
       body: h('label', { class: 'field' }, label && h('span', null, label), input),
       footer: [
-        h('button', { class: 'btn', onClick: () => { finish(null); m.close(); } }, 'Cancelar'),
+        h('button', { class: 'btn', onClick: () => { finish(null); m.close(); } }, 'Cancel'),
         h('button', { class: 'btn primary', onClick: submit }, confirmLabel),
       ],
       onClose: () => finish(null),

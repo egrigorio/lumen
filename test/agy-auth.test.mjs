@@ -162,7 +162,7 @@ test('AgentHost detecta AUTH_REQUIRED (-32000), autentica via oauth-personal e g
     // 2. Chave inválida falha com mensagem amigável e não salva.
     await assert.rejects(
       () => host.authenticate({ methodId: 'gemini-api-key', apiKey: 'AIza-bad' }),
-      /Chave inválida ou expirada/,
+      /Invalid or expired key/,
     );
     assert.equal(agyAuth.hasApiKey(), false);
 

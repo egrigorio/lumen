@@ -48,7 +48,7 @@ function quoteOwner(node) {
   const elm = node?.nodeType === 1 ? node : node?.parentElement;
   if (!elm || elm.closest('.chat-compose, textarea, input')) return null;
   const bot = elm.closest('.msg.bot');
-  if (bot) { const inst = [...instances].find((i) => i.el.contains(bot)); return inst ? { inst, source: 'resposta do assistente' } : null; }
+  if (bot) { const inst = [...instances].find((i) => i.el.contains(bot)); return inst ? { inst, source: 'assistant response' } : null; }
   const view = elm.closest('.file-view');
   if (!view?.dataset.path) return null;
   const inst = [...instances].reverse().find((i) => i.path === view.dataset.path && isVisible(i));
@@ -61,7 +61,7 @@ function updateQuoteBtn() {
   const q = owner && makeQuote(sel.toString(), owner.source);
   if (!q) return hideQuoteBtn();
   if (!quoteBtn) {
-    quoteBtn = h('button', { class: 'quote-fab', type: 'button', hidden: true }, ico('quote', 12), h('span', null, 'Citar'));
+    quoteBtn = h('button', { class: 'quote-fab', type: 'button', hidden: true }, ico('quote', 12), h('span', null, 'Quote'));
     // mousedown: evita perder a seleção antes do clique
     quoteBtn.addEventListener('mousedown', (e) => e.preventDefault());
     quoteBtn.addEventListener('click', () => {
@@ -99,14 +99,14 @@ const knownModels = (provider = currentProvider()) => {
 };
 
 const TOOL_LABEL = {
-  doc_info: 'Vendo o arquivo e a seleção', doc_read: 'Lendo o documento', doc_edit: 'Editando o documento', doc_export_pdf: 'Exportando PDF',
-  lumen_overview: 'Consultando a pasta de estudo', lumen_list_files: 'Listando arquivos', lumen_list_dir: 'Listando pasta',
-  lumen_mkdir: 'Criando pasta', lumen_move_file: 'Organizando arquivo', lumen_read_file: 'Lendo um material',
-  lumen_search: 'Buscando nas notas', lumen_list_study_sets: 'Vendo os conjuntos de estudo',
-  lumen_create_flashcards: 'Criando flashcards', lumen_create_quiz: 'Criando quiz', lumen_write_note: 'Salvando nota Markdown',
-  web_open: 'Abrindo página na aba do portal', web_snapshot: 'Lendo conteúdo da página', web_act: 'Interagindo com a página',
-  web_run_script: 'Extraindo conteúdo do módulo', web_close: 'Fechando aba do portal', web_save_site_hint: 'Salvando dica de navegação',
-  web_browse: 'Consultando portal na web', web_download: 'Baixando material para a pasta', web_login: 'Abrindo janela de login do portal',
+  doc_info: 'Checking file and selection', doc_read: 'Reading document', doc_edit: 'Editing document', doc_export_pdf: 'Exporting PDF',
+  lumen_overview: 'Checking study folder', lumen_list_files: 'Listing files', lumen_list_dir: 'Listing folder',
+  lumen_mkdir: 'Creating folder', lumen_move_file: 'Organizing file', lumen_read_file: 'Reading material',
+  lumen_search: 'Searching notes', lumen_list_study_sets: 'Checking study sets',
+  lumen_create_flashcards: 'Creating flashcards', lumen_create_quiz: 'Creating quiz', lumen_write_note: 'Saving Markdown note',
+  web_open: 'Opening page in portal tab', web_snapshot: 'Reading page content', web_act: 'Interacting with page',
+  web_run_script: 'Extracting module content', web_close: 'Closing portal tab', web_save_site_hint: 'Saving navigation hint',
+  web_browse: 'Browsing web portal', web_download: 'Downloading material to folder', web_login: 'Opening portal login window',
 };
 const WEB_LIVE_TOOLS = new Set(['web_open', 'web_snapshot', 'web_act', 'web_run_script', 'web_download', 'web_browse', 'web_login']);
 function shortDomain(rawUrl) {
@@ -114,7 +114,7 @@ function shortDomain(rawUrl) {
 }
 function toolLabel(call) {
   const name = String(call.name || '').replace(/^mcp_+lumen_doc_+|^mcp_+lumen_+/, '');
-  return TOOL_LABEL[name] || call.title || name || 'Ferramenta';
+  return TOOL_LABEL[name] || call.title || name || 'Tool';
 }
 
 // ---------- Roteamento global (main → chat certo) ----------
@@ -125,7 +125,7 @@ function wire() {
   api.agent.onUpdate(({ chatId, update }) => chats.get(chatId)?.onUpdate(update));
   api.agent.onRequest('agent:tool', ({ chatId, name, args }) => {
     const chat = chats.get(chatId);
-    if (!chat) throw new Error('A conversa não está mais aberta no Lumen.');
+    if (!chat) throw new Error('This conversation is no longer open in Lumen.');
     return chat.runTool(name, args);
   });
   api.agent.onRequest('agent:permission', ({ chatId, toolCall, options }) => {
@@ -141,17 +141,17 @@ function consent() {
     const finish = (v) => { if (!done) { done = true; resolve(v); } };
     const remember = h('input', { type: 'checkbox', checked: true });
     const m = modal({
-      title: 'Usar o assistente?',
+      title: 'Use the Assistant?',
       width: 440,
       body: [
         h('p', null, currentProvider() === 'opencode'
-          ? 'O assistente usa o OpenCode CLI (opencode) com os modelos configurados na sua máquina. O que você escrever e o conteúdo do arquivo aberto são enviados ao provedor do modelo escolhido.'
-          : 'O assistente usa o Antigravity CLI (agy) com a sua conta. O que você escrever e o conteúdo do arquivo aberto são enviados ao provedor do modelo escolhido (Google ou Anthropic).'),
-        h('label', { class: 'row', style: { gap: '8px', marginTop: '10px' } }, remember, h('span', null, 'Não perguntar de novo')),
+          ? 'The Assistant uses the OpenCode CLI (opencode) with the models configured on your machine. What you type and the open file content are sent to the chosen model provider.'
+          : 'The Assistant uses the Antigravity CLI (agy) with your account. What you type and the open file content are sent to the chosen model provider (Google or Anthropic).'),
+        h('label', { class: 'row', style: { gap: '8px', marginTop: '10px' } }, remember, h('span', null, 'Don’t ask again')),
       ],
       footer: [
-        h('button', { class: 'btn', onClick: () => { finish(false); m.close(); } }, 'Cancelar'),
-        h('button', { class: 'btn primary', onClick: () => { if (remember.checked) updateSettings({ aiConsent: true }); finish(true); m.close(); } }, 'Continuar'),
+        h('button', { class: 'btn', onClick: () => { finish(false); m.close(); } }, 'Cancel'),
+        h('button', { class: 'btn primary', onClick: () => { if (remember.checked) updateSettings({ aiConsent: true }); finish(true); m.close(); } }, 'Continue'),
       ],
       onClose: () => finish(false),
     });
@@ -193,26 +193,26 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
   const pendingDiffs = new Set(); // revisões de diff abertas (para cancelar no dispose)
 
   const list = h('div', { class: 'chat-list', role: 'log', 'aria-live': 'polite' });
-  const input = h('textarea', { class: 'chat-input', rows: 1, placeholder: vault ? activeMode().askPlaceholder : 'Pergunte ou peça uma alteração…', 'aria-label': 'Mensagem para o assistente' });
-  const sendBtn = h('button', { class: 'chat-send', title: 'Enviar (↩)', 'aria-label': 'Enviar' }, ico('arrow-up', 15));
+  const input = h('textarea', { class: 'chat-input', rows: 1, placeholder: vault ? activeMode().askPlaceholder : 'Ask or request a change…', 'aria-label': 'Message for Assistant' });
+  const sendBtn = h('button', { class: 'chat-send', title: 'Send (↩)', 'aria-label': 'Send' }, ico('arrow-up', 15));
   const ctxChip = h('span', { class: 'chat-ctx muted' });
   const modelLogo = h('span', { class: 'chat-model-logo', 'aria-hidden': 'true' });
-  const modelSel = h('select', { class: 'chat-model', 'aria-label': 'Modelo', title: 'Modelo' });
+  const modelSel = h('select', { class: 'chat-model', 'aria-label': 'Model', title: 'Model' });
   const modelWrap = h('span', { class: 'chat-model-wrap' }, modelLogo, modelSel);
-  const effortSel = h('select', { class: 'chat-effort', 'aria-label': 'Nível de esforço', title: 'Esforço de raciocínio', hidden: true });
-  const thinking = h('div', { class: 'chat-status muted', hidden: true }, h('span', { class: 'chat-dots' }, h('i'), h('i'), h('i')), h('span', null, 'Pensando…'));
-  const menuBtn = h('button', { class: 'icon-btn tiny', title: 'Mais ações', 'aria-label': 'Mais ações do assistente' }, ico('more', 15));
-  const chevron = h('button', { class: 'icon-btn tiny insp-chevron', title: 'Recolher', 'aria-label': 'Recolher o assistente', 'aria-expanded': String(!collapsed) }, ico('chevron-down', 13));
+  const effortSel = h('select', { class: 'chat-effort', 'aria-label': 'Effort level', title: 'Reasoning effort', hidden: true });
+  const thinking = h('div', { class: 'chat-status muted', hidden: true }, h('span', { class: 'chat-dots' }, h('i'), h('i'), h('i')), h('span', null, 'Thinking…'));
+  const menuBtn = h('button', { class: 'icon-btn tiny', title: 'More actions', 'aria-label': 'More Assistant actions' }, ico('more', 15));
+  const chevron = h('button', { class: 'icon-btn tiny insp-chevron', title: 'Collapse', 'aria-label': 'Collapse Assistant', 'aria-expanded': String(!collapsed) }, ico('chevron-down', 13));
 
-  const jumpBtn = h('button', { class: 'chat-jump', type: 'button', hidden: true, title: 'Ir para o fim', 'aria-label': 'Ir para o fim da conversa' }, ico('chevron-down', 13), h('span', null, 'Novo conteúdo'));
-  const attachBtn = h('button', { class: 'icon-btn tiny', title: vault ? 'Adicionar contexto ou imagem' : 'Anexar pasta ou imagem', 'aria-label': vault ? 'Adicionar contexto ou imagem' : 'Anexar pasta ou imagem' }, ico('plus', 14));
+  const jumpBtn = h('button', { class: 'chat-jump', type: 'button', hidden: true, title: 'Jump to bottom', 'aria-label': 'Jump to bottom of conversation' }, ico('chevron-down', 13), h('span', null, 'New content'));
+  const attachBtn = h('button', { class: 'icon-btn tiny', title: vault ? 'Add context or image' : 'Attach folder or image', 'aria-label': vault ? 'Add context or image' : 'Attach folder or image' }, ico('plus', 14));
   const chips = h('div', { class: 'chat-chips', hidden: true });
   const imgStrip = h('div', { class: 'chat-img-strip', hidden: true });
   const imgFileInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', multiple: true, hidden: true });
-  const cancelEditBtn = h('button', { type: 'button', class: 'link-btn small', onClick: () => cancelEdit() }, 'Cancelar');
+  const cancelEditBtn = h('button', { type: 'button', class: 'link-btn small', onClick: () => cancelEdit() }, 'Cancel');
   const editBanner = h('div', { class: 'chat-edit-banner', hidden: true },
     ico('edit', 12),
-    h('span', null, 'Editando mensagem — enviar substituirá as respostas seguintes'),
+    h('span', null, 'Editing message — sending will replace following responses'),
     cancelEditBtn);
   const compose = h('div', { class: 'chat-compose' },
     editBanner,
@@ -226,7 +226,7 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
     type: 'button',
     class: 'btn tiny',
     onClick: () => api.web?.setDockVisible?.(!webDockState.visible),
-  }, 'Ver ao vivo');
+  }, 'View live');
   const webLiveBar = h('div', { class: 'chat-web-live', hidden: true },
     ico('external', 13),
     webLiveText,
@@ -240,14 +240,14 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
     webLiveBar.hidden = !show;
     webLiveBar.classList.toggle('takeover', isTakeover);
     if (!show) return;
-    const domain = shortDomain(webDockState.url) || 'Portal web';
+    const domain = shortDomain(webDockState.url) || 'Web portal';
     if (isTakeover) {
-      webLiveText.textContent = `Login necessário em ${domain} — conclua no painel ao lado.`;
+      webLiveText.textContent = `Login required on ${domain} — complete it in the side panel.`;
     } else {
-      const act = webDockState.action || 'Navegando…';
+      const act = webDockState.action || 'Browsing…';
       webLiveText.textContent = `${domain} · ${act}`;
     }
-    webLiveBtn.textContent = webDockState.visible ? 'Ocultar' : 'Ver ao vivo';
+    webLiveBtn.textContent = webDockState.visible ? 'Hide' : 'View live';
   }
 
   const unsubWebDock = api.web?.onDockState?.((st) => {
@@ -261,7 +261,7 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
     ? h('section', { class: 'assistant home-chat' }, body)
     : h('section', { class: `insp-section assistant ${collapsed ? 'collapsed' : ''}` },
       h('div', { class: 'insp-head' },
-        h('button', { class: 'insp-title-btn', onClick: () => toggle() }, h('span', { class: 'insp-title' }, 'Assistente')),
+        h('button', { class: 'insp-title-btn', onClick: () => toggle() }, h('span', { class: 'insp-title' }, 'Assistant')),
         h('span', { class: 'spacer' }), menuBtn, chevron),
       body);
   chevron.addEventListener('click', () => toggle());
@@ -286,9 +286,9 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
         id: 'effort',
         currentValue: savedEffort || 'medium',
         options: [
-          { value: 'low', label: 'Baixo' },
-          { value: 'medium', label: 'Médio' },
-          { value: 'high', label: 'Alto' },
+          { value: 'low', label: 'Low' },
+          { value: 'medium', label: 'Medium' },
+          { value: 'high', label: 'High' },
         ],
       };
     }
@@ -312,7 +312,7 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
       const wanted = model?.currentValue || state.data.settings.opencodeModel || '';
       const options = model?.options?.length
         ? model.options
-        : [{ value: wanted, name: wanted || 'Padrão do OpenCode' }];
+        : [{ value: wanted, name: wanted || 'OpenCode default' }];
       clear(modelSel).append(...options.map((o) => h('option', { value: o.value, selected: o.value === wanted }, o.name.replace(/\s*\(.*\)$/, ''))));
       paintModelLogo();
       paintEffort();
@@ -371,17 +371,17 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
     if (area) {
       clear(ctxChip).append(
         ico(area.restricted ? 'lock' : 'area-select', 11),
-        h('span', null, area.restricted ? `Restrito: ${area.label}` : `Foco: ${area.label}`),
+        h('span', null, area.restricted ? `Restricted: ${area.label}` : `Focus: ${area.label}`),
       );
       ctxChip.classList.toggle('restricted', Boolean(area.restricted));
       ctxChip.title = area.restricted
-        ? `Atuação restrita a esta zona (${area.scopeDetail || area.label})`
-        : `Área selecionada como contexto (${area.scopeDetail || area.label})`;
+        ? `Actions restricted to this area (${area.scopeDetail || area.label})`
+        : `Selected area as context (${area.scopeDetail || area.label})`;
       return;
     }
     const sel = ctx.docApi?.info?.().selecao;
-    clear(ctxChip).append(ico(sel ? 'edit' : 'file', 11), h('span', null, sel ? `Seleção (${sel.length} car.)` : baseName(path)));
-    ctxChip.title = sel ? `O assistente recebe o texto selecionado:\n${sel.slice(0, 300)}` : 'O assistente vê o arquivo aberto';
+    clear(ctxChip).append(ico(sel ? 'edit' : 'file', 11), h('span', null, sel ? `Selection (${sel.length} chars)` : baseName(path)));
+    ctxChip.title = sel ? `Assistant receives the selected text:\n${sel.slice(0, 300)}` : 'Assistant sees the open file';
   };
   paintCtx();
   const onSel = debounce(paintCtx, 250);
@@ -397,7 +397,7 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
   }, { passive: true });
   jumpBtn.addEventListener('click', toEnd);
   // ----- Imagens anexadas (colar ⌘V, arrastar ou +) -----
-  function openImageLightbox(src, title = 'Imagem anexada') {
+  function openImageLightbox(src, title = 'Attached image') {
     const m = modal({
       title,
       width: 780,
@@ -405,7 +405,7 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
         h('div', { class: 'chat-img-lightbox' },
           h('img', { src, alt: title })),
       ],
-      footer: [h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Fechar')],
+      footer: [h('button', { type: 'button', class: 'btn', onClick: () => m.close() }, 'Close')],
     });
   }
 
@@ -415,15 +415,15 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
       h('img', {
         class: 'chat-img-thumb',
         src: img.dataUrl,
-        alt: img.name || 'Imagem anexada',
-        title: img.name || 'Clique para ampliar',
-        onClick: () => openImageLightbox(img.dataUrl, img.name || 'Imagem anexada'),
+        alt: img.name || 'Attached image',
+        title: img.name || 'Click to enlarge',
+        onClick: () => openImageLightbox(img.dataUrl, img.name || 'Attached image'),
       }),
       h('button', {
         type: 'button',
         class: 'chat-img-remove',
-        'aria-label': 'Remover imagem',
-        title: 'Remover imagem',
+        'aria-label': 'Remove image',
+        title: 'Remove image',
         onClick: () => { pendingImages = pendingImages.filter((x) => x.id !== img.id); paintImgStrip(); },
       }, ico('x', 10)))));
   }
@@ -449,16 +449,16 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
               const outMime = parsed.mimeType === 'image/png' ? 'image/png' : 'image/jpeg';
               const outUrl = canvas.toDataURL(outMime, 0.88);
               const outParsed = parseDataUrl(outUrl) || parsed;
-              resolve({ id: uid(), name: file.name || 'imagem.png', mimeType: outParsed.mimeType, data: outParsed.data, dataUrl: outUrl });
+              resolve({ id: uid(), name: file.name || 'image.png', mimeType: outParsed.mimeType, data: outParsed.data, dataUrl: outUrl });
               return;
             }
-            resolve({ id: uid(), name: file.name || 'imagem.png', mimeType: parsed.mimeType, data: parsed.data, dataUrl: rawUrl });
+            resolve({ id: uid(), name: file.name || 'image.png', mimeType: parsed.mimeType, data: parsed.data, dataUrl: rawUrl });
           };
-          im.onerror = () => resolve({ id: uid(), name: file.name || 'imagem.png', mimeType: parsed.mimeType, data: parsed.data, dataUrl: rawUrl });
+          im.onerror = () => resolve({ id: uid(), name: file.name || 'image.png', mimeType: parsed.mimeType, data: parsed.data, dataUrl: rawUrl });
           im.src = rawUrl;
           return;
         }
-        resolve({ id: uid(), name: file.name || 'imagem.png', mimeType: parsed.mimeType, data: parsed.data, dataUrl: rawUrl });
+        resolve({ id: uid(), name: file.name || 'image.png', mimeType: parsed.mimeType, data: parsed.data, dataUrl: rawUrl });
       };
       reader.onerror = () => resolve(null);
       reader.readAsDataURL(file);
@@ -470,11 +470,11 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
     if (!imgs.length) return;
     const room = MAX_CHAT_IMAGES - pendingImages.length;
     if (room <= 0) {
-      toast(`Limite de ${MAX_CHAT_IMAGES} imagens por mensagem.`, { kind: 'info' });
+      toast(`Limit of ${MAX_CHAT_IMAGES} images per message.`, { kind: 'info' });
       return;
     }
     if (imgs.length > room) {
-      toast(`Limite de ${MAX_CHAT_IMAGES} imagens por mensagem.`, { kind: 'info' });
+      toast(`Limit of ${MAX_CHAT_IMAGES} images per message.`, { kind: 'info' });
     }
     const chosen = imgs.slice(0, room);
     for (const file of chosen) {
@@ -505,7 +505,7 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
 
   function startEdit({ wrapEl, msgIndex, text, usedQuotes = [], usedImages = [] }) {
     if (running) {
-      toast('Pare a resposta atual antes de editar.', { kind: 'info' });
+      toast('Stop the current response before editing.', { kind: 'info' });
       return;
     }
     cancelEdit({ clearInput: false });
@@ -517,7 +517,7 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
       .map((im) => {
         const parsed = toAgentImagePayload(im);
         if (!parsed) return null;
-        return { id: uid(), name: im.name || 'imagem.png', mimeType: parsed.mimeType, data: parsed.data, dataUrl: im.dataUrl || `data:${parsed.mimeType};base64,${parsed.data}` };
+        return { id: uid(), name: im.name || 'image.png', mimeType: parsed.mimeType, data: parsed.data, dataUrl: im.dataUrl || `data:${parsed.mimeType};base64,${parsed.data}` };
       })
       .filter(Boolean)
       .slice(0, MAX_CHAT_IMAGES);
@@ -531,18 +531,18 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
     const copyBtn = h('button', {
       type: 'button',
       class: 'icon-btn tiny',
-      title: 'Copiar',
-      'aria-label': 'Copiar mensagem',
+      title: 'Copy',
+      'aria-label': 'Copy message',
       onClick: async () => {
-        if (await copyText(text)) toast('Mensagem copiada');
-        else toast('Não foi possível copiar.', { kind: 'error' });
+        if (await copyText(text)) toast('Message copied');
+        else toast('Could not copy.', { kind: 'error' });
       },
     }, ico('copy', 12));
     const editBtn = h('button', {
       type: 'button',
       class: 'icon-btn tiny',
-      title: 'Editar e reenviar',
-      'aria-label': 'Editar e reenviar mensagem',
+      title: 'Edit and resend',
+      'aria-label': 'Edit and resend message',
       onClick: () => startEdit({ wrapEl: wrap, msgIndex: idx, text, usedQuotes, usedImages }),
     }, ico('edit', 12));
     const imgsEl = usedImages?.length
@@ -551,8 +551,8 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
         return src ? h('img', {
           class: 'msg-image',
           src,
-          alt: im.name || 'Imagem anexada',
-          onClick: () => openImageLightbox(src, im.name || 'Imagem anexada'),
+          alt: im.name || 'Attached image',
+          onClick: () => openImageLightbox(src, im.name || 'Attached image'),
         }) : null;
       }))
       : null;
@@ -583,35 +583,35 @@ export function createAssistant({ path = null, kind = null, ctx = {}, collapsed 
     h('button', {
       type: 'button',
       class: 'ctx-area-main',
-      title: 'Ir para a área selecionada no documento',
+      title: 'Jump to selected area in document',
       onClick: () => onAreaClick?.(),
     }, ico('area-select', 11), h('span', null, area.label)),
     h('button', {
       type: 'button',
       class: 'ctx-area-lock',
       'aria-pressed': String(Boolean(area.restricted)),
-      'aria-label': 'Restringir IA a esta zona',
-      title: area.restricted ? 'Restrito a esta zona (clique para liberar)' : 'Restringir IA a esta zona',
+      'aria-label': 'Restrict AI to this area',
+      title: area.restricted ? 'Restricted to this area (click to unlock)' : 'Restrict AI to this area',
       onClick: (e) => { e.stopPropagation(); onAreaRestrict?.(!area.restricted); },
     }, ico(area.restricted ? 'lock' : 'unlock', 11)),
     h('button', {
       type: 'button',
       class: 'ctx-area-remove',
-      'aria-label': 'Remover área selecionada',
-      title: 'Limpar seleção',
+      'aria-label': 'Remove selected area',
+      title: 'Clear selection',
       onClick: (e) => { e.stopPropagation(); onAreaClear?.(); },
     }, ico('x', 10))) : null;
 
     clear(chips).append(
       areaChip || '',
-      ...files.map((f) => h('span', { class: 'ctx-chip file', title: `Arquivo anexado: ${f}` }, ico(kindOf(f).icon, 11), h('span', null, baseName(f)),
-        h('button', { type: 'button', 'aria-label': `Remover ${baseName(f)}`, onClick: () => removeFile(f) }, ico('x', 10)))),
-      ...folders.map((f) => h('span', { class: 'ctx-chip folder', title: `Pasta anexada: ${f}` }, ico('folder', 11), h('span', null, baseName(f) || f),
-        h('button', { type: 'button', 'aria-label': `Remover a pasta ${f}`, onClick: () => { folders = folders.filter((x) => x !== f); announced.delete(f); paintChips(); } }, ico('x', 10)))),
+      ...files.map((f) => h('span', { class: 'ctx-chip file', title: `Attached file: ${f}` }, ico(kindOf(f).icon, 11), h('span', null, baseName(f)),
+        h('button', { type: 'button', 'aria-label': `Remove ${baseName(f)}`, onClick: () => removeFile(f) }, ico('x', 10)))),
+      ...folders.map((f) => h('span', { class: 'ctx-chip folder', title: `Attached folder: ${f}` }, ico('folder', 11), h('span', null, baseName(f) || f),
+        h('button', { type: 'button', 'aria-label': `Remove folder ${f}`, onClick: () => { folders = folders.filter((x) => x !== f); announced.delete(f); paintChips(); } }, ico('x', 10)))),
       ...quotes.map((q, i) => h('span', { class: 'ctx-chip quote', title: `${q.source}
 
 ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s+/g, ' ').slice(0, 60)),
-        h('button', { type: 'button', 'aria-label': 'Remover a citação', onClick: () => { quotes = quotes.filter((_, j) => j !== i); paintChips(); } }, ico('x', 10)))));
+        h('button', { type: 'button', 'aria-label': 'Remove quote', onClick: () => { quotes = quotes.filter((_, j) => j !== i); paintChips(); } }, ico('x', 10)))));
   }
   function attachFolder(rel) {
     if (folders.includes(rel)) return;
@@ -635,9 +635,9 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     try { top = (await api.vault.list('')).filter((x) => x.dir); } catch {}
     const recent = vault ? recentFiles(6).filter((f) => !files.includes(f)) : [];
     contextMenu({ preventDefault() {}, clientX: r.left, clientY: r.top - 4 }, [
-      { label: 'Anexar imagem…', icon: 'file-image', run: () => imgFileInput.click() },
+      { label: 'Attach image…', icon: 'file-image', run: () => imgFileInput.click() },
       (here || recent.length || top.length) && '-',
-      here && { label: `Pasta deste arquivo (${baseName(here)})`, icon: 'folder', run: () => attachFolder(here) },
+      here && { label: `Folder of this file (${baseName(here)})`, icon: 'folder', run: () => attachFolder(here) },
       ...recent.map((f) => ({ label: baseName(f), icon: kindOf(f).icon, run: () => attachFile(f) })),
       recent.length && top.length && '-',
       ...top.map((d) => ({ label: `${activeMode().itemLabel}: ${subject(d.path).name || baseName(d.path)}`, icon: 'folder', run: () => attachFolder(d.path) })),
@@ -683,18 +683,18 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       return;
     }
     const suggestions = ctx.docApi?.kind === 'docx'
-      ? ['Revise a ortografia e a gramática', 'Resuma este documento em 5 tópicos', 'Deixe os títulos com o mesmo estilo', 'Exporte para PDF']
+      ? ['Check spelling and grammar', 'Summarize this document in 5 bullet points', 'Make headings use the same style', 'Export to PDF']
       : ctx.docApi?.kind === 'pptx'
-        ? ['Resuma os slides em tópicos', 'Revise a ortografia dos slides', 'Adicione um slide de conclusão', 'Exporte para PDF']
+        ? ['Summarize slides into bullet points', 'Check slide spelling', 'Add a conclusion slide', 'Export to PDF']
         : ctx.docApi?.kind === 'markdown'
-          ? ['Organize esta nota com títulos', 'Explique a parte selecionada', hasFeature('aiGenerateStudy') && 'Crie flashcards desta nota'].filter(Boolean)
+          ? ['Organize this note with headings', 'Explain the selected part', hasFeature('aiGenerateStudy') && 'Create flashcards from this note'].filter(Boolean)
           : kind === 'image'
-            ? ['Descreva esta imagem em detalhes', 'Explique a área selecionada', hasFeature('aiGenerateStudy') && 'Crie flashcards sobre o conteúdo visual'].filter(Boolean)
+            ? ['Describe this image in detail', 'Explain the selected area', hasFeature('aiGenerateStudy') && 'Create flashcards about the visual content'].filter(Boolean)
             : kind === 'video' || kind === 'audio'
-              ? ['Explique a área selecionada', 'Resuma os conceitos principais', hasFeature('aiGenerateStudy') && 'Crie perguntas de revisão sobre este tópico'].filter(Boolean)
-              : ['Explique este material', 'Quais são os conceitos principais?', hasFeature('aiGenerateStudy') && 'Crie flashcards sobre isto'].filter(Boolean);
+              ? ['Explain the selected area', 'Summarize the main concepts', hasFeature('aiGenerateStudy') && 'Create review questions on this topic'].filter(Boolean)
+              : ['Explain this material', 'What are the main concepts?', hasFeature('aiGenerateStudy') && 'Create flashcards about this'].filter(Boolean);
     clear(list).append(h('div', { class: 'chat-empty' },
-      h('p', { class: 'muted' }, ctx.docApi?.kind ? 'Peça para explicar, revisar ou alterar o documento. O assistente edita direto no editor e você pode desfazer.' : 'Pergunte sobre este material.'),
+      h('p', { class: 'muted' }, ctx.docApi?.kind ? 'Ask to explain, review, or edit the document. The Assistant edits directly in the editor and you can undo.' : 'Ask about this material.'),
       h('div', { class: 'chat-suggestions' }, suggestions.map((s) => h('button', { class: 'chip', onClick: () => send(s) }, s)))));
   }
   function setDraft(text) { input.value = text; autosize(); input.focus(); input.setSelectionRange(text.length, text.length); }
@@ -713,7 +713,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     dlg.append(
       h('div', { class: 'viz-modal-head' },
         h('span', { class: 'viz-modal-title' }, label),
-        h('button', { type: 'button', class: 'icon-btn tiny', 'aria-label': 'Fechar', title: 'Fechar', onClick: close }, ico('x', 14))),
+        h('button', { type: 'button', class: 'icon-btn tiny', 'aria-label': 'Close', title: 'Close', onClick: close }, ico('x', 14))),
       h('div', { class: 'viz-modal-body' }, frame));
     dlg.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
     dlg.addEventListener('click', (e) => { if (e.target === dlg) close(); });
@@ -734,7 +734,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       const vizKind = classifyVizBlock(lang, rawCode);
       if (!vizKind) continue;
 
-      const label = vizKind === 'svg' ? 'Diagrama SVG' : 'Visualização interativa';
+      const label = vizKind === 'svg' ? 'SVG Diagram' : 'Interactive visualization';
       const frame = h('iframe', {
         class: 'chat-viz-frame',
         sandbox: 'allow-scripts',
@@ -744,13 +744,13 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       frame.srcdoc = buildVizSrcdoc(vizKind, rawCode);
 
       let mode = 'preview';
-      const btnPreview = h('button', { type: 'button', class: 'active', onClick: () => setMode('preview') }, 'Visualizar');
-      const btnCode = h('button', { type: 'button', onClick: () => setMode('code') }, 'Código');
+      const btnPreview = h('button', { type: 'button', class: 'active', onClick: () => setMode('preview') }, 'Preview');
+      const btnCode = h('button', { type: 'button', onClick: () => setMode('code') }, 'Code');
       const expandBtn = h('button', {
         type: 'button',
         class: 'icon-btn tiny',
-        title: 'Expandir',
-        'aria-label': 'Expandir visualização',
+        title: 'Expand',
+        'aria-label': 'Expand visualization',
         onClick: () => openVizModal(label, vizKind, rawCode),
       }, ico('external', 12));
 
@@ -797,8 +797,8 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     if (!on) webToolActive = false;
     thinking.hidden = !on;
     clear(sendBtn).append(ico(on ? 'stop' : 'arrow-up', 15));
-    sendBtn.title = on ? 'Parar resposta' : 'Enviar (↩)';
-    sendBtn.setAttribute('aria-label', on ? 'Parar resposta' : 'Enviar');
+    sendBtn.title = on ? 'Stop response' : 'Send (↩)';
+    sendBtn.setAttribute('aria-label', on ? 'Stop response' : 'Send');
     sendBtn.classList.toggle('stop', on);
     paintWebLive();
   }
@@ -836,15 +836,15 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       stateName = 'in_progress';
       iconName = 'refresh';
       const cur = active[active.length - 1];
-      summary = total > 1 ? `${cur.label}… (${total} etapas)` : `${cur.label}…`;
+      summary = total > 1 ? `${cur.label}… (${total} steps)` : `${cur.label}…`;
     } else if (failed > 0) {
       stateName = 'failed';
       iconName = 'alert';
       summary = total === 1
-        ? `${group.items[0].label} (falhou)`
-        : `${total} etapas (${failed} ${failed === 1 ? 'erro' : 'erros'})`;
+        ? `${group.items[0].label} (failed)`
+        : `${total} steps (${failed} ${failed === 1 ? 'error' : 'errors'})`;
     } else {
-      summary = total === 1 ? group.items[0].label : `${total} etapas concluídas`;
+      summary = total === 1 ? group.items[0].label : `${total} steps completed`;
     }
     group.el.dataset.status = stateName;
     clear(group.icoEl).append(ico(iconName, 12));
@@ -925,15 +925,15 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
           paintModels();
           break;
         case 'lumen_blocked':
-          note([ico('lock', 12), h('span', null, 'Bloqueado: o assistente não usa o terminal nem escreve arquivos.')], 'muted');
+          note([ico('lock', 12), h('span', null, 'Blocked: the Assistant cannot use the terminal or write files.')], 'muted');
           break;
         case 'lumen_zone_blocked':
-          note([ico('lock', 12), h('span', null, 'Bloqueado: a atuação está restrita à zona selecionada.')], 'muted');
+          note([ico('lock', 12), h('span', null, 'Blocked: actions are restricted to the selected area.')], 'muted');
           break;
         case 'lumen_stopped':
           started = null;
           chatId = null;
-          if (running) { setRunning(false); note('O agy foi encerrado. A próxima mensagem começa uma conversa nova.', 'warn'); }
+          if (running) { setRunning(false); note('agy was stopped. Your next message will start a new conversation.', 'warn'); }
           break;
         default:
       }
@@ -955,11 +955,11 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
         if (name === 'doc_read') {
           if (area?.restricted) {
             const text = String(area.text || '').slice(0, MAX_AREA_TEXT_CHARS);
-            return `[MODO RESTRITO ATIVO — atuação limitada à zona "${area.scopeDetail || area.label}" em "${path}".]\n\n${text || '(Recorte visual da zona selecionada anexado na conversa; não há texto extraível.)'}`;
+            return `[RESTRICTED MODE ACTIVE — actions limited to area "${area.scopeDetail || area.label}" in "${path}".]\n\n${text || '(Visual crop of the selected area attached in the conversation; no extractable text.)'}`;
           }
-          return `O arquivo "${path}" (${kind}) não tem leitura pelo Lumen: use a cópia na pasta de trabalho ou lumen_read_file.`;
+          return `File "${path}" (${kind}) cannot be read directly by Lumen: use the copy in the workspace or lumen_read_file.`;
         }
-        throw new Error('Este tipo de arquivo não pode ser editado pelo assistente.');
+        throw new Error('This file type cannot be edited by the Assistant.');
       }
       if (name === 'doc_read') return api2.read(args);
       if (name === 'doc_edit') {
@@ -968,10 +968,10 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
           if (r.applied) {
             note([
               ico('edit', 12),
-              h('span', null, r.summary || `${r.applied} ${r.applied === 1 ? 'alteração' : 'alterações'} no documento`),
+              h('span', null, r.summary || `${r.applied} ${r.applied === 1 ? 'change' : 'changes'} in document`),
               h('button', { class: 'link-btn', onClick: (e) => {
-                if (api2.undo(r.token)) { e.target.replaceWith(h('span', { class: 'muted' }, 'desfeito')); toast('Alteração desfeita'); }
-              } }, 'Desfazer'),
+                if (api2.undo(r.token)) { e.target.replaceWith(h('span', { class: 'muted' }, 'undone')); toast('Change undone'); }
+              } }, 'Undo'),
             ], 'edit');
           }
           return r.result;
@@ -988,36 +988,36 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
           try {
             const r = await api2.edit(args);
             if (r.applied) {
-              finishCard('Autorizado', r.token ? h('button', {
+              finishCard('Approved', r.token ? h('button', {
                 class: 'link-btn',
                 onClick: (e) => {
-                  if (api2.undo(r.token)) { e.target.replaceWith(h('span', { class: 'muted' }, 'desfeito')); toast('Alteração desfeita'); }
+                  if (api2.undo(r.token)) { e.target.replaceWith(h('span', { class: 'muted' }, 'undone')); toast('Change undone'); }
                 },
-              }, 'Desfazer') : null);
+              }, 'Undo') : null);
             } else {
-              finishCard('Não aplicado');
+              finishCard('Not applied');
             }
             return r.result;
           } catch (err) {
-            finishCard('Cancelado');
-            return `Não foi possível aplicar a edição: ${err.message}`;
+            finishCard('Cancelled');
+            return `Could not apply edit: ${err.message}`;
           }
         }
 
         if (decision.action === 'suggest') {
-          finishCard(`Sugestão: «${decision.suggestion}»`);
-          return `O usuário não autorizou esta edição ainda e enviou a seguinte sugestão para você refazer a alteração:\n<sugestao>\n${decision.suggestion}\n</sugestao>\nAplique uma nova chamada a doc_edit seguindo essa sugestão.`;
+          finishCard(`Suggestion: “${decision.suggestion}”`);
+          return `The user has not approved this edit yet and sent the following suggestion for you to redo the change:\n<suggestion>\n${decision.suggestion}\n</suggestion>\nMake a new doc_edit call following this suggestion.`;
         }
 
-        finishCard('Recusado');
-        return 'O usuário recusou esta edição no documento. Nenhuma alteração foi aplicada. Não tente aplicar a mesma edição novamente; pergunte se deseja outra abordagem ou aguarde novas instruções.';
+        finishCard('Rejected');
+        return 'The user rejected this document edit. No changes were applied. Do not retry the same edit; ask if they want another approach or wait for further instructions.';
       }
       if (name === 'doc_export_pdf') {
         const rel = await api2.exportPdf(args.name);
-        note([ico('file-pdf', 12), h('span', null, baseName(rel)), h('button', { class: 'link-btn', onClick: () => openFile(rel) }, 'Abrir')], 'edit');
-        return `PDF criado em "${rel}".`;
+        note([ico('file-pdf', 12), h('span', null, baseName(rel)), h('button', { class: 'link-btn', onClick: () => openFile(rel) }, 'Open')], 'edit');
+        return `PDF created at "${rel}".`;
       }
-      throw new Error(`Ferramenta desconhecida: ${name}`);
+      throw new Error(`Unknown tool: ${name}`);
     },
 
     askPermission(toolCall, options) {
@@ -1026,7 +1026,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
         const raw = toolCall?.rawInput || toolCall?.args || {};
         const detail = raw.CommandLine || raw.command || raw.TargetFile || raw.path || raw.toolSummary || '';
         const card = h('div', { class: 'msg perm' },
-          h('div', null, h('strong', null, 'O agente quer usar: '), toolCall?.title || toolCall?.name || 'uma ferramenta'),
+          h('div', null, h('strong', null, 'Agent wants to use: '), toolCall?.title || toolCall?.name || 'a tool'),
           detail && h('code', null, String(detail).slice(0, 400)),
           h('div', { class: 'row' }, options.map((o) => h('button', {
             class: `btn small ${/allow/.test(o.kind) ? 'primary' : ''}`,
@@ -1047,15 +1047,15 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     if (!diff.hasChanges) {
       const opsDesc = (operations || []).map((o) => o.op).filter(Boolean).join(', ');
       return h('div', { class: 'diff-format-note' },
-        h('p', null, 'Alteração de formatação ou estilo (sem mudança no texto).'),
-        opsDesc && h('p', { class: 'muted small' }, `Operações: ${opsDesc}`));
+        h('p', null, 'Formatting or style change (no text changes).'),
+        opsDesc && h('p', { class: 'muted small' }, `Operations: ${opsDesc}`));
     }
 
     const items = showAll ? diff.rows : diff.hunks;
     const rowsEl = items.map((row) => {
       if (row.type === 'gap') {
         return h('button', { class: 'diff-gap', type: 'button', onClick: () => onExpand?.() },
-          `⋯ ${row.count} ${row.count === 1 ? 'linha sem alteração' : 'linhas sem alteração'} (mostrar tudo)`);
+          `⋯ ${row.count} ${row.count === 1 ? 'unchanged line' : 'unchanged lines'} (show all)`);
       }
       const leftEmpty = row.leftText == null;
       const rightEmpty = row.rightText == null;
@@ -1073,9 +1073,9 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     return h('div', { class: 'diff-sbs' },
       h('div', { class: 'diff-sbs-head' },
         h('span', { class: 'diff-num' }),
-        h('span', { class: 'diff-col-title' }, 'Atual'),
+        h('span', { class: 'diff-col-title' }, 'Current'),
         h('span', { class: 'diff-num' }),
-        h('span', { class: 'diff-col-title' }, 'Proposto')),
+        h('span', { class: 'diff-col-title' }, 'Proposed')),
       h('div', { class: 'diff-sbs-body' }, rowsEl));
   }
 
@@ -1094,7 +1094,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       const card = h('div', { class: 'msg perm diff-card' },
         h('div', { class: 'diff-card-head' },
           ico('edit', 12),
-          h('strong', null, 'Alteração proposta'),
+          h('strong', null, 'Proposed change'),
           statsBadge),
         summary && h('div', { class: 'diff-card-summary' }, summary),
         actionsRow);
@@ -1131,7 +1131,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
         const suggestInput = h('textarea', {
           class: 'diff-suggest-input',
           rows: 2,
-          placeholder: 'Descreva o que você quer ajustar nesta edição (ex.: manter o segundo parágrafo, mudar o tom…)',
+          placeholder: 'Describe what you want to adjust in this edit (e.g., keep the second paragraph, change the tone…)',
         });
         const sendSuggestBtn = h('button', {
           class: 'btn primary small',
@@ -1141,7 +1141,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
             const text = suggestInput.value.trim();
             if (text) decide({ action: 'suggest', suggestion: text });
           },
-        }, 'Enviar sugestão');
+        }, 'Send suggestion');
         suggestInput.addEventListener('input', () => {
           sendSuggestBtn.disabled = !suggestInput.value.trim();
         });
@@ -1156,7 +1156,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
         const suggestBox = h('div', { class: 'diff-suggest-box', hidden: !focusSuggest },
           suggestInput,
           h('div', { class: 'diff-suggest-foot' },
-            h('span', { class: 'muted small' }, fmtShortcut('⌘↩ para enviar à IA')),
+            h('span', { class: 'muted small' }, fmtShortcut('⌘↩ to send to AI')),
             sendSuggestBtn));
 
         const toggleSuggestBtn = h('button', {
@@ -1166,11 +1166,11 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
             suggestBox.hidden = !suggestBox.hidden;
             if (!suggestBox.hidden) suggestInput.focus();
           },
-        }, 'Sugerir…');
+        }, 'Suggest…');
 
         const m = modal({
           title: h('span', { class: 'diff-modal-title' },
-            h('span', null, 'Revisar alteração'),
+            h('span', null, 'Review change'),
             filePath && h('span', { class: 'muted small', style: { fontWeight: 400 } }, baseName(filePath)),
             statsBadge.cloneNode(true)),
           width: 960,
@@ -1180,9 +1180,9 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
             suggestBox,
           ],
           footer: [
-            h('button', { class: 'btn', type: 'button', onClick: () => decide({ action: 'reject' }) }, 'Recusar'),
+            h('button', { class: 'btn', type: 'button', onClick: () => decide({ action: 'reject' }) }, 'Reject'),
             toggleSuggestBtn,
-            h('button', { class: 'btn primary', type: 'button', onClick: () => decide({ action: 'approve' }) }, 'Autorizar'),
+            h('button', { class: 'btn primary', type: 'button', onClick: () => decide({ action: 'approve' }) }, 'Approve'),
           ],
           onClose: () => { activeModal = null; },
         });
@@ -1191,10 +1191,10 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       };
 
       actionsRow.append(
-        h('button', { class: 'btn small', type: 'button', onClick: () => openModal() }, 'Ver diff'),
-        h('button', { class: 'btn small', type: 'button', onClick: () => openModal({ focusSuggest: true }) }, 'Sugerir'),
-        h('button', { class: 'btn small', type: 'button', onClick: () => decide({ action: 'reject' }) }, 'Recusar'),
-        h('button', { class: 'btn small primary', type: 'button', onClick: () => decide({ action: 'approve' }) }, 'Autorizar'));
+        h('button', { class: 'btn small', type: 'button', onClick: () => openModal() }, 'View diff'),
+        h('button', { class: 'btn small', type: 'button', onClick: () => openModal({ focusSuggest: true }) }, 'Suggest'),
+        h('button', { class: 'btn small', type: 'button', onClick: () => decide({ action: 'reject' }) }, 'Reject'),
+        h('button', { class: 'btn small primary', type: 'button', onClick: () => decide({ action: 'approve' }) }, 'Approve'));
 
       list.append(card);
       scrollDown();
@@ -1249,11 +1249,11 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       h('div', { class: 'chat-auth-top' },
         h('span', { class: 'chat-auth-ico', 'aria-hidden': 'true' }, ico('lock', 15)),
         h('div', { class: 'chat-auth-copy' },
-          h('strong', null, 'Conecte o Antigravity para continuar'),
-          h('p', null, 'Entre com sua conta Google ou insira uma chave de API em segundos.'))),
+          h('strong', null, 'Connect Antigravity to continue'),
+          h('p', null, 'Sign in with your Google account or enter an API key in seconds.'))),
       h('div', { class: 'row chat-auth-actions' },
-        h('button', { type: 'button', class: 'btn primary small', onClick: openModal }, 'Conectar Antigravity'),
-        h('button', { type: 'button', class: 'btn small', onClick: retry }, 'Tentar novamente')));
+        h('button', { type: 'button', class: 'btn primary small', onClick: openModal }, 'Connect Antigravity'),
+        h('button', { type: 'button', class: 'btn small', onClick: retry }, 'Try again')));
     list.append(card);
     scrollDown();
     if (!autoOpenedAuth) {
@@ -1266,7 +1266,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     const rawMsg = String(text ?? input.value).trim();
     const hasImages = retry ? Boolean(retry.usedImages?.length) : pendingImages.length > 0;
     if ((!rawMsg && !hasImages) || running) return;
-    const msg = rawMsg || 'Analise a imagem anexada.';
+    const msg = rawMsg || 'Analyze the attached image.';
     activeToolGroup = null;
     if (!retry && !(await consent())) return;
     if (list.querySelector('.chat-empty')) clear(list);
@@ -1335,7 +1335,7 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
       const folderTexts = [];
       for (const f of folders) {
         if (announced.has(f)) continue;
-        try { folderTexts.push(await api.agent.folder(f)); announced.add(f); } catch (err) { note(`Pasta "${f}": ${err.message}`, 'warn'); }
+        try { folderTexts.push(await api.agent.folder(f)); announced.add(f); } catch (err) { note(`Folder "${f}": ${err.message}`, 'warn'); }
       }
       const images = [];
       if (usedArea?.image?.data) {
@@ -1361,8 +1361,8 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
         images,
         restricted: Boolean(usedArea?.restricted),
       });
-      if (res?.stopReason === 'cancelled') note('Interrompido.', 'muted');
-      else if (res?.stopReason === 'max_tokens') note('A resposta foi cortada (limite do modelo).', 'warn');
+      if (res?.stopReason === 'cancelled') note('Stopped.', 'muted');
+      else if (res?.stopReason === 'max_tokens') note('Response was cut off (model limit).', 'warn');
     } catch (err) {
       if (isAuthRequiredError(err) && currentProvider() === 'agy') {
         renderAuthCard({ msg, usedQuotes, usedArea, usedImages });
@@ -1428,36 +1428,36 @@ ${q.text.slice(0, 400)}` }, ico('quote', 11), h('span', null, q.text.replace(/\s
     let content = '';
     try { content = ctx.docApi ? ctx.docApi.read() : ''; } catch {}
     const areaLine = area
-      ? `${area.restricted ? '[RESTRIÇÃO DE ZONA ATIVA] ' : ''}Área selecionada (${area.scopeDetail || area.label}):\n"""\n${area.text || '(recorte visual)'}\n"""`
+      ? `${area.restricted ? '[AREA RESTRICTION ACTIVE] ' : ''}Selected area (${area.scopeDetail || area.label}):\n"""\n${area.text || '(visual crop)'}\n"""`
       : null;
     const text = [
-      'Contexto do Lumen (app de estudo)',
-      `Arquivo: ${vaultRoot ? `${vaultRoot}/` : ''}${path}`,
-      `Tipo: ${info.tipo}`,
+      'Lumen Context (study app)',
+      `File: ${vaultRoot ? `${vaultRoot}/` : ''}${path}`,
+      `Type: ${info.tipo}`,
       areaLine,
-      !area?.restricted && info.selecao ? `Texto selecionado:\n"""\n${info.selecao}\n"""` : null,
-      content ? `Conteúdo atual${ctx.docApi?.kind === 'docx' ? ' (um bloco por linha, "[n] (tipo) texto")' : ''}:\n${content.slice(0, 120000)}` : null,
-      ctx.docApi?.kind === 'docx' ? 'Para alterar o documento, responda com as mudanças por número de bloco (o Lumen edita o .docx; não gere o arquivo).' : null,
+      !area?.restricted && info.selecao ? `Selected text:\n"""\n${info.selecao}\n"""` : null,
+      content ? `Current content${ctx.docApi?.kind === 'docx' ? ' (one block per line, "[n] (type) text")' : ''}:\n${content.slice(0, 120000)}` : null,
+      ctx.docApi?.kind === 'docx' ? 'To edit the document, reply with changes by block number (Lumen edits the .docx; do not generate the file).' : null,
     ].filter(Boolean).join('\n\n');
-    if (await copyText(text)) toast('Contexto copiado. Cole no seu agente.', { kind: 'success' });
-    else toast('Não foi possível copiar.', { kind: 'error' });
+    if (await copyText(text)) toast('Context copied. Paste it into your agent.', { kind: 'success' });
+    else toast('Could not copy.', { kind: 'error' });
   }
 
   menuBtn.addEventListener('click', (e) => {
     const r = menuBtn.getBoundingClientRect();
     const canGenerate = ['markdown', 'pdf', 'text', 'code', 'notebook', 'docx', 'pptx'].includes(kind);
     contextMenu({ preventDefault() {}, clientX: r.left, clientY: r.bottom + 4 }, [
-      { label: 'Nova conversa', icon: 'plus', run: reset },
+      { label: 'New chat', icon: 'plus', run: reset },
       '-',
-      canGenerate && hasFeature('aiGenerateStudy') && { label: 'Gerar flashcards…', icon: 'sparkles', run: () => openGenerate({ path, kind: 'cards' }) },
-      canGenerate && hasFeature('aiGenerateStudy') && { label: 'Gerar quiz…', icon: 'quiz', run: () => openGenerate({ path, kind: 'quiz' }) },
-      canGenerate && { label: 'Gerar resumo…', icon: 'file-text', run: () => openGenerate({ path, kind: 'summary' }) },
+      canGenerate && hasFeature('aiGenerateStudy') && { label: 'Generate flashcards…', icon: 'sparkles', run: () => openGenerate({ path, kind: 'cards' }) },
+      canGenerate && hasFeature('aiGenerateStudy') && { label: 'Generate quiz…', icon: 'quiz', run: () => openGenerate({ path, kind: 'quiz' }) },
+      canGenerate && { label: 'Generate summary…', icon: 'file-text', run: () => openGenerate({ path, kind: 'summary' }) },
       canGenerate && '-',
-      { label: 'Copiar contexto para outro agente', icon: 'copy', run: copyContext },
-      ctx.docApi && { label: 'Exportar como PDF', icon: 'file-pdf', run: async () => {
-        try { const rel = await ctx.docApi.exportPdf(); toast(`PDF criado: ${baseName(rel)}`, { kind: 'success', action: { label: 'Abrir', run: () => openFile(rel) } }); } catch (err) { toast(err.message, { kind: 'error' }); }
+      { label: 'Copy context for another agent', icon: 'copy', run: copyContext },
+      ctx.docApi && { label: 'Export as PDF', icon: 'file-pdf', run: async () => {
+        try { const rel = await ctx.docApi.exportPdf(); toast(`PDF created: ${baseName(rel)}`, { kind: 'success', action: { label: 'Open', run: () => openFile(rel) } }); } catch (err) { toast(err.message, { kind: 'error' }); }
       } },
-      { label: 'Conectar outro agente (MCP)…', icon: 'brain', run: () => openView('agent') },
+      { label: 'Connect another agent (MCP)…', icon: 'brain', run: () => openView('agent') },
     ]);
     e.stopPropagation();
   });

@@ -14,17 +14,17 @@ export function splitName(name) {
 // Devolve a mensagem de erro ou null. Mesmas regras de Vault.checkBaseName, mais a checagem de duplicado pelo índice.
 export function validateBase(path, raw) {
   const base = raw.trim();
-  if (!base) return 'O nome não pode ficar vazio.';
-  if (/[\\/:*?"<>|\u0000-\u001f]/.test(base)) return 'O nome não pode ter / \\ : * ? " < > |';
-  if (base.startsWith('.')) return 'O nome não pode começar com ponto.';
-  if (/[. ]$/.test(base)) return 'O nome não pode terminar com espaço ou ponto.';
-  if (new TextEncoder().encode(base).length > 200) return 'O nome é longo demais.';
+  if (!base) return 'Name cannot be empty.';
+  if (/[\\/:*?"<>|\u0000-\u001f]/.test(base)) return 'Name cannot contain / \\ : * ? " < > |';
+  if (base.startsWith('.')) return 'Name cannot start with a dot.';
+  if (/[. ]$/.test(base)) return 'Name cannot end with a space or dot.';
+  if (new TextEncoder().encode(base).length > 200) return 'Name is too long.';
   const { base: cur, suffix } = splitName(baseName(path));
   const next = base + suffix;
   if (next.toLowerCase() !== (cur + suffix).toLowerCase()) {
     const dir = path.includes('/') ? path.slice(0, path.lastIndexOf('/') + 1) : '';
     const clash = (state.index || []).some((p) => p.toLowerCase() === (dir + next).toLowerCase());
-    if (clash) return `Já existe um arquivo chamado "${next}".`;
+    if (clash) return `A file named "${next}" already exists.`;
   }
   return null;
 }
@@ -36,7 +36,7 @@ let active = null;
 export function startRename(el, path, onCommit, { onDone } = {}) {
   if (active) active.finish(false);
   const { base: original } = splitName(baseName(path));
-  const input = h('input', { class: 'rename-input', type: 'text', value: original, spellcheck: 'false', 'aria-label': 'Novo nome do arquivo' });
+  const input = h('input', { class: 'rename-input', type: 'text', value: original, spellcheck: 'false', 'aria-label': 'New file name' });
   const prev = el.textContent;
   el.textContent = '';
   el.classList.add('renaming');
